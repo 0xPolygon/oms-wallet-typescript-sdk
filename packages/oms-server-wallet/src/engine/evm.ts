@@ -207,10 +207,9 @@ export class EvmEngine {
     const { status, limit, offset } = parseListOptions(options);
     return this.core.config.executor.run(async () => {
       if (status === 'all')
-        return this.core.listIndexedOperations('evm', offset, limit, async (id) => {
-          const op = await this.core.readEvmOperation(id);
-          return op && !isInternalEvmOperation(op) ? projectEvmOperation(op) : null;
-        });
+        return this.core.listIndexedOperations('evm', offset, limit, (op) =>
+          'family' in op || isInternalEvmOperation(op) ? null : projectEvmOperation(op)
+        );
       return this.core.listOpenOperations(offset, limit, (op) =>
         'family' in op || isInternalEvmOperation(op) ? null : projectEvmOperation(op)
       );

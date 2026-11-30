@@ -112,7 +112,8 @@ const storedEvmOperationSchema = z
     status: z.enum(operationStatusValues),
     chainId: z.number().int(),
     submissionMode: submissionModeSchema,
-    indexed: z.boolean().optional(),
+    /** Position of this operation in its family's history index (see `listIndexedOperations`). */
+    indexPos: z.number().int().nonnegative().optional(),
     internal: z.boolean().optional(),
     reviewId: z.string().min(1).optional(),
     submitted: z.boolean().optional(),
@@ -158,7 +159,8 @@ const storedChainOperationSchema = z
     createdAt: z.string().min(1),
     status: z.enum(operationStatusValues),
     submissionMode: submissionModeSchema,
-    indexed: z.boolean().optional(),
+    /** Position of this operation in its family's history index (see `listIndexedOperations`). */
+    indexPos: z.number().int().nonnegative().optional(),
     reviewId: z.string().min(1).optional(),
     submitted: z.boolean().optional(),
     preSubmitExpired: z.boolean().optional(),

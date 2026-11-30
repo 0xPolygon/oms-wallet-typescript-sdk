@@ -845,7 +845,8 @@ export class EngineCore {
     return isInternalEvmOperation(op) ? 'internal' : 'evm';
   }
 
-  private async appendToIndex(bucket: OperationIndexBucket, id: string): Promise<void> {
+  /** Append `id` to the bucket's history index and return its position (its existing one if it is already in the last chunk). */
+  private async appendToIndex(bucket: OperationIndexBucket, id: string): Promise<number> {
     const metaKey = this.indexMetaKey(bucket);
     const meta = parseOperationIndexMeta(await this.config.store.read(metaKey));
     if (meta.chunks > 0) {
@@ -861,14 +862,15 @@ export class EngineCore {
         );
       // Slice to meta.total so a crash after writing a chunk and before bumping meta self-heals.
       const committedTail = tail.slice(0, committedLen);
-      if (committedTail.includes(id)) return;
+      const existing = committedTail.indexOf(id);
+      if (existing !== -1) return lastIdx * OPERATION_INDEX_CHUNK_SIZE + existing;
       if (committedTail.length < OPERATION_INDEX_CHUNK_SIZE) {
         await this.config.store.write(tailKey, JSON.stringify([...committedTail, id]));
         await this.config.store.write(
           metaKey,
           JSON.stringify({ v: 1, chunks: meta.chunks, total: meta.total + 1 })
         );
-        return;
+        return meta.total;
       }
     }
     const nextIdx = meta.chunks;
@@ -877,20 +879,18 @@ export class EngineCore {
       metaKey,
       JSON.stringify({ v: 1, chunks: meta.chunks + 1, total: meta.total + 1 })
     );
+    return meta.total;
   }
 
   async writeOperation(op: StoredOperationRecord) {
     const isOpen = OPEN_STATUSES.has(op.status);
     if (isOpen) await this.addOpenOperation(op.id);
-    if (op.indexed !== true) {
-      const existing = await this.readOperation(op.id);
-      if (existing?.indexed === true) {
-        op.indexed = true;
-      } else {
-        await this.appendToIndex(this.bucketFor(op), op.id);
-        op.indexed = true;
-      }
-    }
+    // The index entry is written before the record, so a crash in between leaves an entry whose
+    // record does not name its position; listing skips it, and the retry appends a new one.
+    if (op.indexPos === undefined)
+      op.indexPos =
+        (await this.readOperation(op.id))?.indexPos ??
+        (await this.appendToIndex(this.bucketFor(op), op.id));
     await this.config.store.write(`operation:${op.id}`, JSON.stringify(op));
     if (!isOpen) await this.removeOpenOperation(op.id);
   }
@@ -964,7 +964,7 @@ export class EngineCore {
     bucket: 'evm' | 'solana' | 'tron',
     offset: number,
     limit: number,
-    readAndProject: (id: string) => Promise<T | null>
+    project: (op: StoredOperationRecord) => T | null
   ): Promise<OperationPage<T>> {
     const meta = parseOperationIndexMeta(await this.config.store.read(this.indexMetaKey(bucket)));
     if (offset >= meta.total) return { items: [] };
@@ -993,8 +993,10 @@ export class EngineCore {
         loadedChunk = rawChunk.slice(0, expectedLen);
         loadedChunkIdx = chunkIdx;
       }
-      const id = loadedChunk[pos % OPERATION_INDEX_CHUNK_SIZE];
-      const op = await readAndProject(id);
+      const record = await this.readOperation(loadedChunk[pos % OPERATION_INDEX_CHUNK_SIZE]);
+      // An entry its record does not point back to was left by a write that crashed before the
+      // record was saved, and appended again on retry.
+      const op = record?.indexPos === pos ? project(record) : null;
       if (op) {
         if (items.length < limit) {
           items.push(op);

@@ -141,10 +141,9 @@ export class ChainEngine {
     const { status, limit, offset } = parseListOptions(options);
     return this.core.config.executor.run(async () => {
       if (status === 'all')
-        return this.core.listIndexedOperations('solana', offset, limit, async (id) => {
-          const op = await this.core.readChainOperation(id, 'solana');
-          return op ? projectSolanaOperation(op) : null;
-        });
+        return this.core.listIndexedOperations('solana', offset, limit, (op) =>
+          'family' in op && op.family === 'solana' ? projectSolanaOperation(op) : null
+        );
       return this.core.listOpenOperations(offset, limit, (op) =>
         'family' in op && op.family === 'solana' ? projectSolanaOperation(op) : null
       );
@@ -293,10 +292,9 @@ export class ChainEngine {
     const { status, limit, offset } = parseListOptions(options);
     return this.core.config.executor.run(async () => {
       if (status === 'all')
-        return this.core.listIndexedOperations('tron', offset, limit, async (id) => {
-          const op = await this.core.readChainOperation(id, 'tron');
-          return op ? projectTronOperation(op) : null;
-        });
+        return this.core.listIndexedOperations('tron', offset, limit, (op) =>
+          'family' in op && op.family === 'tron' ? projectTronOperation(op) : null
+        );
       return this.core.listOpenOperations(offset, limit, (op) =>
         'family' in op && op.family === 'tron' ? projectTronOperation(op) : null
       );
