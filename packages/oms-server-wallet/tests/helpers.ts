@@ -57,6 +57,10 @@ export class FakeWaas implements RpcTransport {
   revoked = new Set<string>();
   sponsored = true;
   failCreate = false;
+  /** Answer CreateWallet with this WaaS error, without creating anything. */
+  createRefusal: number | undefined;
+  /** How long a credential from CompleteAuth lasts. */
+  credentialLifetimeMs = 3_600_000;
   failExecute = false;
   /** Refuse the next EVM Execute with this code, before claiming the transaction. */
   evmExecuteRefusal: number | undefined;
@@ -109,7 +113,7 @@ export class FakeWaas implements RpcTransport {
         identity: { type: 'oidc', iss: 'https://issuer.example', sub: 'customer-1' },
         credential: {
           credentialId: credential!.credentialId,
-          expiresAt: new Date(Date.now() + 3_600_000).toISOString()
+          expiresAt: new Date(Date.now() + this.credentialLifetimeMs).toISOString()
         },
         ...this.page(0)
       };
@@ -117,6 +121,8 @@ export class FakeWaas implements RpcTransport {
       const offset = (body.page as { cursor?: string } | undefined)?.cursor;
       return this.page(offset ? Number(offset) : 0);
     }
+    if (method === 'CreateWallet' && this.createRefusal)
+      throw new UpstreamError(this.createRefusal, method);
     if (method === 'CreateWallet' && body.networkFamily !== 'evm') {
       const wallet = { ...created[body.networkFamily as string] };
       this.others.push(wallet);

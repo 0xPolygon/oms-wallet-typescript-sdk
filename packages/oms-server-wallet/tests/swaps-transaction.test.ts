@@ -62,10 +62,7 @@ it('validates an intent execute envelope and grants a non-forgeable zero-value c
     { to: tx.to, data: tx.data, value: '0', mode: 'relayer' }
   );
   expect(() => h.primitives.prepareRecoveryLocked('swp_forged_test', { ...capability })).toThrow();
-  await h.primitives.executeEvmOperationLocked(operation.id, ['recovery'], {
-    skipGate: true,
-    bypassReviewId: true
-  });
+  await h.primitives.executeEvmOperationLocked(operation.id, ['recovery'], { skipGate: true });
   h.remote.txnStatus = 'executed';
   expect((await h.primitives.refreshEvmOperationLocked(operation.id))?.status).toBe('executed');
 });

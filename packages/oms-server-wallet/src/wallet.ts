@@ -85,9 +85,22 @@ type Overrides = {
 
 type KeysOfUnion<T> = T extends unknown ? keyof T : never;
 
-/** Makes any option key the factory does not know a compile-time error (no excess-key check on generics). */
-type ExactOptions<TOptions, TKnown> = {
-  readonly [K in Exclude<keyof TOptions, KeysOfUnion<TKnown>>]: never;
+type NoExtraKeys<T, TKnown> = { readonly [K in Exclude<keyof T, KeysOfUnion<TKnown>>]: never };
+type NestedOptions = 'oidc' | 'cache' | 'attestation' | 'storage';
+type KnownNested<TKnown, K extends PropertyKey> = TKnown extends unknown
+  ? K extends keyof TKnown
+    ? Extract<TKnown[K], object>
+    : never
+  : never;
+
+/**
+ * Makes any option key the factory does not know a compile-time error, at the top level and inside
+ * `oidc`, `cache`, `attestation` and an object `storage` (generic parameters get no excess-key check).
+ */
+type ExactOptions<TOptions, TKnown> = NoExtraKeys<TOptions, TKnown> & {
+  readonly [K in NestedOptions & keyof TOptions]?: TOptions[K] extends object
+    ? NoExtraKeys<TOptions[K], KnownNested<TKnown, K>>
+    : unknown;
 };
 
 type ApprovalFrom<TOptions> = TOptions extends { readonly approval: 'allow-immediate' }
@@ -672,6 +685,8 @@ function buildInMemoryHandle(params: {
   transport: RpcTransport;
   indexer: IndexerClient;
   overrides: Overrides;
+  /** For a service's handles: whether the service has closed. */
+  serviceClosed?: () => boolean;
 }): AnyInMemoryWallet {
   const { environment, approval, authorizeTypedData, swapsBinder, transport, indexer, overrides } =
     params;
@@ -683,7 +698,7 @@ function buildInMemoryHandle(params: {
     subject: params.subject
   });
 
-  const executor = new ClosableExecutor();
+  const executor = new ClosableExecutor(params.serviceClosed);
   const engine = new WalletEngine({
     namespace,
     subject: params.subject,
@@ -910,9 +925,17 @@ function instantiateServerWalletService(
       );
     const now = overrides.clock ?? (() => Date.now());
     // Most recently used last; an evicted handle is dropped, not revoked, so a request still using
-    // it finishes, and its credential expires on its own.
+    // it finishes, and its credential expires on its own. Once the service is closed, every handle
+    // it made refuses calls, including dropped ones a caller kept.
     const cache = new Map<string, { handle: AnyInMemoryWallet; usedAt: number }>();
+    // Handles whose revoke failed in evict() or close(); close() retries them.
+    const unrevoked = new Set<AnyInMemoryWallet>();
     let closed = false;
+    const revoke = async (handle: AnyInMemoryWallet) => {
+      unrevoked.add(handle);
+      await handle.close();
+      unrevoked.delete(handle);
+    };
 
     const dropIdle = () => {
       for (const [subject, entry] of cache)
@@ -943,7 +966,8 @@ function instantiateServerWalletService(
               swapsBinder,
               transport,
               indexer,
-              overrides
+              overrides,
+              serviceClosed: () => closed
             }),
             usedAt: 0
           };
@@ -958,18 +982,16 @@ function instantiateServerWalletService(
       async evict(subject: string) {
         const entry = cache.get(subject);
         cache.delete(subject);
-        if (entry) await entry.handle.close();
+        if (entry) await revoke(entry.handle);
       },
       async close() {
         closed = true;
-        const entries = [...cache.values()];
+        const handles = [...new Set([...[...cache.values()].map((e) => e.handle), ...unrevoked])];
         cache.clear();
         const failures: unknown[] = [];
         // A few at a time, continuing past failures so one slow revoke never strands the rest.
-        for (let i = 0; i < entries.length; i += 8) {
-          const results = await Promise.allSettled(
-            entries.slice(i, i + 8).map((entry) => entry.handle.close())
-          );
+        for (let i = 0; i < handles.length; i += 8) {
+          const results = await Promise.allSettled(handles.slice(i, i + 8).map(revoke));
           for (const result of results)
             if (result.status === 'rejected') failures.push(result.reason);
         }

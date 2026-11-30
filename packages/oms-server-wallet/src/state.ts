@@ -20,8 +20,11 @@ export interface State {
   wallets: Partial<Record<NetworkFamily, RemoteWallet>>;
   credential?: Credential;
   disabled: boolean;
-  /** Families whose create request has an unknown outcome; discovery settles them first. */
-  creating: NetworkFamily[];
+  /**
+   * Families whose create request got no answer, with when it was sent; discovery settles them
+   * first, and a create is allowed again once `CREATE_SETTLED_MS` has passed with no wallet.
+   */
+  creating: Partial<Record<NetworkFamily, string>>;
   /**
    * Set once Trails swaps coordination is active for this wallet so a separately constructed plain
    * handle pointing at the same state refuses EVM debits instead of bypassing swap reservations.
@@ -49,7 +52,7 @@ const stateSchema = z.strictObject({
   }),
   credential: credentialSchema.optional(),
   disabled: z.boolean(),
-  creating: z.array(z.enum(NETWORK_FAMILIES)).max(NETWORK_FAMILIES.length),
+  creating: z.partialRecord(z.enum(NETWORK_FAMILIES), z.iso.datetime()),
   swapsCoordinated: z.boolean().optional()
 });
 
@@ -304,7 +307,7 @@ export function parseOpenOperationIndex(raw: string | null): { v: 1; ids: string
 /** Pure read-only load and strict validation of persisted wallet state. */
 export async function readState(store: StateStore): Promise<State> {
   const value = await store.read('wallet');
-  if (value === null) return { version: 2, wallets: {}, disabled: false, creating: [] };
+  if (value === null) return { version: 2, wallets: {}, disabled: false, creating: {} };
   let json: unknown;
   try {
     json = JSON.parse(value);

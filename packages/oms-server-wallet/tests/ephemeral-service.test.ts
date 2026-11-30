@@ -146,4 +146,33 @@ describe('createServerWalletService({ storage: "memory" })', () => {
       )
     ).toThrow(expect.objectContaining({ code: 'CONFIGURATION' }));
   });
+
+  it('retries a failed revoke from evict() or close() on the next close()', async () => {
+    const remote = multiUserWaas();
+    const wallets = service(remote);
+    const alice = (await wallets.forSubject('alice').create()).credentialId!;
+    const bob = (await wallets.forSubject('bob').create()).credentialId!;
+    remote.failRevoke = true;
+    await expect(wallets.evict('alice')).rejects.toThrow();
+    await expect(wallets.close()).rejects.toThrow();
+    expect(remote.revoked.size).toBe(0);
+    remote.failRevoke = false;
+    await wallets.close();
+    expect(remote.revoked).toEqual(new Set([alice, bob]));
+  });
+
+  it('refuses calls on every handle once closed, including one already dropped from the cache', async () => {
+    const remote = multiUserWaas();
+    const wallets = service(remote, { maxHandles: 1 });
+    const alice = wallets.forSubject('alice');
+    await alice.create();
+    await wallets.forSubject('bob').create();
+    await wallets.close();
+    await expect(
+      alice.evm.signMessage({ idempotencyKey: 'after-close-1', chainId: 137, message: 'hi' })
+    ).rejects.toMatchObject({ code: 'WALLET_CLOSED' });
+    await expect(alice.restore({ families: ['evm'] })).rejects.toMatchObject({
+      code: 'WALLET_CLOSED'
+    });
+  });
 });

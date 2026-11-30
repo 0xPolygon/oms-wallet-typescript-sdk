@@ -766,7 +766,8 @@ export interface EvmFacetBase {
 /** Options every `send*` takes besides its transfer or call. */
 export interface SendHooks<TOperation extends WalletOperation> {
   /**
-   * Called with the quoted operation after preparing and before `Execute`, and awaited. Save
+   * Called with the quoted operation right before `Execute`, once it is checked to be sendable
+   * (wallet enabled, preparing credential and quote still valid), and awaited. Save
    * `operation.quote.txnId` here: if the process dies during `Execute`, that ID is how
    * `getTransactionStatus` / `waitForTransaction` find out what happened (an in-memory handle
    * keeps no record past the process). If it throws, nothing is executed and the operation stays
@@ -1025,7 +1026,11 @@ export interface InMemoryServerWalletService<
     (TSwaps extends SwapsConfig<'service', infer TFacet> ? { readonly swaps: TFacet } : unknown);
   /** Drop the subject's handle and revoke its credential (for example when the user signs out). */
   evict(subject: string): Promise<void>;
-  /** Close every handle and revoke their credentials; later `forSubject` calls throw. */
+  /**
+   * Close the service: revoke the credentials of cached handles (and retry any `evict` or `close`
+   * revoke that failed). Every handle it made, cached or already dropped, then refuses calls with
+   * `WALLET_CLOSED`, as do later `forSubject` calls. Dropped handles' credentials expire on their own.
+   */
   close(): Promise<void>;
   /** Unattested indexer reads for arbitrary addresses. */
   readonly indexer: ServiceIndexerFacet;
@@ -1045,7 +1050,8 @@ export interface InMemoryWalletLifecycle {
    * are first set up, such as signup, and `restore()` everywhere else: WaaS does not deduplicate
    * wallet creation, so two processes creating one new identity's wallets at once give it two
    * wallets per family. Concurrent calls within one process are run one at a time. After an
-   * unknown outcome it throws `CREATION_UNCERTAIN`; call `restore()` later, not `create()`.
+   * unknown outcome it throws `CREATION_UNCERTAIN`: `restore()` binds the wallet once it shows up;
+   * call `create()` again only two minutes later, when the lost request can no longer complete.
    */
   create(options?: CreateOrRestoreOptions): Promise<WalletSnapshot>;
   /** Every wallet WaaS holds for this identity; see `ServerWalletBase.listWallets`. */

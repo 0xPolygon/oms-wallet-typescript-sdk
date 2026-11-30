@@ -104,10 +104,12 @@ const page = await wallet.swaps.list({ limit: 25 });
 ```
 
 `succeeded` and `refunded` carry `outcomeEvidence`. `'provider-reported'` means the Trails receipt
-reports the outcome and its recipient, token and amount match the quote, but the SDK did not read
-the destination or refund transfer on chain: verify it on chain before treating funds as
-delivered. `'chain-verified'` (a completed recovery) means the SDK read the received amounts on
-chain itself.
+reports the outcome, but the SDK did not read the destination or refund transfer on chain: verify
+it on chain before treating funds as delivered. For `succeeded`, the receipt's recipient and token
+match the quote and its amount is at least the quoted minimum. For `refunded`, the refund belongs to
+this intent, is non-zero, goes to the wallet and is on the origin or destination chain; its token
+and amount are not checked, since a refund can be fee-adjusted or paid on the destination side.
+`'chain-verified'` (a completed recovery) means the SDK read the received amounts on chain itself.
 
 ## 3. Persistence & alarm scheduling contract
 
@@ -145,7 +147,9 @@ WHERE namespace = ? AND id = ? AND version = ?;
 
 With that contract, several processes can safely drive the **same** swap (`tick()`, `reconcile()`, recovery) without a shared lock: each step is saved before it reaches money, so when two workers race on one swap, one gets `SWAP_CONFLICT` and backs off (`tick()` skips it), and every transaction is journaled before `Execute`, so a worker that takes over polls it instead of sending it again. Note that per-row CAS only serializes updates to one `swapId`: if multiple processes without a shared lock can call `confirm()` concurrently on two **different** swaps on the same chain, serialize confirmations per wallet/chain (or add a partial unique index on `(namespace, reserved_chain_id)` where `reserved_chain_id IS NOT NULL`).
 
-`storage.encryptionKey` is 32 base64-encoded bytes. It may be the wallet state key: swap records use a key derived separately for each wallet namespace. The SDK cannot detect a store that returns an older authentic version of an entry, so `save` must never be rolled back (restore a backup only together with the matching wallet state).
+`storage.encryptionKey` is 32 base64-encoded bytes. It may be the wallet state key: swap records use a key derived separately for each wallet namespace. The SDK cannot detect a store that returns an older authentic version of an entry, so `save` must never be rolled back (restore a backup only together with the matching wallet state). It also trusts the store to list every entry: `list({ active: true })` decides which swaps hold a chain, so never delete an entry or change its `active` field outside the SDK.
+
+An entry that fails authentication (edited, wrong key, another wallet) does not stop the others: `tick()` keeps advancing the readable swaps and reports the bad entry's ID in `unreadable`, and `list()` does the same per page. Until it is repaired or removed, every EVM debit of the wallet fails with `STORAGE_INTEGRITY`, because the chain it holds cannot be known.
 
 Always arrange a durable wake-up (`nextAt`) before committing an action that can reach an external service. On Cloudflare Workers, use one SQLite Durable Object per wallet with one alarm set to the earliest active `nextAt`, and never hold `blockConcurrencyWhile` open across network I/O.
 

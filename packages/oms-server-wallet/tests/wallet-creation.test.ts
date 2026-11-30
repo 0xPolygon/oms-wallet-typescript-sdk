@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { UpstreamError, WalletError } from '@polygonlabs/oms-server-wallet-sdk';
 
 import { createServerWalletInternal } from '../src/wallet.js';
-import { FakeWaas, TEST_PUBLISHABLE_KEY, sdkHarness } from './helpers.js';
+import { FakeWaas, SOLANA_ADDRESS, TEST_PUBLISHABLE_KEY, sdkHarness } from './helpers.js';
 
 const oidc = {
   subject: 'customer-1',
@@ -217,5 +217,121 @@ describe('identities with more than one wallet per family', () => {
         .map((wallet) => wallet.id)
         .sort()
     ).toEqual(['wallet-1', 'wallet-2']);
+  });
+});
+
+describe('wallets never get stuck', () => {
+  const signIns = (remote: FakeWaas) =>
+    remote.calls.filter((call) => call.method === 'CompleteAuth').length;
+  /** CreateWallet for Solana fails with no answer and creates nothing while `drop` is set. */
+  const loseSolanaCreates = (remote: FakeWaas) => {
+    const state = { attempts: 0, drop: true };
+    const request = remote.request.bind(remote);
+    remote.request = async (method, body, credential) => {
+      if (method === 'CreateWallet' && body.networkFamily === 'solana') {
+        state.attempts++;
+        if (state.drop) throw new WalletError('UPSTREAM_UNAVAILABLE', 'connection reset', 502);
+      }
+      return request(method, body, credential);
+    };
+    return state;
+  };
+
+  it('creates again once WaaS has answered a create with an error and no wallet appeared', async () => {
+    const h = sdkHarness();
+    h.remote.createRefusal = 7101;
+    await expect(h.client.createOrRestore({ families: ['solana'] })).rejects.toMatchObject({
+      upstreamCode: 7101
+    });
+    expect((await h.client.inspect()).creationUncertain).toBe(false);
+    h.remote.createRefusal = undefined;
+    const created = await h.client.createOrRestore({ families: ['solana'] });
+    expect(created.wallets.solana?.id).toBe('wallet-sol');
+    expect(creates(h.remote)).toHaveLength(2);
+  });
+
+  it('blocks a second create after one with no answer, until the wallet shows up', async () => {
+    const h = sdkHarness();
+    const lost = loseSolanaCreates(h.remote);
+    for (let attempt = 0; attempt < 2; attempt++)
+      await expect(h.client.createOrRestore({ families: ['solana'] })).rejects.toMatchObject({
+        code: 'CREATION_UNCERTAIN'
+      });
+    expect(lost.attempts).toBe(1);
+    // The lost request lands later: the next call finds and binds it instead of creating again.
+    h.remote.others.push({
+      id: 'wallet-sol',
+      address: SOLANA_ADDRESS,
+      networkFamily: 'solana',
+      type: 'solana'
+    });
+    const restored = await h.client.createOrRestore({ families: ['solana'] });
+    expect(restored.wallets.solana?.id).toBe('wallet-sol');
+    expect(restored.creationUncertain).toBe(false);
+    expect(lost.attempts).toBe(1);
+  });
+
+  it('creates again two minutes after a create with no answer, when no wallet appeared', async () => {
+    let now = Date.now();
+    const h = sdkHarness({ clock: () => now });
+    const lost = loseSolanaCreates(h.remote);
+    await expect(h.client.createOrRestore({ families: ['solana'] })).rejects.toMatchObject({
+      code: 'CREATION_UNCERTAIN'
+    });
+    now += 119_000;
+    await expect(h.client.createOrRestore({ families: ['solana'] })).rejects.toMatchObject({
+      code: 'CREATION_UNCERTAIN'
+    });
+    expect(lost.attempts).toBe(1);
+    now += 2_000;
+    lost.drop = false;
+    const created = await h.client.createOrRestore({ families: ['solana'] });
+    expect(created.wallets.solana?.id).toBe('wallet-sol');
+    expect(created.creationUncertain).toBe(false);
+    expect(lost.attempts).toBe(2);
+  });
+
+  it('keeps other families working without signing in again while a create is uncertain', async () => {
+    const h = sdkHarness();
+    await h.client.createOrRestore({ families: ['evm'] });
+    loseSolanaCreates(h.remote);
+    await expect(h.client.createOrRestore({ families: ['solana'] })).rejects.toMatchObject({
+      code: 'CREATION_UNCERTAIN'
+    });
+    // The failed create ends its credential, so the next call signs in once, and only once.
+    const prepared = await h.client.evm.prepareTransfer({
+      idempotencyKey: 'other-family-1',
+      chainId: 137,
+      to: '0x2222222222222222222222222222222222222222',
+      asset: 'native',
+      amount: '1'
+    });
+    const before = signIns(h.remote);
+    await h.client.evm.signMessage({
+      idempotencyKey: 'other-family-2',
+      chainId: 137,
+      message: 'hi'
+    });
+    expect(
+      await h.client.evm.execute({ idempotencyKey: 'other-family-1', reviewId: prepared.reviewId! })
+    ).toMatchObject({ status: 'pending' });
+    expect(signIns(h.remote)).toBe(before);
+  });
+
+  it('does not renew a short session on every call', async () => {
+    const remote = new FakeWaas();
+    remote.credentialLifetimeMs = 60_000;
+    const wallet = createServerWalletInternal(
+      {
+        publishableKey: TEST_PUBLISHABLE_KEY,
+        oidc: { ...oidc, sessionLifetimeSeconds: 60 },
+        storage: 'memory'
+      },
+      { transport: remote, creationRecheckDelaysMs: [0] }
+    );
+    await wallet.create();
+    for (const key of ['short-session-1', 'short-session-2'])
+      await wallet.evm.signMessage({ idempotencyKey: key, chainId: 137, message: 'hi' });
+    expect(signIns(remote)).toBe(1);
   });
 });

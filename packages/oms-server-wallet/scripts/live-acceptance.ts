@@ -309,7 +309,8 @@ await check('EVM sponsored transfer quote on Polygon (never executed)', async ()
   const op = await wallet.evm.prepareTransfer({
     idempotencyKey: id('live-evm-quote'),
     chainId: 137,
-    to: evm,
+    // Quoted only, never executed; a transfer to the wallet itself is refused.
+    to: '0x000000000000000000000000000000000000dEaD',
     asset: 'native',
     amount: '1'
   });

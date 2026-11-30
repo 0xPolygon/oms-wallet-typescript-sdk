@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { MemoryStore } from './helpers.js';
 import { swapHarness } from './swap-harness.js';
 
 type Harness = Awaited<ReturnType<typeof swapHarness>>;
@@ -145,6 +146,61 @@ describe('several processes advancing one swap', () => {
     expect((await h.record()).fundingId).toBe(`${prepared.fundingId}_r1`);
     expect((await h.record()).action).toBe('prepare-funding');
     expect(executes(h)).toHaveLength(0);
+  });
+
+  it("wakes up when another process's grace ends, without a write, while deferring to it", async () => {
+    const h = await swapHarness();
+    await h.confirm();
+    await h.tick(3);
+    const prepared = await h.record();
+    expect(prepared.funding?.status).toBe('quoted');
+    await h.wallet.rotateCredential();
+    h.advance(5001);
+    const { nextAt } = await h.swaps.tick();
+    expect(nextAt).toBe(Date.parse(prepared.funding!.createdAt) + 60_000);
+    expect((await h.record()).version).toBe(prepared.version);
+  });
+
+  it("settles another store's copy of a journaled funding that was refused unsent", async () => {
+    const h = await swapHarness();
+    await h.confirm();
+    await h.tick(3);
+    const { fundingId } = await h.record();
+    const otherStore = new MemoryStore();
+    const other = await h.worker(otherStore);
+    // Right after this process journals `submitting`, the other process adopts that copy, and this
+    // process's credential then expires, so its Execute is refused before anything is sent.
+    const save = h.store.save.bind(h.store);
+    let raced = false;
+    h.store.save = async (entry, options) => {
+      const result = await save(entry, options);
+      if (!raced && (await h.store.codec!.decode(entry)).funding?.status === 'submitting') {
+        raced = true;
+        await other.swaps
+          .resolveReconciliation({
+            swapId: entry.id,
+            txnId: 'not-this-one',
+            resolution: 'not-broadcast'
+          })
+          .catch(() => undefined);
+        const state = JSON.parse((await h.waas.store.read('wallet'))!);
+        state.credential.expiresAt = new Date(0).toISOString();
+        await h.waas.store.write('wallet', JSON.stringify(state));
+      }
+      return result;
+    };
+    await h.tick();
+    expect(raced).toBe(true);
+    expect(executes(h)).toHaveLength(0);
+    const stale = () => JSON.parse(otherStore.values.get(`operation:${fundingId}`)!).status;
+    expect(stale()).toBe('submitting');
+    h.store.save = save;
+    // This process retries under a new ID; the other one replaces its copy from the swap record.
+    await h.tick();
+    h.advance(5001);
+    await other.swaps.tick();
+    expect(stale()).toBe('failed');
+    expect((await h.record()).fundingId).toBe(`${fundingId}_r1`);
   });
 
   it('adopts a swap record in pending over a local wallet-store copy stuck in unknown', async () => {

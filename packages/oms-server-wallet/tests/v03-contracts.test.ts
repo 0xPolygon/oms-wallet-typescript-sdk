@@ -1098,7 +1098,7 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
 describe('review-audit boundary regressions', () => {
   it('blocks mis-scoped swap adapters in list() and tick() so wallet B never executes wallet A swaps', async () => {
     const h = await swapHarness();
-    await h.confirm();
+    const { id: swapId } = await h.confirm();
 
     // Wallet B has a DIFFERENT EVM address but erroneously points at wallet A's swap store.
     const storeB = new MemoryStore();
@@ -1150,9 +1150,21 @@ describe('review-audit boundary regressions', () => {
     );
     await walletB.createOrRestore();
     const callsBefore = remoteB.calls.length;
-    // Records are sealed per wallet namespace, so wallet B cannot even decrypt them.
-    await expect(walletB.swaps.list()).rejects.toMatchObject({ code: 'STORAGE_INTEGRITY' });
-    await expect(walletB.swaps.tick()).rejects.toMatchObject({ code: 'STORAGE_INTEGRITY' });
+    // Records are sealed per wallet namespace, so wallet B cannot even decrypt them: they are
+    // reported as unreadable, and no debit of wallet B runs while the chain they hold is unknown.
+    const page = await walletB.swaps.list();
+    expect(page.items).toHaveLength(0);
+    expect(page.unreadable).toEqual([swapId]);
+    expect((await walletB.swaps.tick()).unreadable).toEqual([swapId]);
+    await expect(
+      walletB.evm.prepareTransfer({
+        idempotencyKey: 'wallet-b-debit',
+        chainId: 8453,
+        to: '0x2222222222222222222222222222222222222222',
+        asset: 'native',
+        amount: '1'
+      })
+    ).rejects.toMatchObject({ code: 'STORAGE_INTEGRITY' });
     // Wallet B must never Prepare or Execute anything for wallet A's swap.
     expect(
       remoteB.calls
@@ -1193,7 +1205,12 @@ describe('review-audit boundary regressions', () => {
       { version: original.version + 1 },
       { createdAt: '2020-01-01T00:00:00.000Z' },
       { intentId: 'other-intent' },
-      { payload: original.payload.replace(/"data":"./, '"data":"A') }
+      {
+        payload: original.payload.replace(
+          /"data":"(.)/,
+          (_, first: string) => `"data":"${first === 'A' ? 'B' : 'A'}`
+        )
+      }
     ];
     for (const edit of edits) {
       h.store.entries.set(q.id, { ...original, ...edit });

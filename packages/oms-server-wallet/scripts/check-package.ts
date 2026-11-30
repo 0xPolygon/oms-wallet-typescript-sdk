@@ -334,6 +334,16 @@ createServerWallet({ publishableKey: key, oidc, storage: 'memory', aproval: 'all
 createServerWallet({ publishableKey: key, oidc, store: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor() });
 // @ts-expect-error server wallets do not take an HTTP origin
 createServerWallet({ publishableKey: key, origin: 'https://app.example', oidc, storage: 'memory' });
+// ...and one level down, in oidc, cache, attestation and storage:
+// @ts-expect-error misspelled sessionLifetimeSeconds
+createServerWallet({ publishableKey: key, oidc: { ...oidc, sessionLifeTimeSeconds: 60 }, storage: 'memory' });
+// @ts-expect-error misspelled trustedPcr0s
+createServerWallet({ publishableKey: key, oidc, storage: 'memory', attestation: { trustedPcr0: ['00'] } });
+// @ts-expect-error misspelled encryptionKey
+createServerWallet({ publishableKey: key, oidc, storage: { adapter: state, encryptionkey: encryptionKey }, executor: createSingleProcessExecutor() });
+// @ts-expect-error misspelled idleTimeoutMs
+createServerWalletService({ publishableKey: key, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: 'memory', cache: { idleTimeOutMs: 5 } });
+void createServerWalletService({ publishableKey: key, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken, sessionLifetimeSeconds: 60 }, storage: 'memory', cache: { maxHandles: 5, idleTimeoutMs: 5 }, attestation: { allowDebugEnclave: true } }).forSubject('x').restore;
 
 // Tron transfers and calls mirror EVM: prepareTransfer / prepareCall, with maxQuotedFee.
 void wImmediate.tron.sendTransfer({ idempotencyKey: 'consumer-trc20', network: 'tron:nile', to: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', asset: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', amount: '1', maxQuotedFee: '1000000' });
