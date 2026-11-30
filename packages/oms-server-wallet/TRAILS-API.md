@@ -148,6 +148,7 @@ export interface ListSwapsOptions {
 ```typescript
 export interface SwapListPage {
     readonly items: readonly SwapView[];
+    readonly unreadable?: readonly string[];
     readonly nextCursor?: string;
 }
 ```
@@ -167,6 +168,7 @@ Result of `wallet.swaps.tick`, returning the earliest pending alarm timestamp.
 ```typescript
 export interface TickSwapsResult {
     readonly nextAt: number | null;
+    readonly unreadable?: readonly string[];
 }
 ```
 
@@ -240,7 +242,8 @@ Opaque durable swap entry persisted by `SwapStore` / `NamespacedSwapStore`.
 Hosts index the metadata fields for queries and wake-up alarms and store `payload` as given:
 the SDK encrypts it (AES-256-GCM) and authenticates it together with every metadata field and
 the wallet namespace, so an edited entry fails with `STORAGE_INTEGRITY`. Replaying an older
-authentic entry is not detected; the store must not roll back.
+authentic entry, or leaving an entry out of `list`, is not detected: the store must not roll
+back, delete entries, or change `active` (which decides the swaps that hold a chain).
 
 ```typescript
 export interface StoredSwapEntry {
@@ -362,9 +365,12 @@ export type SwapPhase = "quoted" | "preparing" | "activating" | "funding" | "set
 
 ### `SwapOutcomeEvidence`
 
-What a `succeeded` or `refunded` phase rests on. `'provider-reported'`: the Trails receipt says so
-and its addresses, token and amount match the quote, but the SDK did not read the destination or
-refund transfer on chain. `'chain-verified'`: the SDK read the outcome on chain itself (recovery).
+What a `succeeded` or `refunded` phase rests on. `'provider-reported'`: the Trails receipt says so,
+but the SDK did not read the transfer on chain. For `succeeded` the receipt's recipient and token
+match the quote and its amount is at least the quoted minimum; for `refunded` the refund is for
+this intent, non-zero, to the wallet, on the origin or destination chain (its token and amount
+are not checked: refunds can be fee-adjusted or paid on the destination side).
+`'chain-verified'`: the SDK read the outcome on chain itself (recovery).
 
 ```typescript
 export type SwapOutcomeEvidence = "provider-reported" | "chain-verified";

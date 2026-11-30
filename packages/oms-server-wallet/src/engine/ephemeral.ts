@@ -1,5 +1,4 @@
 import type { NetworkFamily } from '../protocol.js';
-import type { State } from '../state.js';
 import type { ExclusiveExecutor } from '../storage.js';
 import type { IdentityWallet, WalletSnapshot } from '../types.js';
 import type { EngineCore } from './core.js';
@@ -24,8 +23,19 @@ const creating = new Map<string, Promise<unknown>>();
  * `close()` starts, every later or queued call throws `WALLET_CLOSED`.
  */
 export class ClosableExecutor implements ExclusiveExecutor {
-  closed = false;
+  private selfClosed = false;
   private readonly inner = createSingleProcessExecutor();
+
+  /** `ownerClosed`: whether the service that made this handle has closed. */
+  constructor(private readonly ownerClosed: () => boolean = () => false) {}
+
+  get closed(): boolean {
+    return this.selfClosed || this.ownerClosed();
+  }
+
+  close(): void {
+    this.selfClosed = true;
+  }
 
   run<T>(task: () => Promise<T>): Promise<T> {
     if (this.closed) return Promise.reject(closedError());
@@ -51,22 +61,6 @@ export class EphemeralLifecycle {
     private readonly executor: ClosableExecutor
   ) {}
 
-  private snapshot(state: State): WalletSnapshot {
-    return {
-      wallets: { ...state.wallets },
-      disabled: false,
-      expiresAt: state.credential?.expiresAt,
-      credentialId: state.credential?.credentialId,
-      creationUncertain: state.creating.length > 0
-    };
-  }
-
-  /** Whether the credential is valid for at least another minute. */
-  private signedIn(state: State): boolean {
-    const expiresAt = state.credential?.expiresAt;
-    return !!expiresAt && Date.parse(expiresAt) > this.core.now() + 60_000;
-  }
-
   /**
    * Bind wallets that exist; never create one. With `families`, costs nothing on a handle that
    * already holds them and a valid credential.
@@ -78,9 +72,9 @@ export class EphemeralLifecycle {
       const state = await this.core.load();
       // Without `families` it always looks up which wallets exist, so only a named set can skip.
       const bound = !!requested && requested.every((family) => state.wallets[family]);
-      if (!(bound && this.signedIn(state) && !Object.keys(pins).length))
+      if (!(bound && this.core.credentialValid(state) && !Object.keys(pins).length))
         await this.core.restoreExisting(state, requested, pins);
-      return this.snapshot(state);
+      return this.core.snapshot(state);
     });
   }
 
@@ -102,7 +96,7 @@ export class EphemeralLifecycle {
     const task = this.executor.run(async () => {
       const state = await this.core.load();
       await this.core.ensure(state, requested, { create: true, pins });
-      return this.snapshot(state);
+      return this.core.snapshot(state);
     });
     creating.set(key, task);
     try {
@@ -119,7 +113,7 @@ export class EphemeralLifecycle {
   }
 
   inspect(): Promise<WalletSnapshot> {
-    return this.executor.run(async () => this.snapshot(await this.core.load()));
+    return this.executor.run(async () => this.core.snapshot(await this.core.load()));
   }
 
   rotateCredential(): Promise<WalletSnapshot> {
@@ -134,7 +128,7 @@ export class EphemeralLifecycle {
         );
       await this.core.revoke(state);
       await this.core.ensure(state, held);
-      return this.snapshot(state);
+      return this.core.snapshot(state);
     });
   }
 
@@ -143,7 +137,7 @@ export class EphemeralLifecycle {
    * an earlier revoke failed, and does nothing once the credential is gone.
    */
   async close(): Promise<void> {
-    this.executor.closed = true;
+    this.executor.close();
     await this.executor.runAfterClose(async () => {
       const state = await this.core.load();
       if (state.credential) await this.core.revoke(state);

@@ -10,6 +10,8 @@ import {
 } from './fixtures/trails.js';
 import { swapHarness } from './swap-harness.js';
 
+const RECIPIENT = '0x2222222222222222222222222222222222222222';
+
 const executes = (h: Awaited<ReturnType<typeof swapHarness>>) =>
   h.waas.remote.calls.filter((c) => c.method === 'Execute');
 
@@ -129,7 +131,7 @@ describe('durable swap execution', () => {
       h.wallet.evm.prepareTransfer({
         idempotencyKey: 'normal-transfer',
         chainId: 137 as const,
-        to: owner,
+        to: RECIPIENT,
         asset: 'native',
         amount: '1'
       })
@@ -581,7 +583,7 @@ it('blocks an already prepared ordinary transfer when a swap subsequently reserv
   const prepared = await h.wallet.evm.prepareTransfer({
     idempotencyKey: 'prepared-normal-1',
     chainId: 137 as const,
-    to: owner,
+    to: RECIPIENT,
     asset: 'native',
     amount: '1'
   });
@@ -732,7 +734,7 @@ describe('settled funding and recovery operations', () => {
       h.wallet.evm.prepareTransfer({
         idempotencyKey: 'after-refused-funding',
         chainId: 137 as const,
-        to: owner,
+        to: RECIPIENT,
         asset: 'native',
         amount: '1'
       })
@@ -769,7 +771,7 @@ describe('settled funding and recovery operations', () => {
       h.wallet.evm.prepareTransfer({
         idempotencyKey: 'after-presubmit-expiry',
         chainId: 137 as const,
-        to: owner,
+        to: RECIPIENT,
         asset: 'native',
         amount: '1'
       })
@@ -800,7 +802,7 @@ describe('settled funding and recovery operations', () => {
       h.wallet.evm.prepareTransfer({
         idempotencyKey: 'blocked-during-reconcile',
         chainId: 137 as const,
-        to: owner,
+        to: RECIPIENT,
         asset: 'native',
         amount: '1'
       })
@@ -931,5 +933,62 @@ describe('settled funding and recovery operations', () => {
         amount: '1'
       })
     ).resolves.toMatchObject({ status: 'quoted' });
+  });
+});
+
+describe('swap store entries that cannot be trusted', () => {
+  it('keeps readable swaps advancing and reports an unreadable entry, while debits fail closed', async () => {
+    const h = await swapHarness();
+    await funded(h);
+    const healthy = await h.record();
+    const entry = h.store.entries.get('swap-test-0001')!;
+    h.store.entries.set('swap-corrupt-01', {
+      ...entry,
+      id: 'swap-corrupt-01',
+      intentId: `0x${'ab'.repeat(32)}`,
+      payload: `${entry.payload.slice(0, -4)}AAAA`
+    });
+    h.advance(5001);
+    expect(await h.swaps.tick()).toMatchObject({ unreadable: ['swap-corrupt-01'] });
+    const advanced = await h.record();
+    expect(advanced.version).toBeGreaterThan(healthy.version);
+    expect(advanced.error).toBeUndefined();
+    const page = await h.swaps.list();
+    expect(page.items.map((item) => item.id)).toEqual(['swap-test-0001']);
+    expect(page.unreadable).toEqual(['swap-corrupt-01']);
+    await expect(
+      h.wallet.evm.prepareTransfer({
+        idempotencyKey: 'while-unreadable',
+        chainId: 8453,
+        to: RECIPIENT,
+        asset: 'native',
+        amount: '1'
+      })
+    ).rejects.toMatchObject({ code: 'STORAGE_INTEGRITY' });
+  });
+
+  it.each([
+    ['for another intent', { intentId: `0x${'cd'.repeat(32)}` }],
+    ['of nothing', { tokenAmount: '0' }]
+  ])('does not accept a refund %s as the outcome', async (_, refund) => {
+    const h = await swapHarness();
+    await funded(h);
+    h.receipt.status = 'REFUNDED';
+    h.receipt.refundTransaction = {
+      ...h.receipt.depositTransaction!,
+      type: 'REFUND',
+      status: 'SUCCEEDED',
+      toAddress: owner,
+      ...refund
+    };
+    await h.tick();
+    expect(await h.record()).toMatchObject({ phase: 'attention', error: 'REFUND_REQUIRES_REVIEW' });
+  });
+
+  it('lists swaps made under an earlier Trails environment', async () => {
+    const h = await swapHarness();
+    await h.confirm();
+    h.restart(true, 'changed-project');
+    expect((await h.swaps.list()).items.map((item) => item.id)).toEqual(['swap-test-0001']);
   });
 });

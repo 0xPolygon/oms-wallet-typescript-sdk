@@ -18,9 +18,12 @@ export type SwapPhase =
   | 'refunded';
 
 /**
- * What a `succeeded` or `refunded` phase rests on. `'provider-reported'`: the Trails receipt says so
- * and its addresses, token and amount match the quote, but the SDK did not read the destination or
- * refund transfer on chain. `'chain-verified'`: the SDK read the outcome on chain itself (recovery).
+ * What a `succeeded` or `refunded` phase rests on. `'provider-reported'`: the Trails receipt says so,
+ * but the SDK did not read the transfer on chain. For `succeeded` the receipt's recipient and token
+ * match the quote and its amount is at least the quoted minimum; for `refunded` the refund is for
+ * this intent, non-zero, to the wallet, on the origin or destination chain (its token and amount
+ * are not checked: refunds can be fee-adjusted or paid on the destination side).
+ * `'chain-verified'`: the SDK read the outcome on chain itself (recovery).
  */
 export type SwapOutcomeEvidence = 'provider-reported' | 'chain-verified';
 
@@ -110,6 +113,8 @@ export interface SwapRecord {
   repairAttemptedAt?: string;
   recoveries: RecoveryRecord[];
   activeRecoveryId?: string;
+  /** Final copies of journaled attempts refused unsent (`CREDENTIAL_CHANGED`), replaced by a retry. */
+  retired?: StoredEvmOperation[];
 }
 
 /**
@@ -117,7 +122,8 @@ export interface SwapRecord {
  * Hosts index the metadata fields for queries and wake-up alarms and store `payload` as given:
  * the SDK encrypts it (AES-256-GCM) and authenticates it together with every metadata field and
  * the wallet namespace, so an edited entry fails with `STORAGE_INTEGRITY`. Replaying an older
- * authentic entry is not detected; the store must not roll back.
+ * authentic entry, or leaving an entry out of `list`, is not detected: the store must not roll
+ * back, delete entries, or change `active` (which decides the swaps that hold a chain).
  */
 export interface StoredSwapEntry {
   readonly id: string;
@@ -330,6 +336,8 @@ export interface ListSwapsOptions {
 
 export interface SwapListPage {
   readonly items: readonly SwapView[];
+  /** IDs of entries on this page that failed authentication or belong to another wallet. */
+  readonly unreadable?: readonly string[];
   readonly nextCursor?: string;
 }
 
@@ -342,6 +350,11 @@ export interface TickSwapsOptions {
 export interface TickSwapsResult {
   /** Epoch ms timestamp for the next scheduled wake-up, or `null` when no active swaps remain. */
   readonly nextAt: number | null;
+  /**
+   * IDs of active entries that failed authentication or belong to another wallet. Other swaps keep
+   * advancing, but no EVM debit runs (`STORAGE_INTEGRITY`) until each is repaired or removed.
+   */
+  readonly unreadable?: readonly string[];
 }
 
 export interface PrepareRecoveryInput {

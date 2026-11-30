@@ -43,7 +43,10 @@ export class WalletEngine {
         return {
           wallet: state.wallets.evm,
           disabled: state.disabled,
-          credentialId: state.credential?.credentialId
+          // Only a credential that can still execute what it prepared.
+          credentialId: this.core.credentialValid(state, 0)
+            ? state.credential?.credentialId
+            : undefined
         };
       },
       markSwapsCoordinatedLocked: async () => {
@@ -98,7 +101,7 @@ export class WalletEngine {
       prepareEvmTransferLocked: (id, transfer, options) =>
         this.evm.prepareEvmTransferInternal(id, transfer, 'immediate', options),
       executeEvmOperationLocked: (id, kinds, options) =>
-        this.evm.executeEvmInternal(id, kinds, undefined, options),
+        this.evm.executeEvmInternal(id, kinds, options),
       prepareDeploymentLocked: (id, chainId) =>
         this.evm.prepareInternalEvm(id, chainId, 'deployment'),
       prepareRecoveryLocked: (id, transaction) => {

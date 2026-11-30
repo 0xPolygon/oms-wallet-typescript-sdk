@@ -86,7 +86,9 @@ if (prepared.status === 'quoted' && prepared.reviewId) {
 
 // Observe without holding the wallet lock across sleeps
 const result = await wallet.evm.waitForOperation(transferId, { timeoutMs: 30_000 });
-const guidance = describeOperation(result.operation);
+if (result.operation) {
+  const guidance = describeOperation(result.operation);
+}
 ```
 
 ## Multi-tenant backends (`createServerWalletService`)
@@ -321,7 +323,7 @@ await wallet.close(); // revokes this handle's credential
 ```
 
 - **Records live as long as the handle.** `idempotencyKey` protects retries on this handle only: a retry that lands on another process or a new handle prepares a new transaction. Your app owns duplicate protection across processes, for example with the `txnId` it saves in `onPrepared`, and recovers with `getTransactionStatus(txnId)` or `waitForTransaction({ txnId, expiresAt })`, which work from any handle.
-- **Creating wallets is explicit.** `restore()` binds wallets that exist and throws `WALLET_NOT_INITIALIZED` otherwise; transactions never create one. `create({ families })` also creates the missing ones. Call `create()` only where a user's wallets are first set up, such as signup, and `restore()` everywhere else: WaaS does not deduplicate wallet creation, so two processes creating one new user's wallets at the same time give that user two wallets per family. Within one process, concurrent `create()` calls for a user run one at a time. If a create response is lost, the SDK looks for the created wallet and, if it cannot find it, throws `CREATION_UNCERTAIN` instead of creating again.
+- **Creating wallets is explicit.** `restore()` binds wallets that exist and throws `WALLET_NOT_INITIALIZED` otherwise; transactions never create one. `create({ families })` also creates the missing ones. Call `create()` only where a user's wallets are first set up, such as signup, and `restore()` everywhere else: WaaS does not deduplicate wallet creation, so two processes creating one new user's wallets at the same time give that user two wallets per family. Within one process, concurrent `create()` calls for a user run one at a time. If a create response is lost, the SDK looks for the created wallet and, if it cannot find it, throws `CREATION_UNCERTAIN` instead of creating again; two minutes later, when the lost request can no longer complete, a call that still finds no wallet creates it.
 - **Duplicate wallets.** If a user ends up with more than one wallet for a family, restore fails with `WALLET_MISMATCH`. List them with `listWallets()`, choose one (for example the one holding funds), and pass it as `restore({ wallets: { evm: address } })` (durable: `createOrRestore({ wallets })`, which remembers the choice).
 - **Swaps** work the same way (`swaps: trails(...)`). Their records live in the Trails `storage`, which every process of a user must share; its compare-and-set contract makes concurrent processes safe (see the swaps guide).
 - **Parallel sends from one wallet** are limited by the chain, not the SDK: in testing, Solana handled 12 at once, while EVM (relayed) and Tron started failing or refusing beyond about 4. Failures were clean (nothing sent twice); keep same-wallet bursts small on EVM and Tron.
@@ -342,7 +344,7 @@ const wallet = wallets.forSubject(authenticatedUserId); // a lookup, not authori
 await wallet.restore({ families: ['evm'] }); // free on a warm handle
 ```
 
-A handle evicted for size or idleness is dropped without revoking its credential, so a request still using it finishes. `wallets.evict(subject)` (for example at sign-out) and `wallets.close()` (at shutdown) revoke.
+A handle evicted for size or idleness is dropped without revoking its credential, so a request still using it finishes; the credential expires on its own. `wallets.evict(subject)` (for example at sign-out) and `wallets.close()` (at shutdown) revoke cached handles, and `close()` retries any revoke that failed. After `close()`, every handle the service made refuses calls, including dropped ones you kept.
 
 ## Errors
 

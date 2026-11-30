@@ -26,12 +26,7 @@ import { WalletError } from '../errors.js';
 import { tronToHex } from '../internal/protocol/addresses.js';
 import { TRON_CHAIN_IDS } from '../internal/protocol/networks.js';
 import { chainQuoteSchema } from '../protocol.js';
-import {
-  refreshStatus,
-  resolveNotBroadcast,
-  settleExecuteError,
-  statusView
-} from '../settlement.js';
+import { refreshStatus, resolveNotBroadcast, statusView } from '../settlement.js';
 import { validateTronTypedData } from '../typed-data.js';
 import { parseWaas } from '../validation.js';
 import {
@@ -78,22 +73,10 @@ export class ChainEngine {
   ): Promise<SolanaOperation> {
     const { idempotencyKey, transfer } = normalizeSolanaTransfer(input);
     return this.core.config.executor.run(async () => {
-      const prepared = await this.prepareSolanaTransferInternal(
-        idempotencyKey,
-        transfer,
-        'immediate'
+      await this.prepareSolanaTransferInternal(idempotencyKey, transfer, 'immediate');
+      return projectSolanaOperation(
+        await this.executeChainInternal('solana', idempotencyKey, ['transfer'], { onPrepared })
       );
-      if (prepared.status === 'quoted') {
-        if (onPrepared) await onPrepared(projectSolanaOperation(prepared));
-        const executed = await this.executeChainInternal(
-          'solana',
-          prepared.id,
-          ['transfer'],
-          prepared.reviewId!
-        );
-        return projectSolanaOperation(executed);
-      }
-      return projectSolanaOperation(await this.refreshChain(prepared));
     });
   }
 
@@ -101,7 +84,9 @@ export class ChainEngine {
     const id = validateIdempotencyKey(idempotencyKey);
     const rev = validateReviewId(reviewId);
     return this.core.config.executor.run(async () =>
-      projectSolanaOperation(await this.executeChainInternal('solana', id, ['transfer'], rev))
+      projectSolanaOperation(
+        await this.executeChainInternal('solana', id, ['transfer'], { reviewId: rev })
+      )
     );
   }
 
@@ -180,12 +165,12 @@ export class ChainEngine {
     onPrepared?: PreparedHook
   ): Promise<TronOperation> {
     const { idempotencyKey, transfer, maxQuotedFee } = normalizeTronTransfer(input);
-    return this.core.config.executor.run(async () =>
-      this.sendTronLocked(
-        await this.prepareTronTransferInternal(idempotencyKey, transfer, maxQuotedFee, 'immediate'),
-        onPrepared
-      )
-    );
+    return this.core.config.executor.run(async () => {
+      await this.prepareTronTransferInternal(idempotencyKey, transfer, maxQuotedFee, 'immediate');
+      return projectTronOperation(
+        await this.executeChainInternal('tron', idempotencyKey, ['transfer'], { onPrepared })
+      );
+    });
   }
 
   async prepareTronCall(input: TronCallInput): Promise<TronOperation> {
@@ -199,43 +184,27 @@ export class ChainEngine {
 
   async sendTronCall(input: TronCallInput, onPrepared?: PreparedHook): Promise<TronOperation> {
     const { idempotencyKey, network, target, maxQuotedFee } = normalizeTronCall(input);
-    return this.core.config.executor.run(async () =>
-      this.sendTronLocked(
-        await this.prepareTronCallInternal(
-          idempotencyKey,
-          network,
-          target,
-          maxQuotedFee,
-          'immediate'
-        ),
-        onPrepared
-      )
-    );
-  }
-
-  private async sendTronLocked(
-    prepared: StoredChainOperation,
-    onPrepared?: PreparedHook
-  ): Promise<TronOperation> {
-    if (prepared.status === 'quoted' && onPrepared)
-      await onPrepared(projectTronOperation(prepared));
-    if (prepared.status === 'quoted')
-      return projectTronOperation(
-        await this.executeChainInternal(
-          'tron',
-          prepared.id,
-          [prepared.kind as 'transfer' | 'call'],
-          prepared.reviewId!
-        )
+    return this.core.config.executor.run(async () => {
+      await this.prepareTronCallInternal(
+        idempotencyKey,
+        network,
+        target,
+        maxQuotedFee,
+        'immediate'
       );
-    return projectTronOperation(await this.refreshChain(prepared));
+      return projectTronOperation(
+        await this.executeChainInternal('tron', idempotencyKey, ['call'], { onPrepared })
+      );
+    });
   }
 
   async executeTron(idempotencyKey: string, reviewId: string): Promise<TronOperation> {
     const id = validateIdempotencyKey(idempotencyKey);
     const rev = validateReviewId(reviewId);
     return this.core.config.executor.run(async () =>
-      projectTronOperation(await this.executeChainInternal('tron', id, ['transfer', 'call'], rev))
+      projectTronOperation(
+        await this.executeChainInternal('tron', id, ['transfer', 'call'], { reviewId: rev })
+      )
     );
   }
 
@@ -578,49 +547,32 @@ export class ChainEngine {
     }
   }
 
+  /** Execute a quoted operation; `reviewId` is checked when given (`send*` omits it). */
   private async executeChainInternal(
     family: 'solana' | 'tron',
     id: string,
     kinds: readonly StoredChainOperation['kind'][],
-    reviewId: string
+    options: { reviewId?: string; onPrepared?: PreparedHook }
   ): Promise<StoredChainOperation> {
-    const op = await this.core.readChainOperation(id, family);
-    if (!op || !kinds.includes(op.kind) || !op.quote)
-      throw new WalletError('NOT_FOUND', 'Prepared transaction not found.', 404);
-    this.core.assertNotCancelled(op);
-    assertReviewId(op, reviewId);
-    if (op.status !== 'quoted') return this.refreshChain(op);
+    const op = this.core.executable(await this.core.readChainOperation(id, family), kinds);
+    if (options.reviewId !== undefined) assertReviewId(op, options.reviewId);
+    if (op.status !== 'quoted' || !op.quote) return this.refreshChain(op);
     if (!op.quote.sponsored && !op.fee)
       throw new WalletError('SPONSORSHIP_REQUIRED', 'This transaction is not sponsored.', 409);
-    await this.core.expireBeforeSubmit(op);
     const state = await this.core.load();
-    if (op.credentialId) await this.core.assertPreparingCredential(state, op);
-    else await this.core.ensure(state, [family]);
-    // Re-check expiry after re-auth I/O so a short-lived quote is never sent to Execute.
-    await this.core.expireBeforeSubmit(op);
-    op.status = 'submitting';
-    op.submitted = true;
-    await this.core.writeOperation(op);
-    try {
-      const result = parseWaas(
-        this.chainStatusSchema(family),
-        await this.core.activeCall(
-          state,
-          'Execute',
-          {
-            txnId: op.quote.txnId,
-            ...(op.fee ? { feeOption: { token: op.fee.token.symbol, index: op.feeIndex } } : {})
-          },
-          [family],
-          { bound: !!op.credentialId }
-        )
-      );
-      op.status = result.status === 'quoted' ? 'unknown' : result.status;
-      if (result.txnHash) op.txnHash = result.txnHash;
-    } catch (error) {
-      await settleExecuteError(op, error, () => this.chainTransactionStatus(state, op));
-    }
-    await this.core.writeOperation(op);
+    const project = family === 'solana' ? projectSolanaOperation : projectTronOperation;
+    const onPrepared = options.onPrepared;
+    await this.core.submit(
+      state,
+      op,
+      {
+        txnId: op.quote.txnId,
+        ...(op.fee ? { feeOption: { token: op.fee.token.symbol, index: op.feeIndex } } : {})
+      },
+      this.chainStatusSchema(family),
+      () => this.chainTransactionStatus(state, op),
+      onPrepared && (() => onPrepared(project(op)))
+    );
     return op;
   }
 

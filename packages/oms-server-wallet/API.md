@@ -13,9 +13,13 @@ handle's methods follow the options: `approval: 'allow-immediate'` adds `send*`,
 `swaps`, and `signing` adds `signTypedData`.
 
 ```typescript
-export declare function createServerWallet<const TOptions extends ServerWalletOptions>(options: TOptions & {
+export declare function createServerWallet<const TOptions extends ServerWalletOptions>(options: TOptions & ({
     readonly [K in Exclude<keyof TOptions, ServerWalletOptions extends unknown ? keyof ServerWalletOptions : never>]: never;
-}): TOptions extends {
+} & {
+    readonly [K in ("oidc" | "cache" | "attestation" | "storage") & keyof TOptions]?: TOptions[K] extends object ? {
+        readonly [K in Exclude<keyof TOptions[K], (ServerWalletOptions extends unknown ? K extends keyof ServerWalletOptions ? Extract<ServerWalletOptions[K], object> : never : never) extends unknown ? keyof (ServerWalletOptions extends unknown ? K extends keyof ServerWalletOptions ? Extract<ServerWalletOptions[K], object> : never : never) : never>]: never;
+    } : unknown;
+})): TOptions extends {
     readonly storage: "memory";
 } ? InMemoryServerWallet<TOptions extends {
     readonly approval: "allow-immediate";
@@ -41,9 +45,13 @@ subject in a bounded cache with `evict(subject)` and `close()`. Handles from `fo
 the options like `createServerWallet`.
 
 ```typescript
-export declare function createServerWalletService<const TOptions extends ServerWalletServiceOptions>(options: TOptions & {
+export declare function createServerWalletService<const TOptions extends ServerWalletServiceOptions>(options: TOptions & ({
     readonly [K in Exclude<keyof TOptions, ServerWalletServiceOptions extends unknown ? keyof ServerWalletServiceOptions : never>]: never;
-}): TOptions extends {
+} & {
+    readonly [K in ("oidc" | "cache" | "attestation" | "storage") & keyof TOptions]?: TOptions[K] extends object ? {
+        readonly [K in Exclude<keyof TOptions[K], (ServerWalletServiceOptions extends unknown ? K extends keyof ServerWalletServiceOptions ? Extract<ServerWalletServiceOptions[K], object> : never : never) extends unknown ? keyof (ServerWalletServiceOptions extends unknown ? K extends keyof ServerWalletServiceOptions ? Extract<ServerWalletServiceOptions[K], object> : never : never) : never>]: never;
+    } : unknown;
+})): TOptions extends {
     readonly storage: "memory";
 } ? InMemoryServerWalletService<TOptions extends {
     readonly approval: "allow-immediate";

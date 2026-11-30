@@ -41,7 +41,7 @@ describe('strict wallet state validation', () => {
         version: 2,
         wallets: { evm: { id: 'w', address: 'x' } },
         disabled: false,
-        creating: []
+        creating: {}
       })
     ],
     [
@@ -50,7 +50,7 @@ describe('strict wallet state validation', () => {
         version: 2,
         wallets: { solana: { id: 'w', address: TRON_ADDRESS } },
         disabled: false,
-        creating: []
+        creating: {}
       })
     ],
     [
@@ -60,14 +60,14 @@ describe('strict wallet state validation', () => {
         wallets: {},
         credential: { id: '0x04', nonce: 'x' },
         disabled: false,
-        creating: []
+        creating: {}
       })
     ],
     ['an unrelated record', JSON.stringify({ unrelated: 'unrecognised record' })],
     ['an empty object', '{}'],
     [
       'a current record with unknown fields',
-      JSON.stringify({ version: 2, wallets: {}, disabled: false, creating: [], extra: 1 })
+      JSON.stringify({ version: 2, wallets: {}, disabled: false, creating: {}, extra: 1 })
     ]
   ])('fails closed on %s without contacting WaaS', async (_, value) => {
     const h = sdkHarness();

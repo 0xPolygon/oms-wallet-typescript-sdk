@@ -21,12 +21,7 @@ import type { PreparedHook } from './inputs.js';
 import { requireChain } from '../environment.js';
 import { WalletError } from '../errors.js';
 import { quoteSchema, statusSchema } from '../protocol.js';
-import {
-  refreshStatus,
-  resolveNotBroadcast,
-  settleExecuteError,
-  statusView
-} from '../settlement.js';
+import { refreshStatus, resolveNotBroadcast, statusView } from '../settlement.js';
 import { validateTypedData } from '../typed-data.js';
 import { parseWaas } from '../validation.js';
 import {
@@ -77,17 +72,8 @@ export class EvmEngine {
       amount: input.amount
     });
     return this.core.config.executor.run(async () => {
-      const prepared = await this.prepareEvmTransferInternal(id, transfer, 'immediate');
-      if (prepared.status === 'quoted') {
-        if (onPrepared) await onPrepared(projectEvmOperation(prepared));
-        const executed = await this.executeEvmInternal(
-          prepared.id,
-          ['transfer'],
-          prepared.reviewId
-        );
-        return projectEvmOperation(executed);
-      }
-      return projectEvmOperation(await this.refreshEvm(prepared));
+      await this.prepareEvmTransferInternal(id, transfer, 'immediate');
+      return projectEvmOperation(await this.executeEvmInternal(id, ['transfer'], { onPrepared }));
     });
   }
 
@@ -103,18 +89,10 @@ export class EvmEngine {
   async sendEvmCall(input: unknown, onPrepared?: PreparedHook): Promise<EvmOperation> {
     const { idempotencyKey, chainId, transaction } = normalizeEvmCall(input);
     return this.core.config.executor.run(async () => {
-      const prepared = await this.prepareEvmCallInternal(
-        idempotencyKey,
-        chainId,
-        transaction,
-        'immediate'
+      await this.prepareEvmCallInternal(idempotencyKey, chainId, transaction, 'immediate');
+      return projectEvmOperation(
+        await this.executeEvmInternal(idempotencyKey, ['call'], { onPrepared })
       );
-      if (prepared.status === 'quoted') {
-        if (onPrepared) await onPrepared(projectEvmOperation(prepared));
-        const executed = await this.executeEvmInternal(prepared.id, ['call'], prepared.reviewId);
-        return projectEvmOperation(executed);
-      }
-      return projectEvmOperation(await this.refreshEvm(prepared));
     });
   }
 
@@ -122,7 +100,7 @@ export class EvmEngine {
     const id = validateIdempotencyKey(idempotencyKey);
     const rev = validateReviewId(reviewId);
     return this.core.config.executor.run(async () =>
-      projectEvmOperation(await this.executeEvmInternal(id, PUBLIC_EVM_TX_KINDS, rev))
+      projectEvmOperation(await this.executeEvmInternal(id, PUBLIC_EVM_TX_KINDS, { reviewId: rev }))
     );
   }
 
@@ -275,6 +253,9 @@ export class EvmEngine {
     // Reload state after the debit gate in case gate refreshes advanced the nonce or rotated credentials.
     state = await this.core.load();
     await this.core.ensure(state, ['evm']);
+    const wallet = state.wallets.evm!.address.toLowerCase();
+    if (transfer.to.toLowerCase() === wallet || transfer.asset.toLowerCase() === wallet)
+      throw new WalletError('INVALID_ADDRESS', 'A transfer cannot target the sending wallet.');
     const op: StoredEvmOperation = {
       id,
       kind: 'transfer',
@@ -439,46 +420,35 @@ export class EvmEngine {
     }
   }
 
+  /**
+   * Execute a quoted operation. `reviewId` is checked when given; `send*` and swaps execute the
+   * operation they prepared themselves.
+   */
   async executeEvmInternal(
     id: string,
     kinds: readonly StoredEvmOperation['kind'][],
-    reviewId?: string,
-    options: { skipGate?: boolean; bypassReviewId?: boolean } = {}
+    options: { reviewId?: string; skipGate?: boolean; onPrepared?: PreparedHook } = {}
   ): Promise<StoredEvmOperation> {
-    const op = await this.core.readEvmOperation(id);
-    if (!op || !kinds.includes(op.kind))
-      throw new WalletError('NOT_FOUND', 'Prepared transaction not found.', 404);
-    this.core.assertNotCancelled(op);
-    if (!options.bypassReviewId) assertReviewId(op, reviewId);
-    if (op.status !== 'quoted') return this.refreshEvm(op);
-    if (!op.quote?.sponsored)
+    const op = this.core.executable(await this.core.readEvmOperation(id), kinds);
+    if (options.reviewId !== undefined) assertReviewId(op, options.reviewId);
+    if (op.status !== 'quoted' || !op.quote) return this.refreshEvm(op);
+    if (!op.quote.sponsored)
       throw new WalletError('SPONSORSHIP_REQUIRED', 'Transaction requires gas sponsorship.', 409);
-    await this.core.expireBeforeSubmit(op);
-    let state = await this.core.load();
-    await this.checkEvmDebitGate(state, op.chainId, op.id, options.skipGate);
-    // Reload state after the debit gate in case gate refreshes advanced the nonce or rotated credentials.
-    state = await this.core.load();
-    if (op.credentialId) await this.core.assertPreparingCredential(state, op);
-    else await this.core.ensure(state, ['evm']);
-    // Re-check expiry after debit gate / re-auth I/O so an expired quote is never sent to Execute.
-    await this.core.expireBeforeSubmit(op);
-    op.status = 'submitting';
-    op.submitted = true;
-    await this.core.writeOperation(op);
-    const quote = op.quote;
-    try {
-      const result = parseWaas(
-        statusSchema,
-        await this.core.activeCall(state, 'Execute', { txnId: quote.txnId }, ['evm'], {
-          bound: !!op.credentialId
-        })
-      );
-      op.status = result.status === 'quoted' ? 'unknown' : result.status;
-      if (result.txnHash) op.txnHash = result.txnHash;
-    } catch (error) {
-      await settleExecuteError(op, error, () => this.evmTransactionStatus(state, quote.txnId));
-    }
-    await this.core.writeOperation(op);
+    // Check before the debit gate too, so an unsendable quote is reported without its I/O.
+    await this.core.assertSubmittable(await this.core.load(), op);
+    await this.checkEvmDebitGate(await this.core.load(), op.chainId, op.id, options.skipGate);
+    // Load again: the gate's refreshes may have advanced the nonce or replaced the credential.
+    const state = await this.core.load();
+    const { txnId } = op.quote;
+    const onPrepared = options.onPrepared;
+    await this.core.submit(
+      state,
+      op,
+      { txnId },
+      statusSchema,
+      () => this.evmTransactionStatus(state, txnId),
+      onPrepared && (() => onPrepared(projectEvmOperation(op)))
+    );
     return op;
   }
 

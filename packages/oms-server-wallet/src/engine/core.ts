@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import type { CoordinatorGate } from '../internal/swapsBridge.js';
 import type { NetworkFamily, RemoteWallet } from '../protocol.js';
+import type { TransactionStatus } from '../settlement.js';
 import type {
   OperationIndexBucket,
   State,
@@ -36,6 +37,7 @@ import {
   walletFamily,
   walletSchema
 } from '../protocol.js';
+import { settleExecuteError } from '../settlement.js';
 import {
   OPERATION_INDEX_BUCKETS,
   OPERATION_INDEX_CHUNK_SIZE,
@@ -100,6 +102,15 @@ const PRE_CREATE_REFUSALS: ReadonlySet<number> = new Set([
 ]);
 
 /**
+ * How long after an unanswered `CreateWallet` its outcome is settled. The SDK gives up on a request
+ * after 20 seconds; past that, the load balancer in front of WaaS closes a request that is still
+ * silent after its 60-second idle timeout, and the WaaS proxy cancels the enclave handler when its
+ * connection closes. By two minutes the request has ended, so a wallet list without the wallet
+ * proves nothing was created.
+ */
+const CREATE_SETTLED_MS = 120_000;
+
+/**
  * Identity, credential and operation-store core shared by the EVM and Solana/Tron engines.
  * Every method assumes the caller already holds the identity executor, except the lifecycle
  * methods, which acquire it themselves.
@@ -150,10 +161,7 @@ export class EngineCore {
       const state = await this.load();
       if (state.disabled) throw new WalletError('WALLET_DISABLED', 'This wallet is disabled.', 409);
       let all: RemoteWallet[];
-      if (
-        !state.credential?.expiresAt ||
-        Date.parse(state.credential.expiresAt) <= this.now() + 60_000
-      ) {
+      if (!this.credentialValid(state)) {
         all = await this.signInForListing(state);
       } else {
         try {
@@ -237,10 +245,13 @@ export class EngineCore {
     await this.writeOperation(op);
   }
 
-  /** Refuse to execute an operation that was cancelled. */
-  assertNotCancelled(op: StoredOperationRecord): void {
+  /** The operation `execute` was asked for: refuses a missing, other-kind or cancelled one. */
+  executable<T extends StoredOperationRecord>(op: T | null, kinds: readonly string[]): T {
+    if (!op || !kinds.includes(op.kind))
+      throw new WalletError('NOT_FOUND', 'Prepared transaction not found.', 404);
     if (op.status === 'cancelled')
       throw new WalletError('OPERATION_CANCELLED', 'This operation was cancelled.', 409);
+    return op;
   }
 
   /**
@@ -249,45 +260,81 @@ export class EngineCore {
    * configured session lifetime when that is shorter.
    */
   prepareLifetimeMs(): number {
-    return Math.min(16 * 60_000, ((this.config.sessionLifetimeSeconds ?? 21_600) * 1000) / 2);
+    return Math.min(16 * 60_000, (this.lifetimeSeconds() * 1000) / 2);
   }
 
   /**
-   * Before Execute: a prepared transaction can only be executed by the credential that prepared
-   * it. If that credential is gone or expired, nothing is sent: the operation fails with
-   * `CREDENTIAL_CHANGED` and `provenUnsent`, and must be prepared again.
+   * Whether the credential has more than `marginMs` left. By default the margin is a minute, or a
+   * quarter of the session lifetime when that is shorter, so a short session is not renewed on
+   * every call.
    */
-  async assertPreparingCredential(state: State, op: StoredOperationRecord): Promise<void> {
-    const credential = state.credential;
-    if (
-      !op.credentialId ||
-      (credential?.credentialId === op.credentialId &&
-        credential.expiresAt &&
-        Date.parse(credential.expiresAt) > this.now())
-    )
-      return;
-    op.status = 'failed';
-    op.error = 'CREDENTIAL_CHANGED';
-    op.preClaimRefused = true;
-    await this.writeOperation(op);
-    throw new WalletError(
-      'CREDENTIAL_CHANGED',
-      'The credential that prepared this transaction has expired or been replaced, and only it can execute it; nothing was sent. Prepare it again.',
-      409
-    );
+  credentialValid(state: State, marginMs = Math.min(60_000, (this.lifetimeSeconds() * 1000) / 4)) {
+    const expiresAt = state.credential?.expiresAt;
+    return !!expiresAt && Date.parse(expiresAt) > this.now() + marginMs;
   }
 
-  async expireBeforeSubmit(op: StoredOperationRecord): Promise<void> {
-    if (!op.quote || Date.parse(op.quote.expiresAt) > this.now()) return;
-    op.status = 'expired';
-    op.error = 'QUOTE_EXPIRED';
-    op.preSubmitExpired = true;
+  private lifetimeSeconds() {
+    return this.config.sessionLifetimeSeconds ?? 21_600;
+  }
+
+  /**
+   * Whether a quoted operation may be sent now. A disabled wallet refuses it with nothing written.
+   * Only the unexpired credential that prepared it can execute it, so any other credential, or an
+   * expired quote, ends it as proven unsent (`CREDENTIAL_CHANGED` or `QUOTE_EXPIRED`).
+   */
+  async assertSubmittable(state: State, op: StoredOperationRecord): Promise<void> {
+    if (state.disabled) throw new WalletError('WALLET_DISABLED', 'This wallet is disabled.', 409);
+    if (
+      !op.credentialId ||
+      state.credential?.credentialId !== op.credentialId ||
+      !this.credentialValid(state, 0)
+    ) {
+      op.status = 'failed';
+      op.error = 'CREDENTIAL_CHANGED';
+      op.preClaimRefused = true;
+      await this.writeOperation(op);
+      throw new WalletError(
+        'CREDENTIAL_CHANGED',
+        'The credential that prepared this transaction has expired or been replaced, and only it can execute it; nothing was sent. Prepare it again.',
+        409
+      );
+    }
+    if (await this.expireIfStale(op))
+      throw new WalletError(
+        'QUOTE_EXPIRED',
+        'The quote expired before submission; nothing was sent. Prepare a new operation.',
+        409
+      );
+  }
+
+  /**
+   * Send a quoted operation with its preparing credential: check it, run `beforeSubmit` (the
+   * caller's `onPrepared`), check again, journal `submitting`, then Execute and settle the answer.
+   */
+  async submit(
+    state: State,
+    op: StoredOperationRecord,
+    params: Record<string, unknown>,
+    schema: z.ZodType<TransactionStatus>,
+    readStatus: () => Promise<TransactionStatus>,
+    beforeSubmit?: () => unknown
+  ): Promise<void> {
+    await this.assertSubmittable(state, op);
+    if (beforeSubmit) {
+      await beforeSubmit();
+      await this.assertSubmittable(state, op);
+    }
+    op.status = 'submitting';
+    op.submitted = true;
     await this.writeOperation(op);
-    throw new WalletError(
-      'QUOTE_EXPIRED',
-      'The quote expired before submission; nothing was sent. Prepare a new operation.',
-      409
-    );
+    try {
+      const result = parseWaas(schema, await this.call(state, 'Execute', params));
+      op.status = result.status === 'quoted' ? 'unknown' : result.status;
+      if (result.txnHash) op.txnHash = result.txnHash;
+    } catch (error) {
+      await settleExecuteError(op, error, readStatus);
+    }
+    await this.writeOperation(op);
   }
 
   async computeReviewId(params: Record<string, unknown>): Promise<string> {
@@ -319,13 +366,13 @@ export class EngineCore {
     return writeState(this.config.store, state);
   }
 
-  private snapshot(state: State): WalletSnapshot {
+  snapshot(state: State): WalletSnapshot {
     return {
       wallets: { ...state.wallets },
       disabled: state.disabled,
       expiresAt: state.credential?.expiresAt,
       credentialId: state.credential?.credentialId,
-      creationUncertain: state.creating.length > 0
+      creationUncertain: Object.keys(state.creating).length > 0
     };
   }
 
@@ -346,16 +393,10 @@ export class EngineCore {
     params: Record<string, unknown>,
     families: readonly NetworkFamily[] = ['evm'],
     options: {
-      /** Renew a credential with less than this left (default 60 seconds). */
+      /** Renew a credential with less than this left (default: see `credentialValid`). */
       readonly minLifetimeMs?: number;
-      /**
-       * Call with the current credential as is: no renewal and no retry under a new one. For
-       * Execute, whose transaction only the preparing credential can execute.
-       */
-      readonly bound?: boolean;
     } = {}
   ): Promise<unknown> {
-    if (options.bound) return this.call(state, method, params);
     await this.ensure(state, families, { minLifetimeMs: options.minLifetimeMs });
     try {
       return await this.call(state, method, params);
@@ -512,7 +553,7 @@ export class EngineCore {
       /** Whether a missing wallet may be created; defaults to `config.createWallets !== false`. */
       readonly create?: boolean;
       readonly pins?: WalletPins;
-      /** Renew a credential with less than this left (default 60 seconds). */
+      /** Renew a credential with less than this left (default: see `credentialValid`). */
       readonly minLifetimeMs?: number;
     } = {}
   ): Promise<void> {
@@ -524,11 +565,7 @@ export class EngineCore {
     if (state.disabled) throw new WalletError('WALLET_DISABLED', 'This wallet is disabled.', 409);
     const discoverFamilies = options.bindAllExisting ? NETWORK_FAMILIES : wanted;
     let discovered = false;
-    if (
-      !state.credential?.expiresAt ||
-      Date.parse(state.credential.expiresAt) <= this.now() + (options.minLifetimeMs ?? 60_000) ||
-      state.creating.some((family) => !state.wallets[family])
-    ) {
+    if (!this.credentialValid(state, options.minLifetimeMs)) {
       await this.signIn(state, discoverFamilies, pins);
       discovered = true;
     }
@@ -565,22 +602,26 @@ export class EngineCore {
           `No ${family} wallet exists for this identity yet. Call create() to create it.`,
           409
         );
-      if (state.creating.includes(family))
+      // The wallet list above has no wallet for this family. After an unanswered create, that only
+      // proves nothing was created once the request can no longer be running (see
+      // `CREATE_SETTLED_MS`); until then a second create could give the identity two wallets.
+      const pending = state.creating[family];
+      if (pending && Date.parse(pending) + CREATE_SETTLED_MS > this.now())
         throw new WalletError(
           'CREATION_UNCERTAIN',
-          'A previous create request has an unknown outcome. Restore again after upstream recovery; no duplicate wallet will be created.',
+          'A previous create request has an unknown outcome. Try again in two minutes; no duplicate wallet will be created.',
           409
         );
-      state.creating.push(family);
+      state.creating[family] = new Date(this.now()).toISOString();
       await this.save(state);
+      let answered = false;
       try {
-        const { wallet } = parseWaas(
-          z.object({ wallet: walletSchema }),
-          await this.call(state, 'CreateWallet', {
-            networkFamily: family,
-            reference: this.config.subject
-          })
-        );
+        const response = await this.call(state, 'CreateWallet', {
+          networkFamily: family,
+          reference: this.config.subject
+        });
+        answered = true;
+        const { wallet } = parseWaas(z.object({ wallet: walletSchema }), response);
         if (walletFamily(wallet) !== family || !isWalletAddress(family, wallet.address))
           throw new WalletError(
             'INVALID_RESPONSE',
@@ -588,21 +629,25 @@ export class EngineCore {
             502
           );
         state.wallets[family] = wallet;
-        state.creating = state.creating.filter((entry) => entry !== family);
+        delete state.creating[family];
         await this.save(state);
       } catch (error) {
-        // A verified pre-create WaaS refusal proves nothing was created: clear `creating` so a
-        // later retry can create it. Any other failure (5xx, network, timeout, malformed response)
-        // leaves the outcome unknown: never create again blindly, but re-check for the wallet it
-        // may have created.
-        if (error instanceof UpstreamError && PRE_CREATE_REFUSALS.has(error.upstreamCode)) {
-          state.creating = state.creating.filter((entry) => entry !== family);
-          if (state.credential) state.credential.expiresAt = undefined;
+        // WaaS answers only after its handler has finished, and it writes a wallet in one
+        // transaction, so after an attested answer the wallet either exists or never will. A
+        // refusal that comes before that write proves nothing was created. Any other answer is
+        // settled by re-checking the wallet list (which can lag a moment behind the write). Without
+        // an answer (timeout, dropped connection) the request may still be running, so the
+        // uncertain create blocks a second one until the wallet shows up.
+        answered ||= error instanceof UpstreamError;
+        const refusedBeforeCreate =
+          error instanceof UpstreamError && PRE_CREATE_REFUSALS.has(error.upstreamCode);
+        if (!refusedBeforeCreate && (await this.recheckCreated(state, family))) continue;
+        if (state.credential) state.credential.expiresAt = undefined;
+        if (answered) {
+          delete state.creating[family];
           await this.save(state);
           throw error;
         }
-        if (await this.recheckCreated(state, family)) continue;
-        if (state.credential) state.credential.expiresAt = undefined;
         await this.save(state);
         throw new WalletError(
           'CREATION_UNCERTAIN',
@@ -667,8 +712,7 @@ export class EngineCore {
     for (const family of NETWORK_FAMILIES) {
       const stored = state.wallets[family];
       const pinned = pins[family];
-      if (!stored && !pinned && !families.includes(family) && !state.creating.includes(family))
-        continue;
+      if (!stored && !pinned && !families.includes(family) && !state.creating[family]) continue;
       const found = all.filter((wallet) => walletFamily(wallet) === family);
       // The wallet this identity is bound to (stored), or the one the caller selected, decides
       // which wallet is used when the identity has more than one.
@@ -711,7 +755,7 @@ export class EngineCore {
           502
         );
       state.wallets[family] = bound;
-      state.creating = state.creating.filter((entry) => entry !== family);
+      delete state.creating[family];
     }
   }
 

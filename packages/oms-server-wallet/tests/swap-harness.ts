@@ -316,8 +316,8 @@ export async function swapHarness(native = false) {
       return handle;
     },
     /** Another process for the same identity: its own wallet state and lock, the same swap store. */
-    async worker() {
-      const other = create(true, 'default', new MemoryStore(), createSingleProcessExecutor());
+    async worker(walletStore = new MemoryStore()) {
+      const other = create(true, 'default', walletStore, createSingleProcessExecutor());
       await other.createOrRestore();
       return other;
     },

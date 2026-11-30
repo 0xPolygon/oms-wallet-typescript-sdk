@@ -88,17 +88,17 @@ so the outcome survives a restart. Settlement codes such as `SUBMISSION_UNCERTAI
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | `WALLET_NOT_INITIALIZED` | The family's wallet has not been created or restored on this handle; an in-memory handle's `restore()` found none on WaaS; in-memory transactions never create one. | Call `createOrRestore` (durable) or `create()` where the user's wallets are first set up (in-memory). |
-| `WALLET_DISABLED` | The wallet is disabled. | `enable()` it, or stop using it. |
+| `WALLET_DISABLED` | The wallet is disabled. `execute` and `send*` refuse a prepared transaction too, even if revoking the credential failed; the operation stays `quoted`. | `enable()` it, or stop using it. |
 | `WALLET_CLOSED` | The in-memory handle or in-memory wallet service was closed. | Create a new handle (or service). |
 | `WALLET_MISMATCH` | WaaS shows a different wallet than the one bound, the identity has several wallets for a family and none was selected, a selected wallet is not the identity's, or a swap belongs to another wallet. | For duplicates, list them with `listWallets()`, choose one (for example the one holding funds) and pass it as `wallets` to `createOrRestore` / `restore`. Otherwise investigate; do not retry blindly. |
 | `WALLET_BUSY` | Too many unresolved swaps for this wallet. | Reconcile existing swaps first. |
-| `CREATION_UNCERTAIN` | A create request has an unknown outcome and the created wallet did not show up when re-checked. | Restore again later (in-memory: `restore()`, not `create()`); the SDK does not create again. |
+| `CREATION_UNCERTAIN` | A create request got no answer from WaaS (timeout, dropped connection), and the wallet did not show up when re-checked. If WaaS did answer, with an error, and no wallet showed up, nothing was created: the SDK passes that error on and a later call creates again. | Try again after two minutes. Every call first looks for the wallet and uses it if it showed up; two minutes after the lost request, a call that still finds none creates it (in-memory: `restore()` meanwhile, and `create()` only after two minutes). |
 | `CREDENTIAL_CHANGED` | The credential that prepared a transaction expired or was replaced (`rotateCredential`, `disable`, `close`) before `execute`; only it can execute the transaction. Nothing was sent (`provenUnsent`). | Prepare it again. |
 | `NO_CREDENTIAL` | No credential is available for the request. | Retry; the SDK signs in again. |
 | `IDEMPOTENCY_CONFLICT` | The idempotency key was already used with different input or mode. | Use a new key for new input. |
 | `NOT_FOUND` | No operation, prepared transaction or swap has that ID. | Check the ID. |
 | `INVALID_STATE` | The operation is not in a state that allows the request (for example cancelling a submitted one). | Read the message and the operation's status. |
-| `STORAGE_INTEGRITY` | Stored state cannot be trusted: encrypted data failed authentication (wrong key, namespace or tampered data), or a record is corrupt or not in a recognised format. | Check `encryptionKey` and storage; needs operator attention, never ignore. |
+| `STORAGE_INTEGRITY` | Stored state cannot be trusted: encrypted data failed authentication (wrong key, namespace or tampered data), or a record is corrupt or not in a recognised format. For swaps, also every EVM debit while an active swap entry is unreadable (`tick()` and `list()` report it in `unreadable`). | Check `encryptionKey` and storage; needs operator attention, never ignore. |
 
 ### Review and approval
 

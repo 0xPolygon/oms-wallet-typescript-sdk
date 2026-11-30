@@ -30,7 +30,7 @@ export interface LockedEnginePrimitives {
   inspectLocked(): Promise<{
     wallet?: { id: string; address: string };
     disabled: boolean;
-    /** The credential this wallet state signs with, if signed in. */
+    /** The credential this wallet state signs with, if signed in and not expired. */
     credentialId?: string;
   }>;
   markSwapsCoordinatedLocked(): Promise<void>;
@@ -51,7 +51,7 @@ export interface LockedEnginePrimitives {
   executeEvmOperationLocked(
     id: string,
     kinds: readonly ('transfer' | 'call' | 'deployment' | 'recovery')[],
-    options: { skipGate: true; bypassReviewId?: true }
+    options: { skipGate: true }
   ): Promise<StoredEvmOperation>;
   prepareDeploymentLocked(id: string, chainId: number): Promise<StoredEvmOperation>;
   prepareRecoveryLocked(id: string, transaction: RecoveryTransaction): Promise<StoredEvmOperation>;

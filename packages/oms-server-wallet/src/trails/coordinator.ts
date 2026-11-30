@@ -147,10 +147,20 @@ export class SwapRecordCodec {
 }
 
 /**
- * How long a funding transaction prepared by another process's credential is left for that
- * process to execute before this one prepares a new one.
+ * How long a swap transaction prepared by another process's credential is left for that process
+ * to execute before this one prepares a new one.
  */
-const FOREIGN_FUNDING_GRACE_MS = 60_000;
+const FOREIGN_QUOTE_GRACE_MS = 60_000;
+
+/**
+ * A step another process may be running: nothing is written, and `tick` reports `until` as this
+ * swap's next wake-up instead of its stored, already due `nextAt`.
+ */
+class DeferredStep extends WalletError {
+  constructor(readonly until: number) {
+    super('SWAP_CONFLICT', 'Another process prepared this transaction and is executing it.', 409);
+  }
+}
 
 /** A fresh internal operation ID for a retried step: `<base>_r<n>`. */
 function retryId(id: string): string {
@@ -299,26 +309,47 @@ export class TrailsCoordinator {
   /** Give this wallet store the swap's internal operations it lacks, from the record's copies. */
   private async adoptLocked(record: SwapRecord): Promise<void> {
     const recovery = this.currentRecovery(record, false);
-    const copies = [record.funding, recovery?.deployment, recovery?.transaction].filter(
-      (op): op is StoredEvmOperation => !!op
-    );
+    const copies = [
+      ...(record.retired ?? []),
+      record.funding,
+      recovery?.deployment,
+      recovery?.transaction
+    ].filter((op): op is StoredEvmOperation => !!op);
     if (copies.length) await this.config.primitives.adoptEvmOperationsLocked(copies);
   }
 
-  private async activeRecordsLocked(): Promise<SwapRecord[]> {
+  private async activeRecordsLocked() {
     const entries = await this.config.store.list({ active: true, limit: 1001 });
     if (entries.length > 1000)
       throw new WalletError('WALLET_BUSY', 'Too many unresolved wallet operations.', 409);
-    const records = await Promise.all(entries.map((e) => this.config.codec.decode(e)));
-    if (records.length > 0) {
-      const snapshot = await this.config.primitives.inspectLocked();
-      const owner = snapshot.wallet?.address.toLowerCase();
-      for (const record of records) {
-        if (!owner || owner !== record.owner)
+    return this.decodeLocked(entries);
+  }
+
+  /**
+   * Decode entries one at a time, so one that fails authentication or belongs to another wallet is
+   * reported by ID instead of hiding every other swap.
+   */
+  private async decodeLocked(entries: readonly StoredSwapEntry[]) {
+    const records: SwapRecord[] = [];
+    const unreadable: string[] = [];
+    if (!entries.length) return { records, unreadable };
+    const owner = (await this.config.primitives.inspectLocked()).wallet?.address.toLowerCase();
+    for (const entry of entries) {
+      try {
+        const record = await this.config.codec.decode(entry);
+        if (record.owner !== owner)
           throw new WalletError('WALLET_MISMATCH', 'Swap belongs to another wallet.', 409);
+        records.push(record);
+      } catch (error) {
+        if (
+          !(error instanceof WalletError) ||
+          !['STORAGE_INTEGRITY', 'WALLET_MISMATCH'].includes(error.code)
+        )
+          throw error;
+        unreadable.push(typeof entry?.id === 'string' ? entry.id : '(malformed entry)');
       }
     }
-    return records;
+    return { records, unreadable };
   }
 
   private reservedChain(record: SwapRecord): number | undefined {
@@ -340,7 +371,16 @@ export class TrailsCoordinator {
     exceptSwap?: string,
     exceptOperations: readonly string[] = []
   ): Promise<void> {
-    for (const record of await this.activeRecordsLocked()) {
+    const { records, unreadable } = await this.activeRecordsLocked();
+    // An unreadable entry's chain is unknown (its metadata is only trusted once decoded), so no
+    // chain can be debited until it is repaired.
+    if (unreadable.length)
+      throw new WalletError(
+        'STORAGE_INTEGRITY',
+        `Swap "${unreadable[0]}" cannot be read, so the chain it holds is unknown; repair or remove it before debiting.`,
+        500
+      );
+    for (const record of records) {
       if (record.id !== exceptSwap && this.reservedChain(record) === chainId)
         throw new WalletError(
           'DEBIT_PENDING',
@@ -565,16 +605,10 @@ export class TrailsCoordinator {
     return this.config.primitives.runLocked(async () => {
       const entries = await this.config.store.list({ offset, limit: limit + 1 });
       const hasMore = entries.length > limit;
-      const records = await Promise.all(
-        entries.slice(0, limit).map((e) => this.config.codec.decode(e))
-      );
-      for (const record of records) {
-        this.checkEnvironment(record);
-        await this.assertRecordOwnerLocked(record);
-      }
-      const items = records.map(swapView);
+      const { records, unreadable } = await this.decodeLocked(entries.slice(0, limit));
       return {
-        items,
+        items: records.map(swapView),
+        ...(unreadable.length ? { unreadable } : {}),
         ...(hasMore ? { nextCursor: String(offset + limit) } : {})
       };
     });
@@ -590,26 +624,38 @@ export class TrailsCoordinator {
 
   private tick(limit = 3): Promise<TickSwapsResult> {
     return this.config.primitives.runLocked(async () => {
-      const active = await this.activeRecordsLocked();
+      const { records: active } = await this.activeRecordsLocked();
       const due = active
         .filter((r) => r.action && (r.nextAt ?? 0) <= this.now())
         .sort((a, b) => (a.nextAt ?? 0) - (b.nextAt ?? 0));
-      for (const record of due.slice(0, Math.max(1, Math.min(limit, 10)))) {
+      const batch = Math.max(1, Math.min(limit, 10));
+      // A swap deferred to another process wakes up when its grace ends, and does not take a slot.
+      const deferred = new Map<string, { version: number; until: number }>();
+      let advanced = 0;
+      for (const record of due) {
+        if (advanced === batch) break;
         try {
           await this.advanceLocked(record);
+          advanced++;
         } catch (error) {
+          if (error instanceof DeferredStep)
+            deferred.set(record.id, { version: record.version, until: error.until });
           // Another worker advanced this swap first; it owns the step.
-          if (!swapConflict(error)) throw error;
+          else if (swapConflict(error)) advanced++;
+          else throw error;
         }
       }
 
-      const remaining = await this.activeRecordsLocked();
+      const { records: remaining, unreadable } = await this.activeRecordsLocked();
       let nextAt: number | null = null;
       for (const record of remaining) {
-        if (record.nextAt !== null && (nextAt === null || record.nextAt < nextAt))
-          nextAt = record.nextAt;
+        if (record.nextAt === null) continue;
+        const wait = deferred.get(record.id);
+        const at =
+          wait?.version === record.version ? Math.max(record.nextAt, wait.until) : record.nextAt;
+        if (nextAt === null || at < nextAt) nextAt = at;
       }
-      return { nextAt };
+      return { nextAt, ...(unreadable.length ? { unreadable } : {}) };
     });
   }
 
@@ -684,6 +730,8 @@ export class TrailsCoordinator {
         await this.saveLocked(record);
         return swapView(record);
       }
+      // A retired attempt was proven unsent; adopting it above already settled this store's copy.
+      if (record.retired?.some((op) => op.quote?.txnId === txnId)) return swapView(record);
       throw new WalletError(
         'NOT_FOUND',
         'No funding or active recovery operation matches that txnId.',
@@ -838,6 +886,41 @@ export class TrailsCoordinator {
     }
   }
 
+  /**
+   * Whether this process can execute a quoted swap transaction now: only the unexpired credential
+   * that prepared it can. Checked right before journaling `submitting`, after any I/O that could
+   * replace the credential. While another process's quote is fresh, defers to that process.
+   */
+  private async ownQuoteLocked(op: StoredEvmOperation): Promise<boolean> {
+    const { credentialId } = await this.config.primitives.inspectLocked();
+    if (op.credentialId === credentialId) return true;
+    const until = Date.parse(op.createdAt) + FOREIGN_QUOTE_GRACE_MS;
+    if (this.now() < until) throw new DeferredStep(until);
+    return false;
+  }
+
+  /** Prepare the funding again under a new ID: the previous attempt was proven unsent. */
+  private retryFunding(record: SwapRecord) {
+    record.fundingId = retryId(record.fundingId);
+    record.funding = undefined;
+    record.phase = 'preparing';
+    record.action = 'prepare-funding';
+  }
+
+  /**
+   * Keep the final copy of an attempt that was refused unsent before replacing it, so a store that
+   * adopted its `submitting` copy replaces that too (see `adoptLocked`) instead of holding the chain.
+   */
+  private retire(record: SwapRecord, op: StoredEvmOperation) {
+    (record.retired ??= []).push(op);
+  }
+
+  /** After Execute refused it unsent: keep its final copy as the step's operation for now. */
+  private async refusedCopyLocked(id: string) {
+    const [op] = await this.config.primitives.readEvmOperationsLocked([id]);
+    return op;
+  }
+
   private sponsored(op: StoredEvmOperation) {
     if (op.status !== 'quoted' || !op.quote?.sponsored)
       throw new WalletError(
@@ -953,34 +1036,12 @@ export class TrailsCoordinator {
         409
       );
     if (record.funding.status === 'failed' && record.funding.error === 'CREDENTIAL_CHANGED') {
-      record.fundingId = retryId(record.fundingId);
-      record.funding = undefined;
-      record.phase = 'preparing';
-      record.action = 'prepare-funding';
-      return;
+      this.retire(record, record.funding);
+      return this.retryFunding(record);
     }
     if (record.funding.status === 'quoted') {
       await this.enabledLocked();
       this.sponsored(record.funding);
-      const { credentialId } = await this.config.primitives.inspectLocked();
-      if (record.funding.credentialId && record.funding.credentialId !== credentialId) {
-        // Prepared moments ago by another process's credential: only that one can execute it, so
-        // give it time to, rather than racing it with a new preparation.
-        if (this.now() - Date.parse(record.funding.createdAt) < FOREIGN_FUNDING_GRACE_MS)
-          // Write nothing: saving would bump the version and refuse the owner's own next write.
-          throw new WalletError(
-            'SWAP_CONFLICT',
-            'Another process prepared this funding and is executing it.',
-            409
-          );
-        // Only the preparing credential can execute this quote, so nothing was sent; transition
-        // directly to a fresh funding attempt in one CAS write without journaling `submitting`.
-        record.fundingId = retryId(record.fundingId);
-        record.funding = undefined;
-        record.phase = 'preparing';
-        record.action = 'prepare-funding';
-        return;
-      }
       await this.availableLocked(record.request.originChainId, record.id, [record.fundingId]);
       await this.funds(record);
       const receipt = await this.receipt(record);
@@ -992,6 +1053,7 @@ export class TrailsCoordinator {
         }
         return;
       }
+      if (!(await this.ownQuoteLocked(record.funding))) return this.retryFunding(record);
       // Journal the submission before Execute, so a worker that takes over polls this txnId
       // instead of preparing a second funding transfer.
       const quoted = record.funding;
@@ -1001,16 +1063,13 @@ export class TrailsCoordinator {
         record.funding = await this.config.primitives.executeEvmOperationLocked(
           record.fundingId,
           ['transfer'],
-          { skipGate: true, bypassReviewId: true }
+          { skipGate: true }
         );
       } catch (error) {
+        // Saved as the funding, the refused copy replaces the journaled one in every store that
+        // adopted it; the next step retires it and prepares the funding again.
         if (credentialChanged(error)) {
-          // Only the credential that prepared it can execute it, and that one is gone: nothing
-          // was sent, so prepare the funding again under a new ID.
-          record.fundingId = retryId(record.fundingId);
-          record.funding = undefined;
-          record.phase = 'preparing';
-          record.action = 'prepare-funding';
+          record.funding = (await this.refusedCopyLocked(record.fundingId)) ?? quoted;
           return;
         }
         if (!(error instanceof WalletError) || error.code !== 'QUOTE_EXPIRED') throw error;
@@ -1098,6 +1157,8 @@ export class TrailsCoordinator {
       if (
         !refund ||
         refund.status !== 'SUCCEEDED' ||
+        refund.intentId !== record.quote.intent.intentId ||
+        BigInt(refund.tokenAmount) === 0n ||
         refund.toAddress !== record.owner ||
         ![record.request.originChainId, record.request.destinationChainId].includes(refund.chainId)
       ) {
@@ -1374,6 +1435,7 @@ export class TrailsCoordinator {
         (candidate) => candidate.id === recovery.deploymentId
       ) ?? recovery.deployment;
     if (op?.status === 'failed' && op.error === 'CREDENTIAL_CHANGED') {
+      this.retire(record, op);
       recovery.deploymentId = retryId(recovery.deploymentId);
       op = undefined;
     }
@@ -1391,8 +1453,7 @@ export class TrailsCoordinator {
     }
     if (op.status === 'quoted') {
       this.sponsored(op);
-      const { credentialId } = await this.config.primitives.inspectLocked();
-      if (op.credentialId && op.credentialId !== credentialId) {
+      if (!(await this.ownQuoteLocked(op))) {
         recovery.deploymentId = retryId(recovery.deploymentId);
         recovery.deployment = undefined;
         return;
@@ -1404,12 +1465,12 @@ export class TrailsCoordinator {
         op = await this.config.primitives.executeEvmOperationLocked(
           recovery.deploymentId,
           ['deployment'],
-          { skipGate: true, bypassReviewId: true }
+          { skipGate: true }
         );
       } catch (error) {
         if (!credentialChanged(error)) throw error;
-        recovery.deploymentId = retryId(recovery.deploymentId);
-        recovery.deployment = undefined;
+        // See fundLocked: the next step retires the refused copy and prepares again.
+        recovery.deployment = await this.refusedCopyLocked(recovery.deploymentId);
         return;
       }
     } else
@@ -1517,6 +1578,7 @@ export class TrailsCoordinator {
         (candidate) => candidate.id === recovery.transactionId
       ) ?? recovery.transaction;
     if (op?.status === 'failed' && op.error === 'CREDENTIAL_CHANGED') {
+      this.retire(record, op);
       recovery.transactionId = retryId(recovery.transactionId);
       op = undefined;
     }
@@ -1546,8 +1608,7 @@ export class TrailsCoordinator {
       op = await this.config.primitives.prepareRecoveryLocked(recovery.transactionId, permit);
     }
     this.sponsored(op);
-    const { credentialId } = await this.config.primitives.inspectLocked();
-    if (op.credentialId && op.credentialId !== credentialId) {
+    if (!(await this.ownQuoteLocked(op))) {
       recovery.transactionId = retryId(recovery.transactionId);
       recovery.transaction = undefined;
       return;
@@ -1560,12 +1621,12 @@ export class TrailsCoordinator {
       recovery.transaction = await this.config.primitives.executeEvmOperationLocked(
         recovery.transactionId,
         ['recovery'],
-        { skipGate: true, bypassReviewId: true }
+        { skipGate: true }
       );
     } catch (error) {
       if (!credentialChanged(error)) throw error;
-      recovery.transactionId = retryId(recovery.transactionId);
-      recovery.transaction = undefined;
+      // See fundLocked: the next step retires the refused copy and prepares again.
+      recovery.transaction = await this.refusedCopyLocked(recovery.transactionId);
       return;
     }
     recovery.status = 'pending';
