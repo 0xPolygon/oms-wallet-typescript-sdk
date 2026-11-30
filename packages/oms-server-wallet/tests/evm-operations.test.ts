@@ -400,6 +400,38 @@ describe('chunked operation index and crash recovery', () => {
     expect(metaAfterResume).toEqual({ v: 1, chunks: 2, total });
   });
 
+  it('lists an operation once after a crash between its index entry and its record, across chunks', async () => {
+    const h = sdkHarness();
+    const sign = (idempotencyKey: string) =>
+      h.client.evm.signMessage({ idempotencyKey, chainId: 137 as const, message: idempotencyKey });
+    for (let i = 0; i < 255; i++) await sign(`fill-op-${String(i).padStart(4, '0')}`);
+    // The last slot of chunk 0 is written, then the crash loses the operation record.
+    const write = h.store.write.bind(h.store);
+    h.store.write = async (key, value) => {
+      if (key === 'operation:crash-op-1') throw new Error('process died');
+      return write(key, value);
+    };
+    await expect(sign('crash-op-1')).rejects.toThrow('process died');
+    h.store.write = write;
+    // Another operation opens chunk 1 before the crashed one is retried there.
+    await sign('after-crash-1');
+    await sign('crash-op-1');
+    expect(JSON.parse((await h.store.read('operationIndex:evm:0'))!).at(-1)).toBe('crash-op-1');
+    expect(JSON.parse((await h.store.read('operationIndex:evm:1'))!)).toEqual([
+      'after-crash-1',
+      'crash-op-1'
+    ]);
+    const ids: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await h.client.evm.listOperations({ status: 'all', limit: 100, cursor });
+      ids.push(...page.items.map((op) => op.id));
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(ids.filter((id) => id === 'crash-op-1')).toHaveLength(1);
+    expect(ids).toHaveLength(257);
+  });
+
   it('self-heals after a crash between chunk write and meta update, and handles orphaned crash entries cleanly', async () => {
     const h = sdkHarness();
     await h.client.evm.signMessage({
