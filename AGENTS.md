@@ -65,8 +65,8 @@ Repo-local agent skills live under `.agents/skills/` (agent-neutral); `.claude/s
   (`test:package`) installs the packed archive into a clean consumer; `scripts/live-acceptance.ts` (`test:live`)
   is a manual funded run.
 - `packages/oms-wallet-protocol/`: private, never-published package holding WaaS wire-protocol code shared by both
-  SDKs (attestation `Sequence/1` and `Sequence/2`, request signing and nonces, publishable-key routing with trusted
-  PCR0s, encoding, base58/Solana/Tron addresses, Solana/Tron network names, WaaS error codes). `scripts/sync.mjs`
+  SDKs (attestation `Sequence/1` and `Sequence/2`, PCR0 endorsements, request signing and nonces, publishable-key
+  routing with trusted PCR0s, encoding, base58/Solana/Tron addresses, Solana/Tron network names, WaaS error codes). `scripts/sync.mjs`
   copies `src/` into `src/internal/protocol/` of `packages/oms-wallet` and `packages/oms-server-wallet`.
 - `packages/oms-wallet/tests/`: Vitest coverage for wallet, OIDC, transactions, signing, access, indexer, and errors.
 - `packages/oms-wallet/type-tests/`: Compile-time API tests.

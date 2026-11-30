@@ -11,12 +11,30 @@ import { parsePublishableKey } from './publishableKey.js';
 import { LocalStorageManager, createDefaultStorage } from './storageManager.js';
 import { sessionStorageKeys } from './utils/constants.js';
 
+/**
+ * What must accept the measurement (PCR0) of the enclave that answers wallet import:
+ *
+ * - `pinned`: it is one of the measurements this SDK version ships.
+ * - `council`: the response carries signatures of at least two of the trusted third parties whose
+ *   keys this SDK version ships, over that measurement.
+ * - `both`: each of the above.
+ */
+export type OMSWalletAttestationPolicy = 'pinned' | 'council' | 'both';
+
 export interface OMSWalletParams {
   publishableKey: string;
   storage?: StorageManager;
   redirectAuthStorage?: StorageManager;
   credentialSigner?: CredentialSigner;
+  /**
+   * Defaults to `pinned`. No environment has trusted third party keys yet, so `council` and `both`
+   * fail every wallet import with `OMS_ATTESTATION_VERIFICATION_FAILED`; they never fall back to
+   * `pinned`.
+   */
+  attestationPolicy?: OMSWalletAttestationPolicy;
 }
+
+const attestationPolicies: ReadonlyArray<unknown> = ['pinned', 'council', 'both'];
 
 /** What `OMSWallet.extend` gives an extension besides the wallet itself. */
 export interface OMSWalletExtensionContext {
@@ -76,6 +94,12 @@ export class OMSWallet {
    */
   constructor(params: OMSWalletParams) {
     const parsedKey = parsePublishableKey(params.publishableKey);
+    const attestationPolicy = params.attestationPolicy ?? 'pinned';
+    if (!attestationPolicies.includes(attestationPolicy)) {
+      throw new OMSWalletValidationError({
+        message: 'attestationPolicy must be "pinned", "council" or "both".'
+      });
+    }
     const environment = environmentFromPublishableKey(params.publishableKey);
     const registry = sharedClientRegistry();
     const scope = sessionStorageKeys(parsedKey.projectId, environment.walletApiUrl).scope;
@@ -91,13 +115,14 @@ export class OMSWallet {
       if (
         shared.signer === undefined ||
         shared.signer !== signerIdentity ||
-        shared.redirectAuthStorage !== redirectAuthStorageIdentity
+        shared.redirectAuthStorage !== redirectAuthStorageIdentity ||
+        (shared.attestationPolicy ?? 'pinned') !== attestationPolicy
       ) {
         throw new OMSWalletValidationError({
           message:
             'This storage already holds the wallet session of another OMSWallet for this project, ' +
-            'with a different credentialSigner or redirectAuthStorage. Pass the same objects to use ' +
-            'that wallet, or a separate storage for a separate session.'
+            'with a different credentialSigner, redirectAuthStorage or attestationPolicy. Pass the ' +
+            'same ones to use that wallet, or a separate storage for a separate session.'
         });
       }
       // The session belongs to the project and environment, not to a key, so a rotated key keeps it.
@@ -115,7 +140,11 @@ export class OMSWallet {
       storage: params.storage ?? createDefaultStorage(),
       redirectAuthStorage: params.redirectAuthStorage,
       credentialSigner: params.credentialSigner,
-      walletImportTrustedPcr0s: parsedKey.walletImportTrustedPcr0s
+      walletImportTrustedPcr0s: parsedKey.walletImportTrustedPcr0s,
+      walletImportEndorsement: {
+        policy: attestationPolicy,
+        ttps: parsedKey.walletImportEndorsementTtps
+      }
     });
     const indexer = new IndexerClientImpl({
       publishableKey: params.publishableKey,
@@ -131,7 +160,8 @@ export class OMSWallet {
         wallet,
         indexer,
         signer: signerIdentity,
-        redirectAuthStorage: redirectAuthStorageIdentity
+        redirectAuthStorage: redirectAuthStorageIdentity,
+        attestationPolicy
       });
     }
     this.wallet = wallet;
@@ -169,13 +199,15 @@ export class OMSWallet {
   }
 }
 
-/** The clients of one shared wallet, and the signer and redirect storage they were built with. */
+/** The clients of one shared wallet, and the signer, redirect storage and policy they were built with. */
 interface SharedClients {
   wallet: WalletClientImpl;
   indexer: IndexerClientImpl;
   /** Undefined for a default signer that holds its key only in memory: no other instance has it. */
   signer: object | undefined;
   redirectAuthStorage: object;
+  /** Absent on clients an earlier copy of this SDK registered, which only knew `pinned`. */
+  attestationPolicy?: OMSWalletAttestationPolicy;
 }
 
 /**

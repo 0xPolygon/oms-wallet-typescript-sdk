@@ -9,7 +9,7 @@ import {
   trustsDebugEnclave,
   verifyAttestationDocument
 } from '../src/attestation.js';
-import { base64DecodeBytes, base64EncodeBytes } from '../src/encoding.js';
+import { base64DecodeBytes, base64EncodeBytes, bytesToHex, utf8 } from '../src/encoding.js';
 
 interface AttestationFixture {
   encodedDocument: string;
@@ -110,6 +110,78 @@ describe('AWS Nitro attestation verification', () => {
     await expect(verifyFixture({ encodedDocument: tamperedDocument })).rejects.toThrow(
       'signature is invalid'
     );
+  });
+
+  describe('PCR0 policy', () => {
+    const otherPcr0s = new Set(['1'.repeat(96)]);
+
+    it('pinned, the default, ignores the endorsement', async () => {
+      for (const policy of [undefined, 'pinned'] as const) {
+        // Neither a malformed endorsement nor a missing one, with no trusted third parties, matters.
+        await expect(
+          verifyFixture({ policy, endorsementHeader: 'malformed', endorsementTtps: [] })
+        ).resolves.toBeUndefined();
+        await expect(verifyFixture({ policy })).resolves.toBeUndefined();
+        // And a valid one does not make up for an unpinned PCR0.
+        await expect(
+          verifyFixture({ policy, trustedPcr0s: otherPcr0s, ...(await endorseFixture()) })
+        ).rejects.toThrow('PCR0 is not trusted');
+      }
+    });
+
+    it('council accepts an endorsed PCR0 that is not pinned', async () => {
+      await expect(
+        verifyFixture({ policy: 'council', trustedPcr0s: otherPcr0s, ...(await endorseFixture()) })
+      ).resolves.toBeUndefined();
+    });
+
+    it('council rejects a pinned PCR0 that is not endorsed', async () => {
+      const endorsement = await endorseFixture();
+      await expect(
+        verifyFixture({ policy: 'council', endorsementTtps: endorsement.endorsementTtps })
+      ).rejects.toThrow('WaaS response is missing its attestation endorsement');
+      await expect(
+        verifyFixture({ policy: 'council', ...endorsement, endorsementHeader: 'malformed' })
+      ).rejects.toThrow('WaaS attestation endorsement is malformed');
+      await expect(
+        verifyFixture({ policy: 'council', ...(await endorseFixture('2'.repeat(96))) })
+      ).rejects.toThrow('not signed by enough trusted third parties');
+    });
+
+    it('both requires the pin and the endorsement', async () => {
+      const endorsement = await endorseFixture();
+      await expect(verifyFixture({ policy: 'both', ...endorsement })).resolves.toBeUndefined();
+      await expect(
+        verifyFixture({ policy: 'both', trustedPcr0s: otherPcr0s, ...endorsement })
+      ).rejects.toThrow('PCR0 is not trusted');
+      await expect(
+        verifyFixture({ policy: 'both', endorsementTtps: endorsement.endorsementTtps })
+      ).rejects.toThrow('WaaS response is missing its attestation endorsement');
+    });
+
+    it.each(['council', 'both'] as const)(
+      '%s rejects with too few trusted third parties, without falling back to the pin',
+      async (policy) => {
+        const { endorsementHeader, endorsementTtps } = await endorseFixture();
+        for (const tooFew of [undefined, [], endorsementTtps.slice(0, 1)]) {
+          await expect(
+            verifyFixture({ policy, endorsementHeader, endorsementTtps: tooFew })
+          ).rejects.toThrow('too few trusted third parties configured');
+        }
+      }
+    );
+
+    it('checks the endorsement only for a document that verified', async () => {
+      const tamperedBytes = base64DecodeBytes(fixture.encodedDocument);
+      tamperedBytes[tamperedBytes.length - 1] ^= 1;
+      await expect(
+        verifyFixture({
+          policy: 'council',
+          encodedDocument: base64EncodeBytes(tamperedBytes),
+          ...(await endorseFixture())
+        })
+      ).rejects.toThrow('signature is invalid');
+    });
   });
 
   describe('Sequence/2 through the full verifier', () => {
@@ -250,6 +322,30 @@ function verifyFixture(
     now: new Date(fixture.now),
     ...overrides
   });
+}
+
+/** Three fresh trusted third parties, and an endorsement of `pcr0` by the first two. */
+async function endorseFixture(pcr0 = fixture.pcr0): Promise<{
+  endorsementHeader: string;
+  endorsementTtps: string[][];
+}> {
+  const algorithm = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
+  const message = utf8(`waas-endorsement/1;release="v1.4.0";pcr0="${pcr0}"`);
+  const parties = await Promise.all(
+    [0, 1, 2].map(async () => {
+      const pair = await crypto.subtle.generateKey(algorithm, true, ['sign', 'verify']);
+      return {
+        key: bytesToHex(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))),
+        signature: base64EncodeBytes(
+          new Uint8Array(await crypto.subtle.sign(algorithm, pair.privateKey, message))
+        )
+      };
+    })
+  );
+  return {
+    endorsementHeader: `release="v1.4.0", signatures=(:${parties[0].signature}: :${parties[1].signature}:)`,
+    endorsementTtps: parties.map(({ key }) => [key])
+  };
 }
 
 type CoseSign1Value = [Uint8Array, Map<unknown, unknown>, Uint8Array, Uint8Array];

@@ -30,7 +30,21 @@ export interface OMSWalletParams {
     storage?: StorageManager;
     redirectAuthStorage?: StorageManager;
     credentialSigner?: CredentialSigner;
+    attestationPolicy?: OMSWalletAttestationPolicy;
 }
+```
+
+### `OMSWalletAttestationPolicy`
+
+What must accept the measurement (PCR0) of the enclave that answers wallet import:
+
+- `pinned`: it is one of the measurements this SDK version ships.
+- `council`: the response carries signatures of at least two of the trusted third parties whose
+  keys this SDK version ships, over that measurement.
+- `both`: each of the above.
+
+```typescript
+export type OMSWalletAttestationPolicy = "pinned" | "council" | "both";
 ```
 
 ### `OMSWalletExtension`
