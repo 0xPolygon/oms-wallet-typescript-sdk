@@ -34,7 +34,7 @@ await writeFile(
     `ENCRYPTION_KEY=${randomBytes(32).toString('base64')}`,
     'OIDC_ISSUER=https://wallet-api.example.com',
     'OIDC_AUDIENCE=replace-with-your-registered-audience',
-    'OMS_SECRET_KEY=replace-with-your-project-secret-key-id',
+    'OMS_API_KEY=replace-with-your-project-secret-key-id',
     'OMS_API_SECRET=replace-with-the-secret-shown-at-key-creation',
     'DATABASE_PATH=.data/wallets.sqlite',
     ''
@@ -140,7 +140,7 @@ const storage: NamespacedStateStore = {
 };
 
 export const wallets = createServerWalletService({
-  secretKey: required('OMS_SECRET_KEY'),
+  apiKey: required('OMS_API_KEY'),
   apiSecret: required('OMS_API_SECRET'),
   oidc: {
     issuer,
@@ -170,7 +170,7 @@ import { createServerWallet } from '@polygonlabs/oms-server-wallet-sdk';
 
 export async function signChallenge(subject: string, message: string) {
   const wallet = createServerWallet({
-    secretKey: required('OMS_SECRET_KEY'),
+    apiKey: required('OMS_API_KEY'),
     apiSecret: required('OMS_API_SECRET'),
     oidc: { issuer, audience, subject, getIdToken: () => issueIdToken(subject) },
     storage: 'memory'

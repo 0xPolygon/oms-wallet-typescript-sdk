@@ -144,7 +144,7 @@ const nsSwapStore: NamespacedSwapStore = {
   list: async () => []
 };
 
-const keys = { secretKey: 'sk_live_consumer', apiSecret: 'consumer-secret' } as const;
+const keys = { apiKey: 'sk_live_consumer', apiSecret: 'consumer-secret' } as const;
 const encryptionKey = btoa('k'.repeat(32));
 const oidc = {
   issuer: 'https://issuer.example',
@@ -333,7 +333,7 @@ createServerWallet({ ...keys, oidc, storage: 'memory', aproval: 'allow-immediate
 // @ts-expect-error store was renamed to storage
 createServerWallet({ ...keys, oidc, store: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor() });
 // @ts-expect-error apiSecret is required
-createServerWallet({ secretKey: keys.secretKey, oidc, storage: 'memory' });
+createServerWallet({ apiKey: keys.apiKey, oidc, storage: 'memory' });
 // @ts-expect-error server wallets do not take an HTTP origin
 createServerWallet({ ...keys, origin: 'https://app.example', oidc, storage: 'memory' });
 // ...and one level down, in oidc, cache, attestation and storage:
@@ -429,7 +429,7 @@ const swapMem = () => {
     list: async () => [...m.values()]
   };
 };
-const keys = { secretKey: 'sk_live_smoke', apiSecret: 'smoke-secret' };
+const keys = { apiKey: 'sk_live_smoke', apiSecret: 'smoke-secret' };
 const encryptionKey = btoa('k'.repeat(32));
 const swaps = trails({
   apiKey: 'trails-key',

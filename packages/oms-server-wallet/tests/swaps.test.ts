@@ -266,6 +266,41 @@ describe('reviewed recovery', () => {
     expect(h.waas.remote.calls.filter((c) => c.method === 'SignTypedData')).toHaveLength(1);
   });
 
+  it('retires a refused owner deployment once, even when the retry fails before preparing', async () => {
+    const h = await ready();
+    h.flags.deployed = false;
+    const v = await h.swaps.prepareRecovery({
+      swapId: 'swap-test-0001',
+      idempotencyKey: 'recovery-0001',
+      source: 'origin'
+    });
+    await h.swaps.confirmRecovery({
+      swapId: v.id,
+      recoveryId: 'recovery-0001',
+      reviewId: v.recoveries[0].reviewId
+    });
+    await h.tick();
+    const { deploymentId } = (await h.record()).recoveries[0];
+    const op = JSON.parse((await h.waas.store.read(`operation:${deploymentId}`))!);
+    await h.waas.store.write(
+      `operation:${deploymentId}`,
+      JSON.stringify({
+        ...op,
+        status: 'failed',
+        error: 'CREDENTIAL_CHANGED',
+        preClaimRefused: true
+      })
+    );
+    h.flags.chainFailure = true;
+    for (let i = 0; i < 4; i++) {
+      h.advance(10_000);
+      await h.tick().catch(() => undefined);
+    }
+    const record = await h.record();
+    expect(record.recoveries[0].deploymentId).toBe(`${deploymentId}_r1`);
+    expect(record.retired).toHaveLength(1);
+  });
+
   it('rejects a changed recipient, side, balance, expiry or transaction target', async () => {
     const h = await ready();
     h.recovery = recoveryFixture([recoveryCall({ to: owner })]) as typeof h.recovery;

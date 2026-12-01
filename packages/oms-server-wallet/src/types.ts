@@ -169,7 +169,7 @@ export type ServerWalletOptions = {
    * Its prefix selects the API host and enclave measurements; the project comes from the token
    * the SDK exchanges it for. Keep it server-side.
    */
-  readonly secretKey: string;
+  readonly apiKey: string;
   /** The secret shown once when the key was created. Never log it or send it to a browser. */
   readonly apiSecret: string;
   /**
@@ -207,7 +207,7 @@ export type ServerWalletServiceOptions = {
    * Its prefix selects the API host and enclave measurements; the project comes from the token
    * the SDK exchanges it for. Keep it server-side.
    */
-  readonly secretKey: string;
+  readonly apiKey: string;
   /** The secret shown once when the key was created. Never log it or send it to a browser. */
   readonly apiSecret: string;
   /**

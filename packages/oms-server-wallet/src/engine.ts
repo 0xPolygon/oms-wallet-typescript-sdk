@@ -46,7 +46,8 @@ export class WalletEngine {
           // Only a credential that can still execute what it prepared.
           credentialId: this.core.credentialValid(state, 0)
             ? state.credential?.credentialId
-            : undefined
+            : undefined,
+          storedCredentialId: state.credential?.credentialId
         };
       },
       markSwapsCoordinatedLocked: async () => {

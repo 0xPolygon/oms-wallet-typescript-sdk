@@ -334,6 +334,12 @@ export class TrailsCoordinator {
     const unreadable: string[] = [];
     if (!entries.length) return { records, unreadable };
     const owner = (await this.config.primitives.inspectLocked()).wallet?.address.toLowerCase();
+    if (!owner)
+      throw new WalletError(
+        'WALLET_NOT_INITIALIZED',
+        'No EVM wallet is bound to this handle yet. Call restore() or createOrRestore() before reading its swaps.',
+        409
+      );
     for (const entry of entries) {
       try {
         const record = await this.config.codec.decode(entry);
@@ -676,6 +682,17 @@ export class TrailsCoordinator {
     return this.config.primitives.runLocked(async () => {
       const record = await this.loadRecordLocked(swapId);
       await this.adoptLocked(record);
+      // Adopting the record's copies above already settles this store's copy of a transaction the
+      // record shows as settled (for example one refused unsent before the swap expired).
+      const recovery = this.currentRecovery(record, false);
+      const copies = [
+        record.funding,
+        recovery?.deployment,
+        recovery?.transaction,
+        ...(record.retired ?? [])
+      ];
+      if (copies.some((op) => op?.quote?.txnId === txnId && !uncertain(op)))
+        return swapView(record);
       // Case 1: funding transaction in RECONCILIATION_REQUIRED
       if (record.funding?.quote?.txnId === txnId) {
         record.funding = await this.config.primitives.resolveEvmReconciliationLocked(
@@ -691,7 +708,6 @@ export class TrailsCoordinator {
         return swapView(record);
       }
       // Case 2: active recovery deployment or transaction in RECONCILIATION_REQUIRED
-      const recovery = this.currentRecovery(record, false);
       if (recovery && recovery.deployment?.quote?.txnId === txnId) {
         recovery.deployment = await this.config.primitives.resolveEvmReconciliationLocked(
           recovery.deploymentId,
@@ -730,8 +746,6 @@ export class TrailsCoordinator {
         await this.saveLocked(record);
         return swapView(record);
       }
-      // A retired attempt was proven unsent; adopting it above already settled this store's copy.
-      if (record.retired?.some((op) => op.quote?.txnId === txnId)) return swapView(record);
       throw new WalletError(
         'NOT_FOUND',
         'No funding or active recovery operation matches that txnId.',
@@ -892,8 +906,10 @@ export class TrailsCoordinator {
    * replace the credential. While another process's quote is fresh, defers to that process.
    */
   private async ownQuoteLocked(op: StoredEvmOperation): Promise<boolean> {
-    const { credentialId } = await this.config.primitives.inspectLocked();
+    const { credentialId, storedCredentialId } = await this.config.primitives.inspectLocked();
     if (op.credentialId === credentialId) return true;
+    // This wallet's own credential, now expired: nobody can execute the quote, so retry at once.
+    if (op.credentialId === storedCredentialId) return false;
     const until = Date.parse(op.createdAt) + FOREIGN_QUOTE_GRACE_MS;
     if (this.now() < until) throw new DeferredStep(until);
     return false;
@@ -1437,6 +1453,7 @@ export class TrailsCoordinator {
     if (op?.status === 'failed' && op.error === 'CREDENTIAL_CHANGED') {
       this.retire(record, op);
       recovery.deploymentId = retryId(recovery.deploymentId);
+      recovery.deployment = undefined;
       op = undefined;
     }
     if (!uncertain(op) && op?.status !== 'executed') {
@@ -1580,6 +1597,7 @@ export class TrailsCoordinator {
     if (op?.status === 'failed' && op.error === 'CREDENTIAL_CHANGED') {
       this.retire(record, op);
       recovery.transactionId = retryId(recovery.transactionId);
+      recovery.transaction = undefined;
       op = undefined;
     }
     if (op && op.status !== 'quoted' && op.status !== 'preparing') {

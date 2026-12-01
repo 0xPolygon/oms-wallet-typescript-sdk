@@ -5,7 +5,7 @@
 //
 //   node --import tsx --env-file=.env scripts/live-acceptance.ts
 //
-// Reads OMS_SECRET_KEY and OMS_API_SECRET (a project secret key and its secret), and
+// Reads OMS_API_KEY and OMS_API_SECRET (a project secret key and its secret), and
 // TRUSTED_PCR0S, ENCRYPTION_KEY, OIDC_PRIVATE_JWK, OIDC_ISSUER and OIDC_AUDIENCE. Secrets are
 // never printed. Set LIVE_SUBJECT to a fixed identity to keep funded testnet wallets across runs
 // (the default subject changes daily).
@@ -41,7 +41,7 @@ const env = (name: string, fallback?: string) => {
   if (!value) throw new Error(`Set ${name}.`);
   return value;
 };
-const keys = { secretKey: env('OMS_SECRET_KEY'), apiSecret: env('OMS_API_SECRET') };
+const keys = { apiKey: env('OMS_API_KEY'), apiSecret: env('OMS_API_SECRET') };
 const pcr0s = env('TRUSTED_PCR0S')
   .split(',')
   .map((value) => value.trim())

@@ -32,6 +32,8 @@ export interface LockedEnginePrimitives {
     disabled: boolean;
     /** The credential this wallet state signs with, if signed in and not expired. */
     credentialId?: string;
+    /** The credential this wallet state holds, even when expired. */
+    storedCredentialId?: string;
   }>;
   markSwapsCoordinatedLocked(): Promise<void>;
   /**

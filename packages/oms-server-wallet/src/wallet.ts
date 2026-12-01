@@ -194,10 +194,10 @@ function validateOidcCore(issuer: unknown, audience: unknown, sessionLifetimeSec
 
 /** Validate the secret key and API secret and return the environment the key's prefix names. */
 function resolveApiCredentials(options: {
-  readonly secretKey?: unknown;
+  readonly apiKey?: unknown;
   readonly apiSecret?: unknown;
 }): ResolvedEnvironment {
-  const environment = environmentFromSecretKey(options.secretKey);
+  const environment = environmentFromSecretKey(options.apiKey);
   if (
     typeof options.apiSecret !== 'string' ||
     !options.apiSecret ||
@@ -788,7 +788,7 @@ function instantiateServerWallet(
   if (!overrides.transport) resolveAttestationPolicy(environment, options.attestation);
 
   const fetcher = options.fetch ?? fetch;
-  const access = new SecretKeyAccess(options.secretKey, options.apiSecret, environment, fetcher);
+  const access = new SecretKeyAccess(options.apiKey, options.apiSecret, environment, fetcher);
   const transport =
     overrides.transport ?? new WaasTransport(access, environment, options.attestation, fetcher);
   const indexer = overrides.indexer ?? new IndexerClient(access, environment, fetcher);
@@ -911,7 +911,7 @@ function instantiateServerWalletService(
   if (!overrides.transport) resolveAttestationPolicy(environment, options.attestation);
 
   const fetcher = options.fetch ?? fetch;
-  const access = new SecretKeyAccess(options.secretKey, options.apiSecret, environment, fetcher);
+  const access = new SecretKeyAccess(options.apiKey, options.apiSecret, environment, fetcher);
   const transport =
     overrides.transport ?? new WaasTransport(access, environment, options.attestation, fetcher);
   const indexer = overrides.indexer ?? new IndexerClient(access, environment, fetcher);
