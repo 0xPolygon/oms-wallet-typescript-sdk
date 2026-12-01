@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
 import {
@@ -41,14 +41,31 @@ export function UserPanel(props: {
 }) {
   const { user, session } = props.detail;
   const [balances, setBalances] = useState<Balance[]>();
+  const [balanceState, setBalanceState] = useState<BalanceState>('idle');
   const path = `/api/users/${encodeURIComponent(user.subject)}`;
   const post = <T,>(name: string, body: Record<string, unknown> = {}) =>
     call<T>(`${path}/${name}`, body);
   const act = (name: string, body: Record<string, unknown> = {}) =>
     void props.run(name, () => post(name, body));
-  const readBalances = () =>
-    props.run('balances', () => post<Balance[]>('balances').then(setBalances));
+  const readBalances = async () => {
+    setBalanceState('loading');
+    const ok = await props.run('balances', () => post<Balance[]>('balances').then(setBalances));
+    setBalanceState(ok ? 'idle' : 'error');
+    return ok;
+  };
   const hasWallets = Object.keys(user.wallets).length > 0;
+  // Balances come from the indexer by address, so they need no wallet session.
+  const canRead = hasWallets;
+
+  // Read balances as soon as they can be read, so the wallet list never shows a blank state.
+  const autoRead = useRef(false);
+  useEffect(() => {
+    if (!canRead) autoRead.current = false;
+    else if (!autoRead.current) {
+      autoRead.current = true;
+      void readBalances();
+    }
+  }, [canRead]);
   const busy = !!props.busy;
   const memory = user.mode === 'memory';
 
@@ -101,7 +118,14 @@ export function UserPanel(props: {
         </div>
       </div>
 
-      <Wallets user={user} balances={balances} busy={busy} onRead={readBalances} />
+      <Wallets
+        user={user}
+        balances={balances}
+        state={balanceState}
+        canRead={canRead}
+        busy={busy}
+        onRead={() => void readBalances()}
+      />
 
       <FlowPanel
         flows={FLOWS.filter((flow) => flow.mode === user.mode)}
@@ -142,19 +166,35 @@ function SessionStatus({ session }: { session: UserDetail['session'] }) {
 const nativeBalance = (balances: Balance[] | undefined, family: Family) =>
   balances?.find((b) => b.family === family && b.native);
 
-function Wallets(props: { user: DemoUser; balances?: Balance[]; busy: boolean; onRead(): void }) {
+type BalanceState = 'idle' | 'loading' | 'error';
+
+function Wallets(props: {
+  user: DemoUser;
+  balances?: Balance[];
+  state: BalanceState;
+  canRead: boolean;
+  busy: boolean;
+  onRead(): void;
+}) {
   return (
     <section className="section">
       <div className="section-head">
         <h3>Wallets</h3>
-        <button className="small-button" onClick={props.onRead} disabled={props.busy}>
+        <button
+          className="small-button"
+          onClick={props.onRead}
+          disabled={props.busy || !props.canRead}
+        >
           {props.balances ? 'Refresh balances' : 'Read balances'}
         </button>
       </div>
       <div className="wallets">
         {FAMILIES.map((family) => {
           const address = props.user.wallets[family];
-          const balance = nativeBalance(props.balances, family);
+          // Once balances are read, a family with no native row holds nothing.
+          const balance =
+            nativeBalance(props.balances, family) ??
+            (props.balances ? { balance: '0', decimals: 0 } : undefined);
           const empty = balance?.balance === '0';
           return (
             <div key={family} className="wallet">
@@ -180,8 +220,12 @@ function Wallets(props: { user: DemoUser; balances?: Balance[]; busy: boolean; o
                   ) : (
                     `${formatUnits(balance.balance, balance.decimals)} ${CHAIN[family].symbol}`
                   )
+                ) : !address ? null : props.state === 'loading' ? (
+                  <span className="muted">reading…</span>
+                ) : props.state === 'error' ? (
+                  <span className="muted">couldn't read balance</span>
                 ) : (
-                  <span className="muted">balance unknown</span>
+                  <span className="muted">not read yet</span>
                 )}
               </span>
             </div>

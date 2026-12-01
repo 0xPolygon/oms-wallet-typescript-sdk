@@ -1741,3 +1741,366 @@ button.term:focus-visible {
   outline: none;
   box-shadow: var(--oms-focus-ring);
 }
+
+/* ---------- Overview design language ----------
+   The same look as /overview/: a dark header band, soft cards, gradient primary buttons, pill
+   chips and roomier type. Colors still come only from the shared --oms-* tokens. */
+
+body {
+  background:
+    radial-gradient(1200px 500px at 85% -10%, rgb(103 13 229 / 7%), transparent 60%),
+    var(--oms-page);
+  -webkit-font-smoothing: antialiased;
+}
+
+.page {
+  padding: 0 24px 32px;
+  gap: 20px;
+}
+
+/* Header: a slim dark bar (brand, status, links) and a compact title line under it */
+.top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+  gap: 14px;
+  margin: 0 -24px;
+}
+
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  padding: 10px 24px;
+  color: var(--oms-slate-100);
+  background:
+    radial-gradient(600px 200px at 85% -60%, rgb(103 13 229 / 55%), transparent 70%),
+    var(--oms-slate-950);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--oms-slate-100);
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid rgb(167 243 208 / 35%);
+  border-radius: var(--oms-radius-pill);
+  color: var(--oms-emerald-200);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.live-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--oms-emerald-200);
+  animation: live 2s ease-out infinite;
+}
+
+@keyframes live {
+  0% {
+    box-shadow: 0 0 0 0 rgb(167 243 208 / 60%);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 7px rgb(167 243 208 / 0%);
+  }
+}
+
+.top-links {
+  gap: 16px;
+}
+
+.top .link {
+  color: var(--oms-slate-300);
+  font-weight: 600;
+}
+
+.top .link:hover {
+  color: #fff;
+}
+
+.top .sandbox {
+  color: var(--oms-orange-200);
+  background: rgb(254 215 170 / 8%);
+  border-color: rgb(254 215 170 / 30%);
+}
+
+.top .title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 0 24px;
+}
+
+.top h1 {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.top .model {
+  flex: 1 1 480px;
+  max-width: none;
+  color: var(--oms-muted-ink);
+  font-size: 14px;
+}
+
+/* Cards */
+.card {
+  padding: 20px;
+  gap: 14px;
+  border-color: var(--oms-slate-200);
+  box-shadow:
+    0 1px 2px rgb(20 22 53 / 5%),
+    0 14px 36px -18px rgb(20 22 53 / 22%);
+}
+
+.card h2 {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.card h3 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+/* Inputs */
+input {
+  padding: 9px 12px;
+  border-color: var(--oms-slate-300);
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+input:focus-visible {
+  outline: none;
+  border-color: var(--oms-brand);
+  box-shadow: var(--oms-input-focus);
+}
+
+/* Buttons */
+button {
+  border-radius: 10px;
+  border-color: var(--oms-slate-300);
+  font-weight: 600;
+  transition:
+    transform 150ms ease,
+    box-shadow 150ms ease,
+    background-color 120ms ease,
+    border-color 120ms ease,
+    opacity 150ms ease;
+}
+
+button:not(:disabled, .term, .link, .primary, .danger, .warn, .caution, .chip):hover {
+  border-color: var(--oms-purple-300);
+}
+
+button:focus-visible {
+  outline: none;
+  box-shadow: var(--oms-focus-ring);
+}
+
+button.primary {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--oms-purple-500), #8a3ff0);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 10%) inset,
+    0 8px 20px -8px rgb(103 13 229 / 65%);
+}
+
+button.primary:not(:disabled):hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 10%) inset,
+    0 12px 26px -8px rgb(103 13 229 / 70%);
+}
+
+.action-button code {
+  opacity: 0.75;
+}
+
+/* Chips and pills */
+.chip {
+  min-height: 30px;
+  padding: 5px 14px;
+  font-size: 13px;
+  border-color: var(--oms-slate-200);
+  background: var(--oms-surface);
+}
+
+.chip:not(:disabled):hover {
+  border-color: var(--oms-brand);
+  color: var(--oms-purple-700);
+}
+
+.chip.on {
+  border-color: transparent;
+  background: var(--oms-brand);
+  box-shadow: 0 0 0 4px var(--oms-purple-100);
+}
+
+.badge {
+  padding: 2px 9px;
+  border-radius: var(--oms-radius-pill);
+}
+
+/* Segmented controls */
+.segmented {
+  padding: 4px;
+  border-radius: var(--oms-radius-pill);
+}
+
+.segmented [data-slot='segmented-control-indicator'] {
+  border-radius: var(--oms-radius-pill);
+}
+
+/* Panels inside the user card */
+.flows {
+  padding: 16px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, var(--oms-purple-50), var(--oms-surface));
+}
+
+.workbench {
+  padding: 16px;
+  border-radius: 18px;
+  border-color: var(--oms-slate-200);
+}
+
+.wallets {
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.wallet {
+  padding: 10px 12px;
+}
+
+.action-card {
+  border-radius: 16px;
+  border-color: var(--oms-slate-200);
+}
+
+/* Trace */
+.trace-head h2 {
+  font-size: 18px;
+}
+
+.legend li b {
+  font-weight: 700;
+}
+
+@media (width < 760px) {
+  .page {
+    padding: 0 16px 24px;
+  }
+  .top {
+    margin: 0 -16px;
+  }
+  .top-bar {
+    flex-wrap: wrap;
+    padding: 10px 16px;
+  }
+  .top-links {
+    flex-wrap: wrap;
+    gap: 8px 14px;
+  }
+  .top .title {
+    padding: 0 16px;
+  }
+  .top h1 {
+    white-space: normal;
+  }
+}
+
+/* Header links sit on the dark bar: keep them light on hover and use a thin outline for focus. */
+.top button.link:hover:not(:disabled),
+.top button.link:active:not(:disabled),
+.top button.link[data-popup-open] {
+  background: none;
+  color: #fff;
+}
+
+.top button.link:focus-visible,
+.top a.link:focus-visible {
+  box-shadow: none;
+  outline: 2px solid var(--oms-purple-300);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+/* One balance column for every wallet row, so a longer label never shifts the Copy buttons. */
+.wallet {
+  grid-template-columns: 120px minmax(0, 1fr) auto 156px;
+}
+
+.wallet .balance {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (width < 640px) {
+  .wallet {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+/* Trace rows: the sentence on one line, then timing and proof on a second, aligned line. */
+.text .meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.latency {
+  margin-left: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.latency-track {
+  display: inline-flex;
+  width: 40px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--oms-slate-100);
+  overflow: hidden;
+}
+
+.latency-track i {
+  height: 100%;
+}
+
+.text .meta .latency {
+  min-width: 92px;
+}
+
+.not-attested {
+  padding: 0 6px;
+  border-radius: var(--oms-radius-pill);
+  background: var(--oms-slate-100);
+  color: var(--oms-muted-ink);
+  font-size: 10px;
+  font-weight: 700;
+}

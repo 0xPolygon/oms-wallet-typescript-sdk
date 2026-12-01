@@ -341,15 +341,18 @@ function Describe({ event, name }: { event: DemoEvent; name: string }) {
     case 'waas':
       return (
         <>
-          <b>{waasSentence(event.method, name, event.chain)}</b> <Latency ms={event.ms} />{' '}
-          {event.attested && (
-            <Hint side="top" text={TERMS.attestation} toggleable>
-              <span className="attested" tabIndex={0}>
-                ✓ attested
-              </span>
-            </Hint>
-          )}{' '}
-          <span className="muted method">{event.method}</span>
+          <b>{waasSentence(event.method, name, event.chain)}</b>
+          <span className="meta">
+            <Latency ms={event.ms} />
+            {event.attested && (
+              <Hint side="top" text={TERMS.attestation} toggleable>
+                <span className="attested" tabIndex={0}>
+                  ✓ attested
+                </span>
+              </Hint>
+            )}
+            <span className="muted method">{event.method}</span>
+          </span>
         </>
       );
     case 'indexer':
@@ -357,8 +360,11 @@ function Describe({ event, name }: { event: DemoEvent; name: string }) {
         <>
           <b>
             Read {name}&apos;s {event.chain ? `${event.chain} ` : ''}balances
-          </b>{' '}
-          <Latency ms={event.ms} /> <span className="muted">not attested</span>
+          </b>
+          <span className="meta">
+            <Latency ms={event.ms} />
+            <span className="not-attested">not attested</span>
+          </span>
         </>
       );
     default:
@@ -369,7 +375,9 @@ function Describe({ event, name }: { event: DemoEvent; name: string }) {
 function Latency({ ms }: { ms: number }) {
   return (
     <span className="latency">
-      <i style={{ width: `${Math.max(2, Math.min(40, ms / 25))}px` }} />
+      <span className="latency-track">
+        <i style={{ width: `${Math.max(2, Math.min(40, ms / 25))}px` }} />
+      </span>
       {duration(ms)}
     </span>
   );

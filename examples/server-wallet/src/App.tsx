@@ -129,10 +129,77 @@ export function App() {
         )}
       </ToastRegion>
       <header className="top">
+        <div className="top-bar">
+          <a className="brand" href="/overview/" aria-label="OMS Server Wallet SDK overview">
+            <span>OMS Server Wallet SDK</span>
+            <span className="live-pill">
+              <i aria-hidden="true" />
+              Live demo
+            </span>
+          </a>
+          <div className="row top-links">
+            <span className="sandbox">Shared testnet sandbox</span>
+            <a className="link" href="/overview/">
+              SDK overview
+            </a>
+            <Popover>
+              <PopoverTrigger className="link">Connection &amp; setup</PopoverTrigger>
+              <PopoverContent className="popover" align="end" collisionPadding={16}>
+                <PopoverTitle>Connection</PopoverTitle>
+                <dl>
+                  <dt>ID token issuer</dt>
+                  <dd>
+                    <code>{config?.issuer ?? '…'}</code>
+                  </dd>
+                  <dt>Networks</dt>
+                  <dd>
+                    Polygon Amoy and Solana devnet (sponsored), Tron Nile (sponsored, or up to 2 TRX
+                    fee)
+                  </dd>
+                  <dt>Approval</dt>
+                  <dd>
+                    <code>allow-immediate</code> in this demo so “Send now” is available. The SDK
+                    default is{' '}
+                    <Term id="twoPhase">
+                      <code>two-phase</code>
+                    </Term>{' '}
+                    (quote, approve, send).
+                  </dd>
+                </dl>
+                <div className="code-block">
+                  <CopyButton value={SETUP_CODE} />
+                  <pre className="code">{SETUP_CODE}</pre>
+                </div>
+                <p className="links">
+                  <a
+                    href="https://www.npmjs.com/package/@polygonlabs/oms-server-wallet-sdk"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    npm package ↗
+                  </a>
+                  <a
+                    href="https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/packages/oms-server-wallet"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    SDK README ↗
+                  </a>
+                  <a
+                    href="https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/server-wallet"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    This demo's code ↗
+                  </a>
+                </p>
+              </PopoverContent>
+            </Popover>
+          </div>
+        </div>
         <div className="title">
-          <p className="eyebrow">OMS Server Wallet SDK · live demo</p>
           <h1>Custodial wallets, traced live</h1>
-          <p className="model">
+          <div className="model">
             Your server signs each user in with an <Term id="idToken">ID token</Term> it mints.{' '}
             <Term id="waas">
               <b>WaaS</b>
@@ -140,66 +207,7 @@ export function App() {
             , a signer in an <Term id="enclave">AWS Nitro enclave</Term>, holds the keys and proves
             every reply with an <Term id="attestation">attestation</Term>. Pick a user, try a flow,
             and watch each step in the live trace.
-          </p>
-        </div>
-        <div className="row">
-          <span className="sandbox">Shared testnet sandbox</span>
-          <a className="link" href="/overview/">
-            SDK overview
-          </a>
-          <Popover>
-            <PopoverTrigger className="link">Connection &amp; setup</PopoverTrigger>
-            <PopoverContent className="popover" align="end" collisionPadding={16}>
-              <PopoverTitle>Connection</PopoverTitle>
-              <dl>
-                <dt>ID token issuer</dt>
-                <dd>
-                  <code>{config?.issuer ?? '…'}</code>
-                </dd>
-                <dt>Networks</dt>
-                <dd>
-                  Polygon Amoy and Solana devnet (sponsored), Tron Nile (sponsored, or up to 2 TRX
-                  fee)
-                </dd>
-                <dt>Approval</dt>
-                <dd>
-                  <code>allow-immediate</code> in this demo so “Send now” is available. The SDK
-                  default is{' '}
-                  <Term id="twoPhase">
-                    <code>two-phase</code>
-                  </Term>{' '}
-                  (quote, approve, send).
-                </dd>
-              </dl>
-              <div className="code-block">
-                <CopyButton value={SETUP_CODE} />
-                <pre className="code">{SETUP_CODE}</pre>
-              </div>
-              <p className="links">
-                <a
-                  href="https://www.npmjs.com/package/@polygonlabs/oms-server-wallet-sdk"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  npm package ↗
-                </a>
-                <a
-                  href="https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/packages/oms-server-wallet"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  SDK README ↗
-                </a>
-                <a
-                  href="https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/server-wallet"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  This demo's code ↗
-                </a>
-              </p>
-            </PopoverContent>
-          </Popover>
+          </div>
         </div>
       </header>
       <main className="columns">

@@ -240,9 +240,10 @@ const result = await wallet[family].waitForTransaction({ txnId, expiresAt }, { t
   ],
   [
     /^Read balances/,
-    () => `await wallet.indexer.getEvmBalances({ chainIds: [80002] });
-await wallet.indexer.getSolanaBalances({ networks: ['solana:devnet'] });
-await wallet.indexer.getTronBalances({ networks: ['tron:nile'] });
+    () => `// The service's indexer reads any address: no wallet session needed.
+await wallets.indexer.getEvmBalances(evmAddress, { chainIds: [80002] });
+await wallets.indexer.getSolanaBalances(solanaAddress, { networks: ['solana:devnet'] });
+await wallets.indexer.getTronBalances(tronAddress, { networks: ['tron:nile'] });
 // Not attested: for display only`
   ]
 ];

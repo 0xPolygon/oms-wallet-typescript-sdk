@@ -541,11 +541,16 @@ export async function createWallets(
         subject,
         'Read balances',
         async (user) => {
-          const wallet = handle(user);
+          // The service indexer reads any address, so balances need no wallet session.
+          const { indexer } = user.mode === 'durable' ? durable : memory;
+          const { evm: evmAddress, solana: solanaAddress, tron: tronAddress } = user.wallets;
+          const none = { items: [] as never[] };
           const [evm, solana, tron] = await Promise.all([
-            wallet.indexer.getEvmBalances({ chainIds: [AMOY] }),
-            wallet.indexer.getSolanaBalances({ networks: ['solana:devnet'] }),
-            wallet.indexer.getTronBalances({ networks: ['tron:nile'] })
+            evmAddress ? indexer.getEvmBalances(evmAddress, { chainIds: [AMOY] }) : none,
+            solanaAddress
+              ? indexer.getSolanaBalances(solanaAddress, { networks: ['solana:devnet'] })
+              : none,
+            tronAddress ? indexer.getTronBalances(tronAddress, { networks: ['tron:nile'] }) : none
           ]);
           const tag =
             (family: Family) =>

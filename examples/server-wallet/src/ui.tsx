@@ -38,7 +38,8 @@ export function Hint(props: {
 /** Underlined domain term that explains itself on hover, focus, or tap. */
 export function Term(props: { id: TermId; children: ReactNode; side?: 'top' | 'bottom' }) {
   return (
-    <Tooltip toggleable delay={200}>
+    // Render the tooltip in <body>: terms sit inside <p> elements, which cannot contain its <div>.
+    <Tooltip toggleable delay={200} container={document.body}>
       <TooltipTrigger className="term">{props.children}</TooltipTrigger>
       <TooltipContent className="tooltip" side={props.side ?? 'top'}>
         {TERMS[props.id]}
