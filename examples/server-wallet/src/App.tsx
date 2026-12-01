@@ -144,6 +144,9 @@ export function App() {
         </div>
         <div className="row">
           <span className="sandbox">Shared testnet sandbox</span>
+          <a className="link" href="/overview/">
+            SDK overview
+          </a>
           <Popover>
             <PopoverTrigger className="link">Connection &amp; setup</PopoverTrigger>
             <PopoverContent className="popover" align="end" collisionPadding={16}>

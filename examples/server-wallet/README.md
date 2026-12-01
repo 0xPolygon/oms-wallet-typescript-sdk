@@ -16,6 +16,8 @@ It runs both modes side by side, one per user:
   followed by **Check receipt** shows recovery from a handle with no records.
 
 Live: <https://oms-server-wallet-example.0xsequence.workers.dev> (a shared testnet sandbox).
+A one-page overview of the SDK for customers and stakeholders is at
+[`/overview/`](https://oms-server-wallet-example.0xsequence.workers.dev/overview/) (source: `overview/`).
 
 ![A durable user after the "Approve before sending" flow, with the live trace](docs/durable-approve.png)
 
