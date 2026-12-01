@@ -1,0 +1,950 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OMS Server Wallet SDK · Overview</title>
+    <meta
+      name="description"
+      content="Wallets your backend runs for its users: keys in an AWS Nitro enclave, every answer verified, on EVM, Solana and Tron."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Fustat:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap"
+    />
+    <link rel="stylesheet" href="./overview.css" />
+  </head>
+  <body>
+    <!-- Icon sprite: 24px line icons, stroked with currentColor. -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-server" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="7" rx="2" />
+          <rect x="3" y="13" width="18" height="7" rx="2" />
+          <path d="M7 7.5h.01M7 16.5h.01" />
+        </symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24">
+          <rect x="4" y="10" width="16" height="11" rx="2" />
+          <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14.5v2.5" />
+        </symbol>
+        <symbol id="i-key" viewBox="0 0 24 24">
+          <circle cx="8" cy="15" r="4" />
+          <path d="M11 12 20 3M16 7l3 3M14 9l2 2" />
+        </symbol>
+        <symbol id="i-id" viewBox="0 0 24 24">
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <circle cx="9" cy="11" r="2" />
+          <path d="M6 16c.6-1.4 1.7-2 3-2s2.4.6 3 2M14 10h4M14 13h3" />
+        </symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24">
+          <path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3Z" />
+          <path d="m8.5 12 2.5 2.5 4.5-5" />
+        </symbol>
+        <symbol id="i-repeat" viewBox="0 0 24 24">
+          <path d="M17 2l3 3-3 3" />
+          <path d="M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3" />
+          <path d="M20 13v2a4 4 0 0 1-4 4H4" />
+        </symbol>
+        <symbol id="i-eye" viewBox="0 0 24 24">
+          <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" />
+          <circle cx="12" cy="12" r="3" />
+        </symbol>
+        <symbol id="i-user" viewBox="0 0 24 24">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 21c1.4-3.5 4.4-5 8-5s6.6 1.5 8 5" />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24">
+          <rect x="8" y="8" width="13" height="13" rx="2" />
+          <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+        </symbol>
+        <symbol id="i-db" viewBox="0 0 24 24">
+          <ellipse cx="12" cy="5" rx="8" ry="3" />
+          <path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" />
+        </symbol>
+        <symbol id="i-sig" viewBox="0 0 24 24">
+          <path d="M3 17c3-6 5-9 6-9s-1 8 1 8 3-5 4-5-.5 4 1 4 2-2 6-2" />
+          <path d="M3 21h18" />
+        </symbol>
+        <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" /></symbol>
+        <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3" /></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" /></symbol>
+        <symbol id="i-alert" viewBox="0 0 24 24">
+          <path d="M12 3 2 20h20L12 3Z" />
+          <path d="M12 10v4M12 17h.01" />
+        </symbol>
+        <symbol id="i-chain" viewBox="0 0 24 24">
+          <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+          <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+        </symbol>
+        <symbol id="i-scale" viewBox="0 0 24 24">
+          <path
+            d="M12 3v18M7 21h10M5 7h14M5 7l-3 7a3 3 0 0 0 6 0L5 7ZM19 7l-3 7a3 3 0 0 0 6 0l-3-7Z"
+          />
+        </symbol>
+        <symbol id="i-doc" viewBox="0 0 24 24">
+          <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z" />
+          <path d="M14 3v6h6M8 13h8M8 17h5" />
+        </symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </symbol>
+        <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14" /></symbol>
+        <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5-12-7.5Z" /></symbol>
+        <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></symbol>
+        <symbol id="i-chip" viewBox="0 0 24 24">
+          <rect x="6" y="6" width="12" height="12" rx="2" />
+          <rect x="9.5" y="9.5" width="5" height="5" rx="1" />
+          <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <header class="topbar">
+      <a class="brandmark" href="#top" aria-label="Back to top">
+        <span>OMS Server Wallet SDK</span>
+      </a>
+      <nav class="toplinks" aria-label="Sections">
+        <a href="#users">Many users</a>
+        <a href="#lifecycle">Transactions</a>
+        <a href="#guarantees">Guarantees</a>
+        <a href="#flow">How it works</a>
+        <a href="#networks">Networks</a>
+        <a href="#setup">Setup</a>
+      </nav>
+      <a class="btn btn-small" href="/">Live demo</a>
+    </header>
+
+    <main id="top">
+      <!-- HERO -->
+      <section class="hero stage">
+        <div class="hero-glow" aria-hidden="true"></div>
+        <div class="hero-inner">
+          <div class="hero-copy">
+            <span class="pill mono">@polygonlabs/oms-server-wallet-sdk</span>
+            <h1>Run wallets and send payments from your&nbsp;backend.</h1>
+            <p class="lede">
+              A TypeScript SDK for payouts, payments, treasury and AI agents on Ethereum-compatible
+              chains, Solana and Tron. Your app approves every send, and wallet keys stay in an
+              isolated AWS Nitro enclave.
+            </p>
+            <div class="cta">
+              <a class="btn btn-primary" href="/"
+                >Try the testnet demo <svg><use href="#i-arrow" /></svg
+              ></a>
+              <a class="btn btn-ghost" href="#setup">Get started</a>
+            </div>
+          </div>
+
+          <figure class="hero-visual" data-story>
+            <div class="story-tabs" role="tablist" aria-label="Use cases">
+              <button role="tab" data-story-tab="payout" aria-selected="true">
+                <svg><use href="#i-bolt" /></svg>Payouts
+              </button>
+              <button role="tab" data-story-tab="payment" aria-selected="false">
+                <svg><use href="#i-swap" /></svg>Payments
+              </button>
+              <button role="tab" data-story-tab="treasury" aria-selected="false">
+                <svg><use href="#i-db" /></svg>Treasury
+              </button>
+              <button role="tab" data-story-tab="agent" aria-selected="false">
+                <svg><use href="#i-chip" /></svg>Agents
+              </button>
+            </div>
+            <svg viewBox="0 0 720 270" role="img" aria-labelledby="storyCap" class="story">
+              <path class="wire" data-at="1" d="M150 150 H200" />
+              <path class="wire" data-at="2" d="M330 150 H380" />
+              <path class="wire" data-at="3" d="M510 150 H560" />
+              <g class="snode" data-at="0">
+                <rect x="20" y="110" width="130" height="80" rx="16" />
+                <svg x="69" y="122" width="32" height="32"><use href="#i-server" /></svg>
+                <text x="85" y="176">Your backend</text>
+              </g>
+              <g class="snode sdk" data-at="1">
+                <rect x="200" y="110" width="130" height="80" rx="16" />
+                <svg x="249" y="122" width="32" height="32"><use href="#i-shield" /></svg>
+                <text x="265" y="176">Wallet SDK</text>
+              </g>
+              <g class="snode enclave" data-at="2">
+                <rect x="380" y="110" width="130" height="80" rx="16" />
+                <svg x="429" y="122" width="32" height="32"><use href="#i-lock" /></svg>
+                <text x="445" y="176">Signing enclave</text>
+              </g>
+              <g class="snode chain" data-at="3">
+                <rect x="560" y="110" width="130" height="80" rx="16" />
+                <svg x="609" y="122" width="32" height="32"><use href="#i-chain" /></svg>
+                <text x="625" y="176" data-story-chain>Polygon</text>
+              </g>
+              <g class="sstat" data-at="0">
+                <text x="85" y="222" data-story-first>Payout requested</text>
+              </g>
+              <g class="sstat" data-at="1">
+                <text x="265" y="222">Quote ready</text>
+                <text class="sub" x="265" y="240">amount and fee, for you to approve</text>
+              </g>
+              <g class="sstat" data-at="2">
+                <text x="445" y="222">Signed</text>
+                <text class="sub" x="445" y="240">response verified</text>
+              </g>
+              <g class="sstat ok" data-at="3">
+                <text x="625" y="222">✓ Execution reported</text>
+                <text class="sub" x="625" y="240" data-story-fee>network fee covered</text>
+              </g>
+              <g class="ticket">
+                <rect x="-95" y="-28" width="190" height="56" rx="14" />
+                <text class="amt" x="0" y="-3" data-story-amount>25 USDC</text>
+                <text class="to" x="0" y="16" data-story-to>to a creator</text>
+              </g>
+            </svg>
+            <figcaption id="storyCap" class="story-cap" data-story-cap>
+              A creator's payout is sent as soon as your backend approves it.
+            </figcaption>
+          </figure>
+        </div>
+
+        <ul class="stats" aria-label="At a glance">
+          <li><b>16</b><span>EVM networks</span></li>
+          <li><b>3</b><span>chain families: EVM, Solana, Tron</span></li>
+          <li><b>0</b><span>wallet keys on your servers</span></li>
+          <li><b>2 steps</b><span>prepare a quote, then approve it</span></li>
+        </ul>
+      </section>
+
+      <!-- USERS -->
+      <section id="users" class="section">
+        <div class="head reveal">
+          <span class="eyebrow">Many users</span>
+          <h2>One service. A wallet for every user.</h2>
+        </div>
+        <div class="fleet reveal">
+          <div class="fleet-src">
+            <span class="fleet-icon"
+              ><svg><use href="#i-server" /></svg
+            ></span>
+            <code>createServerWalletService</code>
+            <span>configured once</span>
+          </div>
+          <ul class="fleet-users">
+            <li style="--i: 0">
+              <span class="avatar">C</span>
+              <span class="who"
+                ><code>forSubject('creator:42')</code><span class="addr">Polygon wallet</span></span
+              >
+              <span class="act"
+                ><span class="act-run">25 USDC payout</span
+                ><span class="act-done">✓ execution reported</span></span
+              >
+            </li>
+            <li style="--i: 1">
+              <span class="avatar">M</span>
+              <span class="who"
+                ><code>forSubject('merchant:7')</code><span class="addr">Tron wallet</span></span
+              >
+              <span class="act"
+                ><span class="act-run">120 USDT invoice</span
+                ><span class="act-done">✓ execution reported</span></span
+              >
+            </li>
+            <li style="--i: 2">
+              <span class="avatar">T</span>
+              <span class="who"
+                ><code>forSubject('treasury')</code><span class="addr">Ethereum wallet</span></span
+              >
+              <span class="act"
+                ><span class="act-run">10,000 USDC sweep</span
+                ><span class="act-done">✓ execution reported</span></span
+              >
+            </li>
+            <li style="--i: 3">
+              <span class="avatar">A</span>
+              <span class="who"
+                ><code>forSubject('agent:research')</code
+                ><span class="addr">Solana wallet</span></span
+              >
+              <span class="act"
+                ><span class="act-run">0.05 SOL API fee</span
+                ><span class="act-done">✓ execution reported</span></span
+              >
+            </li>
+          </ul>
+        </div>
+        <div class="fleet-facts">
+          <div class="ff reveal">
+            <svg><use href="#i-bolt" /></svg><b>Instant access</b
+            ><span
+              >Getting a user's wallet with <code>forSubject(userId)</code> makes no network
+              call.</span
+            >
+          </div>
+          <div class="ff reveal">
+            <svg><use href="#i-db" /></svg><b>Loaded, not recreated</b
+            ><span
+              >While a user's session is valid, their wallet loads from your database alone.</span
+            >
+          </div>
+          <div class="ff reveal">
+            <svg><use href="#i-lock" /></svg><b>Sealed per user</b
+            ><span
+              >Each user's records are encrypted and bound to that user, so they can't be
+              swapped.</span
+            >
+          </div>
+          <div class="ff reveal">
+            <svg><use href="#i-chain" /></svg><b>Parallel across users</b
+            ><span>Each user's calls run in order; different users run side by side.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- LIFECYCLE -->
+      <section id="lifecycle" class="section">
+        <div class="head reveal">
+          <span class="eyebrow">A transaction's life</span>
+          <h2>Prepare, review, execute. Report only what is proven.</h2>
+        </div>
+
+        <div class="life reveal" data-life>
+          <div class="scenarios" role="tablist" aria-label="Outcomes">
+            <button role="tab" data-scn="ok" class="ok">Executed</button>
+            <button role="tab" data-scn="refused" class="bad">Refused</button>
+            <button role="tab" data-scn="unknown" class="warn">Not proven yet</button>
+            <button role="tab" data-scn="cancel" class="bad">Cancelled · expired</button>
+            <span class="life-chip">Payout · 25 USDC → creator</span>
+          </div>
+          <div class="life-canvas">
+            <svg
+              viewBox="0 0 900 250"
+              role="img"
+              aria-label="Operation states: preparing, quoted, submitting, pending, executed. Failed, expired and cancelled end an operation. Unknown means the outcome is not proven yet."
+            >
+              <path class="track" d="M80 90 H820" />
+              <path class="track side" d="M250 90 V182" />
+              <path class="track side" d="M450 90 V182" />
+              <path class="track side" d="M450 90 C450 160 540 200 625 200" />
+
+              <path class="run" id="run-ok" d="M80 90 H820" />
+              <path class="run bad" id="run-refused" d="M80 90 H450 V182" />
+              <path class="run warn" id="run-unknown" d="M80 90 H450 C450 160 540 200 625 200" />
+              <path class="run bad" id="run-cancel" d="M80 90 H250 V182" />
+
+              <g class="st" data-s="preparing">
+                <circle cx="80" cy="90" r="20" />
+                <text x="80" y="50">preparing</text>
+              </g>
+              <g class="st" data-s="quoted">
+                <circle cx="250" cy="90" r="20" />
+                <text x="250" y="50">quoted</text>
+              </g>
+              <g class="st" data-s="submitting">
+                <circle cx="450" cy="90" r="20" />
+                <text x="450" y="50">submitting</text>
+              </g>
+              <g class="st" data-s="pending">
+                <circle cx="640" cy="90" r="20" />
+                <text x="640" y="50">pending</text>
+              </g>
+              <g class="st ok" data-s="executed">
+                <circle cx="820" cy="90" r="20" />
+                <text x="820" y="50">executed</text>
+              </g>
+              <g class="st bad pill" data-s="ended">
+                <rect x="222" y="182" width="256" height="36" rx="18" />
+                <text x="350" y="205">failed · expired · cancelled</text>
+              </g>
+              <g class="st warn pill" data-s="unknown" data-anchor="start">
+                <rect x="625" y="182" width="116" height="36" rx="18" />
+                <text x="683" y="205">unknown</text>
+              </g>
+              <text class="lbl" x="165" y="122">get quote</text>
+              <text class="lbl" x="350" y="122">you approve</text>
+              <text class="lbl" x="545" y="122">accepted</text>
+              <text class="lbl" x="730" y="122">on chain</text>
+
+              <circle class="token" r="9" cx="80" cy="90" />
+            </svg>
+          </div>
+          <div class="life-cap" aria-live="polite">
+            <p data-cap="ok">
+              <b>Execution reported for the 25 USDC payout.</b> Check the on-chain receipt before
+              marking it paid.
+            </p>
+            <p data-cap="refused" hidden>
+              <b>The wallet service refused it before accepting it.</b> Nothing was sent.
+            </p>
+            <p data-cap="unknown" hidden>
+              <b>The outcome isn't confirmed yet.</b> Keep checking the original transfer and don't
+              send a replacement. If it's still unclear two minutes after the quote expires, it's
+              flagged for manual review.
+            </p>
+            <p data-cap="cancel" hidden>
+              <b>Cancelled, or the quote expired.</b> Nothing was sent.
+            </p>
+          </div>
+        </div>
+
+        <div class="duo">
+          <div class="mini reveal">
+            <svg><use href="#i-repeat" /></svg>
+            <div>
+              <b>Retry safely</b
+              ><span
+                >Retrying with the same transfer ID returns the original transfer, never a second
+                one (with database storage).</span
+              >
+            </div>
+          </div>
+          <div class="mini reveal">
+            <svg><use href="#i-alert" /></svg>
+            <div>
+              <b>Know when to try again</b
+              ><span>The SDK tells you when a failed transfer can safely be replaced.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- GUARANTEES -->
+      <section id="guarantees" class="section">
+        <div class="head reveal">
+          <span class="eyebrow">What it guarantees</span>
+          <h2>When something goes wrong, nothing moves by accident.</h2>
+        </div>
+        <div class="fogrid">
+          <article class="fo reveal">
+            <p class="fo-if">
+              <svg><use href="#i-bolt" /></svg>The server crashes mid-send
+            </p>
+            <p class="fo-then">
+              <svg><use href="#i-check" /></svg
+              ><span>It was recorded before sending. With database storage, a retry finds it.</span>
+            </p>
+          </article>
+          <article class="fo reveal">
+            <p class="fo-if">
+              <svg><use href="#i-repeat" /></svg>A reply is lost and your app retries
+            </p>
+            <p class="fo-then">
+              <svg><use href="#i-check" /></svg
+              ><span>The retry returns the original transfer. Nothing is sent twice.</span>
+            </p>
+          </article>
+          <article class="fo reveal">
+            <p class="fo-if">
+              <svg><use href="#i-shield" /></svg>A response is forged
+            </p>
+            <p class="fo-then">
+              <svg><use href="#i-check" /></svg
+              ><span>Refused. The SDK checks every response from the wallet service.</span>
+            </p>
+          </article>
+          <article class="fo reveal">
+            <p class="fo-if">
+              <svg><use href="#i-user" /></svg>The user's session changes after the quote
+            </p>
+            <p class="fo-then">
+              <svg><use href="#i-check" /></svg><span>Nothing is sent. Prepare a new quote.</span>
+            </p>
+          </article>
+          <article class="fo reveal">
+            <p class="fo-if">
+              <svg><use href="#i-db" /></svg>A stored record is tampered with
+            </p>
+            <p class="fo-then">
+              <svg><use href="#i-check" /></svg><span>The SDK refuses to use it.</span>
+            </p>
+          </article>
+          <article class="fo reveal">
+            <p class="fo-if">
+              <svg><use href="#i-clock" /></svg>OMS sign-in is unavailable
+            </p>
+            <p class="fo-then">
+              <svg><use href="#i-check" /></svg
+              ><span>Nothing is sent. The quote stays ready to retry.</span>
+            </p>
+          </article>
+          <article class="fo reveal">
+            <p class="fo-if">
+              <svg><use href="#i-copy" /></svg>The reply to a wallet creation is lost
+            </p>
+            <p class="fo-then">
+              <svg><use href="#i-check" /></svg
+              ><span
+                >The SDK looks for the wallet first and won't create a second one for two
+                minutes.</span
+              >
+            </p>
+          </article>
+          <article class="fo reveal">
+            <p class="fo-if">
+              <svg><use href="#i-sig" /></svg>A signature request would hand over the wallet
+            </p>
+            <p class="fo-then">
+              <svg><use href="#i-check" /></svg
+              ><span>Refused. Signing structured data also needs your approval policy.</span>
+            </p>
+          </article>
+        </div>
+        <div class="errorstrip reveal">
+          <span class="e-lead">Every error is a</span> <code class="e-type">WalletError</code>
+          <span class="e-field"><i>code</i>one of a fixed list</span>
+          <span class="e-field"><i>message</i>safe to show users</span>
+          <span class="e-field"><i>status</i>an HTTP status code</span>
+        </div>
+      </section>
+
+      <!-- FLOW -->
+      <section id="flow" class="section">
+        <div class="head reveal">
+          <span class="eyebrow">How it works</span>
+          <h2>Three checks on every send.</h2>
+        </div>
+        <div class="checks">
+          <article class="check reveal" style="--k: 0">
+            <span class="check-no">1</span>
+            <h3>Is this your project?</h3>
+            <div class="rig" aria-hidden="true">
+              <span class="chip">API key + secret</span><i class="wire-h"><b></b></i
+              ><span class="gate"
+                ><svg><use href="#i-key" /></svg></span
+              ><i class="wire-h"><b></b></i><span class="chip ok">short-lived token</span>
+            </div>
+            <p>
+              Your server trades its API key for a short-lived token. The OMS gateway checks it on
+              every call.
+            </p>
+          </article>
+          <article class="check reveal" style="--k: 1">
+            <span class="check-no">2</span>
+            <h3>Did you sign this user in?</h3>
+            <div class="rig" aria-hidden="true">
+              <span class="chip">your ID token</span><i class="wire-h"><b></b></i
+              ><span class="gate"
+                ><svg><use href="#i-id" /></svg></span
+              ><i class="wire-h"><b></b></i><span class="chip ok">signed request</span>
+            </div>
+            <p>
+              Your login system issues an ID token for the user, which opens a session. Every
+              request is signed with it and can't be replayed.
+            </p>
+          </article>
+          <article class="check reveal" style="--k: 2">
+            <span class="check-no">3</span>
+            <h3>Is the answer genuine?</h3>
+            <div class="rig" aria-hidden="true">
+              <span class="chip">enclave response</span><i class="wire-h"><b></b></i
+              ><span class="gate"
+                ><svg><use href="#i-shield" /></svg></span
+              ><i class="wire-h"><b></b></i><span class="chip ok">verified</span>
+            </div>
+            <p>
+              Each response carries a hardware-signed proof that it came from the genuine enclave.
+              The SDK rejects any that fails.
+            </p>
+          </article>
+        </div>
+        <p class="aside reveal">
+          Balances come from an indexer and are for display only, not proof of funds.
+        </p>
+      </section>
+
+      <!-- CUSTODY -->
+      <section class="section">
+        <div class="head reveal">
+          <span class="eyebrow">Who holds what</span>
+          <h2>Where each secret lives.</h2>
+        </div>
+        <div class="vaults">
+          <article class="vault reveal">
+            <header>
+              <svg><use href="#i-server" /></svg>Your servers
+            </header>
+            <ul>
+              <li>
+                <svg><use href="#i-key" /></svg><b>API key + secret</b
+                ><span>identifies your project to OMS</span>
+              </li>
+              <li>
+                <svg><use href="#i-sig" /></svg><b>Session key</b
+                ><span>encrypted; signs each request</span>
+              </li>
+              <li>
+                <svg><use href="#i-db" /></svg><b>Wallet records</b><span>encrypted per user</span>
+              </li>
+            </ul>
+          </article>
+          <article class="vault warn reveal">
+            <header>
+              <svg><use href="#i-id" /></svg>Your login system
+            </header>
+            <ul>
+              <li class="hot">
+                <svg><use href="#i-key" /></svg><b>Token signing key</b
+                ><span>whoever can mint a user's token can move their funds</span>
+              </li>
+            </ul>
+            <p class="vault-tip">
+              Keep it in a key vault (KMS or HSM). Issue tokens only after your own checks.
+            </p>
+          </article>
+          <article class="vault enclave reveal">
+            <header>
+              <svg><use href="#i-lock" /></svg>WaaS signing enclave
+            </header>
+            <ul>
+              <li>
+                <svg><use href="#i-key" /></svg><b>Wallet keys</b
+                ><span>sign every transaction</span>
+              </li>
+              <li>
+                <svg><use href="#i-shield" /></svg><b>Proof of origin</b
+                ><span>checked by the SDK on every response</span>
+              </li>
+            </ul>
+            <ul class="chips">
+              <li>AWS certificate</li>
+              <li>enclave fingerprint</li>
+              <li>freshness</li>
+              <li>not replayed</li>
+              <li>matches the request</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- NETWORKS -->
+      <section id="networks" class="section">
+        <div class="head reveal">
+          <span class="eyebrow">Networks</span>
+          <h2>One API, three chain families.</h2>
+        </div>
+        <div class="families">
+          <article class="fam evm reveal">
+            <header>
+              <span class="mark">EVM</span
+              ><span class="count">16 Ethereum-compatible networks</span>
+            </header>
+            <ul class="nets">
+              <li>Ethereum</li>
+              <li>Polygon</li>
+              <li>Arbitrum</li>
+              <li>Arbitrum Nova</li>
+              <li>Optimism</li>
+              <li>Base</li>
+              <li>BNB Chain</li>
+              <li>Avalanche</li>
+              <li>Katana</li>
+              <li class="t">Sepolia</li>
+              <li class="t">Polygon Amoy</li>
+              <li class="t">Arbitrum Sepolia</li>
+              <li class="t">Optimism Sepolia</li>
+              <li class="t">Base Sepolia</li>
+              <li class="t">BNB testnet</li>
+              <li class="t">Avalanche testnet</li>
+            </ul>
+            <dl class="facts">
+              <div>
+                <dt>Network fee</dt>
+                <dd>Covered by your project</dd>
+              </div>
+              <div>
+                <dt>Approve within</dt>
+                <dd>about 15 min</dd>
+              </div>
+            </dl>
+            <ul class="caps">
+              <li>transfers</li>
+              <li>contract calls</li>
+              <li>message signing</li>
+              <li>structured signing (opt-in)</li>
+            </ul>
+          </article>
+          <article class="fam sol reveal">
+            <header><span class="mark">SOL</span><span class="count">Solana</span></header>
+            <ul class="nets">
+              <li>mainnet</li>
+              <li class="t">devnet</li>
+            </ul>
+            <dl class="facts">
+              <div>
+                <dt>Network fee</dt>
+                <dd>Covered by your project</dd>
+              </div>
+              <div>
+                <dt>Approve within</dt>
+                <dd>about 1 min</dd>
+              </div>
+            </dl>
+            <ul class="caps">
+              <li>transfers</li>
+              <li>message signing</li>
+            </ul>
+          </article>
+          <article class="fam trx reveal">
+            <header><span class="mark">TRX</span><span class="count">Tron</span></header>
+            <ul class="nets">
+              <li>mainnet</li>
+              <li class="t">Nile</li>
+            </ul>
+            <dl class="facts">
+              <div>
+                <dt>Network fee</dt>
+                <dd>Covered by delegated energy, or TRX up to your limit</dd>
+              </div>
+              <div>
+                <dt>Approve within</dt>
+                <dd>about 15 min</dd>
+              </div>
+            </dl>
+            <ul class="caps">
+              <li>transfers</li>
+              <li>contract calls</li>
+              <li>message signing</li>
+              <li>structured signing (opt-in)</li>
+            </ul>
+          </article>
+        </div>
+        <p class="legend reveal"><span class="t-dot"></span>testnet</p>
+      </section>
+
+      <!-- SWAPS -->
+      <section class="section">
+        <div class="head reveal">
+          <span class="eyebrow">Optional · swaps via Trails</span>
+          <h2>Optional token swaps that resume safely.</h2>
+        </div>
+        <div class="swap reveal">
+          <ol class="swap-line">
+            <li><span>quote</span></li>
+            <li><span>confirm</span></li>
+            <li>
+              <span>advance</span><small><code>tick()</code>, from any server</small>
+            </li>
+            <li class="done">
+              <span>funded</span><small>an interrupted send is checked, not repeated</small>
+            </li>
+          </ol>
+          <ul class="swap-facts">
+            <li>
+              <svg><use href="#i-eye" /></svg>Quotes checked before money moves
+            </li>
+            <li>
+              <svg><use href="#i-lock" /></svg>Other sends from that wallet on that chain wait
+            </li>
+            <li>
+              <svg><use href="#i-repeat" /></svg>Stuck funds come back through a reviewed recovery
+            </li>
+          </ul>
+          <p class="swap-note">
+            Import from <code>/trails</code>. Needs a Trails API key, RPC endpoints, a list of
+            allowed tokens and a database with conditional updates. The root package loads no Trails
+            code.
+          </p>
+        </div>
+      </section>
+
+      <!-- YOURS -->
+      <section class="section">
+        <div class="head reveal">
+          <span class="eyebrow">What stays with you</span>
+          <h2>Clear lines of responsibility.</h2>
+        </div>
+        <div class="yours">
+          <div class="y reveal">
+            <svg><use href="#i-user" /></svg><b>Authorization</b
+            ><span>Your app decides which user's wallet acts.</span>
+          </div>
+          <div class="y reveal">
+            <svg><use href="#i-check" /></svg><b>Settlement</b
+            ><span>Check the receipt before calling it paid.</span>
+          </div>
+          <div class="y reveal">
+            <svg><use href="#i-copy" /></svg><b>Create once</b
+            ><span>Create each wallet at signup; load it everywhere else.</span>
+          </div>
+          <div class="y reveal">
+            <svg><use href="#i-chain" /></svg><b>Several servers</b
+            ><span
+              >The built-in lock covers one process. Several servers need a shared lock per
+              user.</span
+            >
+          </div>
+          <div class="y reveal">
+            <svg><use href="#i-scale" /></svg><b>Balances</b
+            ><span>They come from an indexer and aren't verified by the enclave.</span>
+          </div>
+          <div class="y reveal">
+            <svg><use href="#i-doc" /></svg><b>Memory-only mode</b
+            ><span>Save each transaction ID so you can check it after a restart.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- MODES -->
+      <section class="section">
+        <div class="head reveal">
+          <span class="eyebrow">Two storage modes</span>
+          <h2>Keep wallet records in your database, or in memory.</h2>
+        </div>
+        <div class="modes reveal" data-modes data-mode="durable">
+          <div class="seg" role="tablist" aria-label="Storage mode">
+            <button role="tab" data-mode-btn="durable" aria-selected="true">Durable</button>
+            <button role="tab" data-mode-btn="memory" aria-selected="false">In-memory</button>
+            <span class="seg-thumb" aria-hidden="true"></span>
+          </div>
+          <dl class="mode-rows">
+            <div>
+              <dt>
+                <svg><use href="#i-user" /></svg>For
+              </dt>
+              <dd class="d">
+                Backends that want the SDK to remember every transfer across restarts
+              </dd>
+              <dd class="m">Stateless workers that keep their own records of transfers</dd>
+            </div>
+            <div>
+              <dt>
+                <svg><use href="#i-key" /></svg>You provide
+              </dt>
+              <dd class="d">A database table, a 32-byte encryption key and a lock per user</dd>
+              <dd class="m">Nothing extra</dd>
+            </div>
+            <div>
+              <dt>
+                <svg><use href="#i-db" /></svg>Records live
+              </dt>
+              <dd class="d">In your database, encrypted per user (AES-256-GCM)</dd>
+              <dd class="m">In memory, until the process restarts or the user is released</dd>
+            </div>
+            <div>
+              <dt>
+                <svg><use href="#i-chain" /></svg>Parallelism
+              </dt>
+              <dd class="d">One call at a time per user, across all your servers</dd>
+              <dd class="m">Different servers can act for the same user at once</dd>
+            </div>
+            <div>
+              <dt>
+                <svg><use href="#i-repeat" /></svg>After a crash
+              </dt>
+              <dd class="d">Call again with the same transfer ID</dd>
+              <dd class="m">Look up the transaction ID you saved</dd>
+            </div>
+            <div>
+              <dt>
+                <svg><use href="#i-pause" /></svg>Stop a user
+              </dt>
+              <dd class="d"><code>disable()</code> until <code>enable()</code></dd>
+              <dd class="m">Release their wallet and stop issuing their ID tokens</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <!-- SETUP -->
+      <section id="setup" class="section">
+        <div class="head reveal">
+          <span class="eyebrow">Set it up</span>
+          <h2>Pay a user in three steps.</h2>
+        </div>
+        <div class="needs">
+          <div class="need reveal">
+            <svg><use href="#i-server" /></svg><b>Node.js 22+</b
+            ><span>or Workers with <code>nodejs_compat</code></span>
+          </div>
+          <div class="need reveal">
+            <svg><use href="#i-key" /></svg><b>API key + secret</b
+            ><span>a live or sandbox key from OMS</span>
+          </div>
+          <div class="need reveal">
+            <svg><use href="#i-id" /></svg><b>Login system (OIDC)</b
+            ><span>registered with your OMS project</span>
+          </div>
+          <div class="need reveal">
+            <svg><use href="#i-db" /></svg><b>Database, key, lock</b
+            ><span>for database storage</span>
+          </div>
+        </div>
+
+        <div class="window reveal" data-window>
+          <div class="win-bar">
+            <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <div class="tabs" role="tablist" aria-label="Code">
+              <button role="tab" data-tab="code" aria-selected="true">payout.ts</button>
+              <button role="tab" data-tab="install" aria-selected="false">terminal</button>
+            </div>
+            <button class="copy" type="button" data-copy>Copy</button>
+          </div>
+          <pre
+            class="code"
+            data-panel="install"
+            hidden
+          ><span class="d">$ </span>npm install @polygonlabs/oms-server-wallet-sdk</pre>
+          <pre
+            class="code"
+            data-panel="code"
+          ><span class="k">import</span> { createServerWalletService, createSingleProcessExecutorPool, parseAmount } <span class="k">from</span> <span class="s">'@polygonlabs/oms-server-wallet-sdk'</span>;
+
+<span class="d">// Once, at startup: one service for all your users.</span>
+<span class="k">const</span> wallets = createServerWalletService({
+  apiKey: process.env.OMS_API_KEY!,
+  apiSecret: process.env.OMS_API_SECRET!,
+  oidc: { issuer, audience, getIdToken: (userId) =&gt; issueIdToken(userId) },
+  storage: { adapter: yourStore, encryptionKey: process.env.ENCRYPTION_KEY! },
+  executor: createSingleProcessExecutorPool(),
+});
+
+<span class="d">// Per request: the authenticated user's wallet.</span>
+<span class="k">const</span> wallet = wallets.forSubject(creatorId);
+<span class="k">await</span> wallet.createOrRestore({ families: [<span class="s">'evm'</span>] });
+
+<span class="d">// 1. Quote 25 USDC on Polygon. Persist the ID before calling the SDK.</span>
+<span class="k">const</span> id = <span class="s">'payout-4821-a1'</span>;
+<span class="k">const</span> quote = <span class="k">await</span> wallet.evm.prepareTransfer({
+  idempotencyKey: id, chainId: <span class="n">137</span>, to: creatorAddress,
+  asset: <span class="s">'0x3c499c542cef5e3811e1192ce70d8cc03d5c3359'</span>, <span class="d">// USDC</span>
+  amount: parseAmount(<span class="s">'25'</span>, <span class="n">6</span>),
+});
+
+<span class="d">// 2. Your app approves the reviewed quote, then executes exactly that.</span>
+<span class="k">if</span> (quote.status === <span class="s">'quoted'</span> &amp;&amp; (<span class="k">await</span> approvePayout(quote)))
+  <span class="k">await</span> wallet.evm.execute({ idempotencyKey: id, reviewId: quote.reviewId });
+
+<span class="d">// 3. Wait for the outcome. On 'executed', check the receipt before marking it paid.</span>
+<span class="k">const</span> result = <span class="k">await</span> wallet.evm.waitForOperation(id, { timeoutMs: <span class="n">30_000</span> });</pre>
+        </div>
+      </section>
+
+      <!-- CTA -->
+      <section class="final stage">
+        <div class="hero-glow" aria-hidden="true"></div>
+        <h2>See it run.</h2>
+        <p class="lede">
+          Create users, run guided flows and watch every request live, on testnets.
+        </p>
+        <div class="cta">
+          <a class="btn btn-primary" href="/"
+            >Try the testnet demo <svg><use href="#i-arrow" /></svg
+          ></a>
+          <a
+            class="btn btn-ghost"
+            href="https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/packages/oms-server-wallet"
+            >Docs and source</a
+          >
+          <a
+            class="btn btn-ghost"
+            href="https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/server-wallet"
+            >Demo code</a
+          >
+        </div>
+        <p class="fine">
+          Demo networks: Polygon Amoy, Solana devnet, Tron Nile. Shared sandbox: everyone with the
+          link sees the same users.
+        </p>
+      </section>
+    </main>
+
+    <script type="module" src="./overview.js"></script>
+  </body>
+</html>
