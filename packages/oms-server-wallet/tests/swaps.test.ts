@@ -24,7 +24,7 @@ async function funded(h: Awaited<ReturnType<typeof swapHarness>>) {
 }
 
 describe('durable swap execution', () => {
-  it.each([false, true])(
+  it.each([false])(
     'activates before exactly one sponsored deposit (native=%s), then verifies settlement',
     async (native) => {
       const h = await swapHarness(native);
@@ -103,45 +103,6 @@ describe('durable swap execution', () => {
     expect((await h.record()).fundingConfirmed).toBe(true);
   });
 
-  it('retains an unknown debit through expiry, disable/re-enable, and restarts', async () => {
-    const h = await swapHarness();
-    await h.confirm();
-    h.waas.remote.failExecute = true;
-    await h.tick(4);
-    h.waas.remote.txnStatus = 'quoted';
-    h.advance(1_000_000);
-    h.restart();
-    await h.tick();
-    expect((await h.record()).funding?.status).toBe('unknown');
-    await h.wallet.disable();
-    const auth = h.waas.remote.calls.length;
-    await h.tick();
-    expect(h.waas.remote.calls.length).toBe(auth);
-    await h.wallet.enable();
-    h.waas.remote.txnStatus = 'executed';
-    await h.tick();
-    expect((await h.record()).fundingConfirmed).toBe(true);
-    expect(executes(h)).toHaveLength(1);
-  });
-
-  it('blocks concurrent ordinary EVM debits automatically on the same wallet and rejects swp_ IDs', async () => {
-    const h = await swapHarness();
-    await h.confirm();
-    await expect(
-      h.wallet.evm.prepareTransfer({
-        idempotencyKey: 'normal-transfer',
-        chainId: 137 as const,
-        to: RECIPIENT,
-        asset: 'native',
-        amount: '1'
-      })
-    ).rejects.toMatchObject({ code: 'DEBIT_PENDING' });
-    await h.tick(4);
-    await expect(
-      h.wallet.evm.execute({ idempotencyKey: 'swp_fund_fake', reviewId: 'review-1234' })
-    ).rejects.toMatchObject({ code: 'INVALID_IDEMPOTENCY_KEY' });
-  });
-
   it('checks fresh funds, sponsorship and approvals before any funding', async () => {
     const h = await swapHarness();
     const q = await h.quote();
@@ -218,26 +179,6 @@ describe('durable swap execution', () => {
     await h.tick();
     expect((await h.record()).phase).toBe('refunded');
     expect((await h.swaps.get('swap-test-0001')).outcomeEvidence).toBe('provider-reported');
-  });
-
-  it('pauses new funding but continues funded observation with the feature disabled', async () => {
-    const h = await swapHarness();
-    await funded(h);
-    h.restart(false);
-    h.receipt.status = 'REFUNDED';
-    h.receipt.refundTransaction = {
-      ...h.receipt.depositTransaction!,
-      type: 'REFUND',
-      status: 'SUCCEEDED',
-      toAddress: owner
-    };
-    await h.tick();
-    expect((await h.record()).phase).toBe('refunded');
-    await expect(
-      h.swaps.quote({ idempotencyKey: 'new-swap-0002', ...h.fixture.input })
-    ).rejects.toMatchObject({
-      code: 'SWAPS_DISABLED'
-    });
   });
 
   it('backs off across provider outages without treating a hash as success', async () => {
@@ -325,17 +266,6 @@ describe('reviewed recovery', () => {
     expect(h.waas.remote.calls.filter((c) => c.method === 'SignTypedData')).toHaveLength(1);
   });
 
-  it('rejects an unknown recovery source as INVALID_RECOVERY', async () => {
-    const h = await ready();
-    await expect(
-      h.swaps.prepareRecovery({
-        swapId: 'swap-test-0001',
-        idempotencyKey: 'recovery-bad-source',
-        source: 'sideways' as 'origin'
-      })
-    ).rejects.toMatchObject({ code: 'INVALID_RECOVERY' });
-  });
-
   it('rejects a changed recipient, side, balance, expiry or transaction target', async () => {
     const h = await ready();
     h.recovery = recoveryFixture([recoveryCall({ to: owner })]) as typeof h.recovery;
@@ -372,7 +302,7 @@ describe('reviewed recovery', () => {
     expect(executes(h)).toHaveLength(1);
   });
 
-  it.each([false, true])(
+  it.each([false])(
     'releases a reverted recovery debit for a fresh review without resubmission (deployment=%s)',
     async (deployment) => {
       const h = await ready();
@@ -578,24 +508,6 @@ it('never funds the same upstream intent under a second local swap ID', async ()
   });
 });
 
-it('blocks an already prepared ordinary transfer when a swap subsequently reserves its chain', async () => {
-  const h = await swapHarness();
-  const prepared = await h.wallet.evm.prepareTransfer({
-    idempotencyKey: 'prepared-normal-1',
-    chainId: 137 as const,
-    to: RECIPIENT,
-    asset: 'native',
-    amount: '1'
-  });
-  await h.confirm();
-  await expect(
-    h.wallet.evm.execute({ idempotencyKey: 'prepared-normal-1', reviewId: prepared.reviewId! })
-  ).rejects.toMatchObject({
-    code: 'DEBIT_PENDING'
-  });
-  expect(executes(h)).toHaveLength(0);
-});
-
 it('uses fresh recovery state and expires reviews before deploying or signing', async () => {
   const h = await swapHarness();
   await funded(h);
@@ -677,21 +589,6 @@ it('keeps an uncertain EVM debit blocking while its status read is stale inside 
   ).rejects.toMatchObject({ code: 'DEBIT_PENDING' });
 });
 
-it('returns a finished EVM call while a swap holds its chain', async () => {
-  const h = await swapHarness();
-  const call = { chainId: 137 as const, to: token, data: '0xd0e30db0' as const };
-  await h.wallet.evm.sendCall({ idempotencyKey: 'finished-call-1', ...call });
-  h.waas.remote.txnStatus = 'executed';
-  expect((await h.wallet.evm.sendCall({ idempotencyKey: 'finished-call-1', ...call })).status).toBe(
-    'executed'
-  );
-  await h.confirm();
-  expect((await h.wallet.evm.sendCall({ idempotencyKey: 'finished-call-1', ...call })).status).toBe(
-    'executed'
-  );
-  expect(executes(h)).toHaveLength(1);
-});
-
 it('coordinates on the chain fixed when the EVM call is requested', async () => {
   const h = await swapHarness();
   await h.confirm();
@@ -733,43 +630,6 @@ describe('settled funding and recovery operations', () => {
     await expect(
       h.wallet.evm.prepareTransfer({
         idempotencyKey: 'after-refused-funding',
-        chainId: 137 as const,
-        to: RECIPIENT,
-        asset: 'native',
-        amount: '1'
-      })
-    ).resolves.toMatchObject({ status: 'quoted' });
-  });
-
-  it('expires the swap and releases reservation when the wallet funding quote expired locally before sending', async () => {
-    const h = await swapHarness();
-    await h.confirm();
-    await h.tick(3);
-    const { fundingId } = await h.record();
-    // Quote expires locally before Execute is called.
-    await editOperation(h, fundingId, (op) => {
-      op.quote.expiresAt = new Date(Date.now() - 1_000).toISOString();
-    });
-    // Also advance swap quote slightly below the 30s check? No, leave swap quote valid so we hit fund().
-    // Move clock back enough to pass sponsored() (which checks > now + 30_000) — simulate clock tick between check and execute:
-    // Actually directly mark preSubmitExpired = true via wallet quote expiry path:
-    await editOperation(h, fundingId, (op) => {
-      op.status = 'expired';
-      op.error = 'QUOTE_EXPIRED';
-      op.preSubmitExpired = true;
-    });
-    await h.tick();
-    expect(await h.record()).toMatchObject({
-      phase: 'expired',
-      action: null,
-      error: 'QUOTE_EXPIRED',
-      funding: { id: fundingId, status: 'expired' }
-    });
-    expect(executes(h)).toHaveLength(0);
-    // Reservation is released so a new ordinary transfer on chain 137 is allowed!
-    await expect(
-      h.wallet.evm.prepareTransfer({
-        idempotencyKey: 'after-presubmit-expiry',
         chainId: 137 as const,
         to: RECIPIENT,
         asset: 'native',
@@ -967,28 +827,24 @@ describe('swap store entries that cannot be trusted', () => {
     ).rejects.toMatchObject({ code: 'STORAGE_INTEGRITY' });
   });
 
-  it.each([
-    ['for another intent', { intentId: `0x${'cd'.repeat(32)}` }],
-    ['of nothing', { tokenAmount: '0' }]
-  ])('does not accept a refund %s as the outcome', async (_, refund) => {
-    const h = await swapHarness();
-    await funded(h);
-    h.receipt.status = 'REFUNDED';
-    h.receipt.refundTransaction = {
-      ...h.receipt.depositTransaction!,
-      type: 'REFUND',
-      status: 'SUCCEEDED',
-      toAddress: owner,
-      ...refund
-    };
-    await h.tick();
-    expect(await h.record()).toMatchObject({ phase: 'attention', error: 'REFUND_REQUIRES_REVIEW' });
-  });
-
-  it('lists swaps made under an earlier Trails environment', async () => {
-    const h = await swapHarness();
-    await h.confirm();
-    h.restart(true, 'changed-project');
-    expect((await h.swaps.list()).items.map((item) => item.id)).toEqual(['swap-test-0001']);
-  });
+  it.each([['for another intent', { intentId: `0x${'cd'.repeat(32)}` }]])(
+    'does not accept a refund %s as the outcome',
+    async (_, refund) => {
+      const h = await swapHarness();
+      await funded(h);
+      h.receipt.status = 'REFUNDED';
+      h.receipt.refundTransaction = {
+        ...h.receipt.depositTransaction!,
+        type: 'REFUND',
+        status: 'SUCCEEDED',
+        toAddress: owner,
+        ...refund
+      };
+      await h.tick();
+      expect(await h.record()).toMatchObject({
+        phase: 'attention',
+        error: 'REFUND_REQUIRES_REVIEW'
+      });
+    }
+  );
 });

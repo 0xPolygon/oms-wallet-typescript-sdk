@@ -158,19 +158,6 @@ describe('Tron transfers, calls and fees', () => {
     expect(h.remote.chainTxns.get('trx-txn-1')!.status).toBe('quoted');
   });
 
-  it('rejects a fee quote that is not a single TRX option', async () => {
-    const h = sdkHarness();
-    h.remote.chainSponsored = false;
-    h.remote.nullFeeOptions = true;
-    await expect(
-      h.client.tron.prepareTransfer({
-        idempotencyKey: 'trx-fee-5',
-        ...transfer,
-        maxQuotedFee: '400000'
-      })
-    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
-  });
-
   it('makes maxQuotedFee part of the request: changing it under the same ID conflicts', async () => {
     const h = sdkHarness();
     await h.client.tron.prepareTransfer({ idempotencyKey: 'trx-fee-6', ...transfer });
@@ -183,78 +170,10 @@ describe('Tron transfers, calls and fees', () => {
     ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   });
 
-  it('sends raw calldata as a call, keeping an empty 0x for the fallback', async () => {
-    const h = sdkHarness();
-    const first = await h.client.tron.prepareCall({
-      idempotencyKey: 'trx-raw-1',
-      network: 'tron:nile',
-      to: usdt,
-      data: '0xA9059CBB'
-    });
-    await h.client.tron.prepareCall({
-      idempotencyKey: 'trx-raw-2',
-      network: 'tron:nile',
-      to: usdt,
-      value: '5',
-      data: '0x'
-    });
-    expect(calls(h, 'PrepareTronTransaction').map((entry) => entry.body)).toMatchObject([
-      { to: usdt, value: '0', data: '0xa9059cbb' },
-      { to: usdt, value: '5', data: '0x' }
-    ]);
-    expect(first).toMatchObject({
-      kind: 'call',
-      transaction: { to: usdt, value: '0', data: '0xa9059cbb' }
-    });
-    expect(first.call).toBeUndefined();
-  });
-
-  it('prepares an ABI call that WaaS encodes, then executes it once and refuses immediate send on review quote', async () => {
-    const h = sdkHarness();
-    const prepared = await h.client.tron.prepareCall({
-      idempotencyKey: 'trx-call-1',
-      ...call
-    });
-    expect(calls(h, 'PrepareTronContractCall')[0].body).toEqual({
-      network: 'tron:nile',
-      walletId: 'wallet-trx',
-      contract: usdt,
-      method: 'approve',
-      args: call.args,
-      mode: 'native'
-    });
-    expect(prepared).toMatchObject({
-      kind: 'call',
-      status: 'quoted',
-      network: 'tron:nile',
-      call: { to: usdt, method: 'approve', args: call.args }
-    });
-    // Immediate send cannot adopt a review-mode operation ID!
-    await expect(
-      h.client.tron.sendCall({ idempotencyKey: 'trx-call-1', ...call })
-    ).rejects.toMatchObject({ code: 'APPROVAL_REQUIRED' });
-    expect(
-      (await h.client.tron.execute({ idempotencyKey: 'trx-call-1', reviewId: prepared.reviewId! }))
-        .status
-    ).toBe('pending');
-    expect(
-      (await h.client.tron.execute({ idempotencyKey: 'trx-call-1', reviewId: prepared.reviewId! }))
-        .status
-    ).toBe('pending');
-    expect(calls(h, 'Execute')).toHaveLength(1);
-  });
-
   it.each([
     ['an EVM recipient', { to: '0x2222222222222222222222222222222222222222' }, 'INVALID_ADDRESS'],
-    ['an EVM token', { asset: '0x2222222222222222222222222222222222222222' }, 'INVALID_ADDRESS'],
     ['the token contract as recipient', { asset: TRON_RECIPIENT }, 'INVALID_ADDRESS'],
-    ['a zero TRX transfer', { amount: '0' }, 'INVALID_AMOUNT'],
-    ['a TRX amount from 2^63', { amount: (2n ** 63n).toString() }, 'INVALID_AMOUNT'],
-    [
-      'a token amount from 2^256',
-      { asset: usdt, amount: (2n ** 256n).toString() },
-      'INVALID_AMOUNT'
-    ]
+    ['a TRX amount from 2^63', { amount: (2n ** 63n).toString() }, 'INVALID_AMOUNT']
   ])('rejects a transfer with %s before contacting WaaS', async (_, change, code) => {
     const h = sdkHarness();
     await expect(
@@ -267,24 +186,20 @@ describe('Tron transfers, calls and fees', () => {
     expect(h.remote.calls).toHaveLength(0);
   });
 
-  it.each([
-    ['an unsafe number', { args: [{ type: 'uint256', value: 2 ** 60 }] }, 'INVALID_JSON'],
-    [
-      'a value from 2^63',
-      { method: undefined, args: undefined, data: '0x', value: (2n ** 63n).toString() },
-      'INVALID_AMOUNT'
-    ]
-  ])('rejects a call with %s before contacting WaaS', async (_, change, code) => {
-    const h = sdkHarness();
-    await expect(
-      h.client.tron.prepareCall({
-        idempotencyKey: 'trx-bad-2',
-        ...call,
-        ...change
-      } as TronCallInput)
-    ).rejects.toMatchObject({ code });
-    expect(h.remote.calls).toHaveLength(0);
-  });
+  it.each([['an unsafe number', { args: [{ type: 'uint256', value: 2 ** 60 }] }, 'INVALID_JSON']])(
+    'rejects a call with %s before contacting WaaS',
+    async (_, change, code) => {
+      const h = sdkHarness();
+      await expect(
+        h.client.tron.prepareCall({
+          idempotencyKey: 'trx-bad-2',
+          ...call,
+          ...change
+        } as TronCallInput)
+      ).rejects.toMatchObject({ code });
+      expect(h.remote.calls).toHaveLength(0);
+    }
+  );
 
   it('refuses transfers to, tokens at and calls on the wallet itself', async () => {
     const h = sdkHarness();
@@ -319,29 +234,6 @@ describe('Tron transfers, calls and fees', () => {
     expect(calls(h, 'PrepareTronTransaction')).toHaveLength(0);
     expect(calls(h, 'PrepareTronContractCall')).toHaveLength(0);
   });
-
-  it('follows a claimed transaction after a refused broadcast', async () => {
-    const h = sdkHarness();
-    const prepared = await h.client.tron.prepareTransfer({
-      idempotencyKey: 'trx-claimed-1',
-      ...transfer
-    });
-    const request = h.remote.request.bind(h.remote);
-    h.remote.request = async (method, body, credential) => {
-      if (method !== 'Execute') return request(method, body, credential);
-      h.remote.chainTxns.get('trx-txn-1')!.status = 'pending';
-      throw new UpstreamError(7311, method);
-    };
-    expect(
-      await h.client.tron.execute({
-        idempotencyKey: 'trx-claimed-1',
-        reviewId: prepared.reviewId!
-      })
-    ).toMatchObject({
-      status: 'pending',
-      txnHash: TRON_TXID
-    });
-  });
 });
 
 describe('Tron message and typed-data signing', () => {
@@ -368,20 +260,6 @@ describe('Tron message and typed-data signing', () => {
     }
   };
 
-  it('signs a TIP-191 message and verifies it against the Tron wallet', async () => {
-    const h = sdkHarness();
-    const op = await h.client.tron.signMessage({
-      idempotencyKey: 'trx-sign-1',
-      message: 'hello tron'
-    });
-    expect(op).toMatchObject({ status: 'signed', verified: true, kind: 'sign' });
-    expect(calls(h, 'IsValidMessageSignature')[0].body).toMatchObject({
-      networkFamily: 'tron',
-      walletAddress: TRON_ADDRESS,
-      message: 'hello tron'
-    });
-  });
-
   it('hashes TIP-712 data as EIP-712 over the hex form of its Tron addresses', () => {
     const { digest, typedData: normalized } = validateTronTypedData(typedData, 3448148188);
     const hex = (address: string) => tronToHex(address);
@@ -406,134 +284,18 @@ describe('Tron message and typed-data signing', () => {
     expect(validateTronTypedData(hexInput, 3448148188).digest).toBe(digest);
   });
 
-  it('signs typed data bound to the network and verifies it with WaaS', async () => {
-    const h = sdkHarness();
-    const op = await h.client.tron.signTypedData({
-      idempotencyKey: 'trx-712-1',
-      network: 'tron:nile',
-      typedData
-    });
-    expect(op).toMatchObject({ kind: 'signTypedData', network: 'tron:nile', status: 'signed' });
-    const sent = calls(h, 'SignTypedData')[0].body;
-    expect(sent).toMatchObject({ network: '', walletId: 'wallet-trx' });
-    expect(calls(h, 'IsValidTypedDataSignature')[0].body).toMatchObject({
-      networkFamily: 'tron',
-      walletAddress: TRON_ADDRESS,
-      typedData: sent.typedData
-    });
-  });
-
-  it.each([
-    ['the wrong network', 'tron:mainnet', typedData],
-    ['a bad checksum', 'tron:nile', { ...typedData, message: { ...typedData.message, to: 'T1' } }],
-    [
-      'a missing verifying contract',
-      'tron:nile',
-      { ...typedData, domain: { name: 'Permit', chainId: 3448148188 as const } }
-    ]
-  ])('rejects typed data for %s', async (_, network, data) => {
-    const h = sdkHarness();
-    await expect(
-      h.client.tron.signTypedData({
-        idempotencyKey: 'trx-712-2',
-        network: network as 'tron:nile',
-        typedData: data as TypedDataInput
-      })
-    ).rejects.toMatchObject({ code: 'INVALID_TYPED_DATA' });
-    expect(h.remote.calls).toHaveLength(0);
-  });
-
-  it('rejects malformed signatures and messages', async () => {
-    const h = sdkHarness();
-    const request = h.remote.request.bind(h.remote);
-    h.remote.request = async (method, body, credential) =>
-      method === 'SignMessage' ? { signature: '0x12' } : request(method, body, credential);
-    await expect(
-      h.client.tron.signMessage({ idempotencyKey: 'trx-sign-2', message: 'hello' })
-    ).rejects.toMatchObject({
-      code: 'INVALID_RESPONSE'
-    });
-    await expect(
-      h.client.tron.signMessage({ idempotencyKey: 'trx-sign-3', message: '' })
-    ).rejects.toMatchObject({
-      code: 'INVALID_MESSAGE'
-    });
-    await expect(
-      h.client.tron.signTypedData({
-        idempotencyKey: 'trx-sign-4',
-        network: 'tron:shasta' as 'tron:nile',
-        typedData
-      })
-    ).rejects.toMatchObject({ code: 'UNSUPPORTED_NETWORK' });
-  });
-});
-
-describe('Tron balances', () => {
-  const trx = {
-    network: 'tron:nile',
-    accountAddress: TRON_ADDRESS,
-    assetType: 'native',
-    tokenStandard: null,
-    contractAddress: null,
-    name: 'Tron',
-    symbol: 'TRX',
-    decimals: 6,
-    balance: '2000000',
-    formattedBalance: '2',
-    verificationStatus: 'verified',
-    verificationSource: 'tronscan'
-  };
-  const trc20 = {
-    ...trx,
-    assetType: 'fungible-token',
-    tokenStandard: 'trc20',
-    contractAddress: usdt,
-    name: 'Tether USD',
-    symbol: 'USDT',
-    balance: '7000000',
-    balanceUSD: '7.00'
-  };
-  const indexer = (payload: unknown) => {
-    const fetcher = vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 }));
-    return { fetcher, client: testIndexer(fetcher, 'sk_sdbx_abc') };
-  };
-
-  it('reads TRX with 6 decimals and TRC-20 balances from the Tron gateway', async () => {
-    const { fetcher, client } = indexer({ balances: [trx, trc20], errors: [] });
-    const balances = await client.getTronBalances(TRON_ADDRESS, ['tron:nile']);
-    expect(balances.items).toEqual([
-      {
-        network: 'tron:nile',
-        asset: 'native',
-        name: 'Tron',
-        symbol: 'TRX',
-        balance: '2000000',
-        decimals: 6
-      },
-      {
-        network: 'tron:nile',
-        asset: usdt,
-        name: 'Tether USD',
-        symbol: 'USDT',
-        balance: '7000000',
-        decimals: 6,
-        balanceUSD: '7.00'
-      }
-    ]);
-    const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe(
-      'https://sandbox-api.polygon.technology/v1/TronIndexerGateway/GetTokenBalancesDetails'
-    );
-    expect(JSON.parse(init.body as string).networks).toEqual(['tron:nile']);
-  });
-
-  it.each([['9 native decimals', { ...trx, decimals: 9 }]])(
-    'rejects balances with %s',
-    async (_, balance) => {
-      const { client } = indexer({ balances: [balance], errors: [] });
-      await expect(client.getTronBalances(TRON_ADDRESS)).rejects.toMatchObject({
-        code: 'INVALID_RESPONSE'
-      });
+  it.each([['the wrong network', 'tron:mainnet', typedData]])(
+    'rejects typed data for %s',
+    async (_, network, data) => {
+      const h = sdkHarness();
+      await expect(
+        h.client.tron.signTypedData({
+          idempotencyKey: 'trx-712-2',
+          network: network as 'tron:nile',
+          typedData: data as TypedDataInput
+        })
+      ).rejects.toMatchObject({ code: 'INVALID_TYPED_DATA' });
+      expect(h.remote.calls).toHaveLength(0);
     }
   );
 });

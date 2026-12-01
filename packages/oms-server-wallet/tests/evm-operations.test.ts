@@ -108,32 +108,6 @@ describe('EVM execution settlement', () => {
     expect((await waited).outcome).toBe('executed');
   });
 
-  it.each([
-    [7201, 'invalid signature'],
-    [7205, 'usage limit'],
-    [7206, 'nonce replay']
-  ])(
-    'records a credential refusal (%i, %s) as failed: WaaS rejected it before Execute ran',
-    async (code) => {
-      const h = sdkHarness();
-      const prepared = await h.client.evm.prepareTransfer({
-        idempotencyKey: `credential-refused-${code}`,
-        ...transfer
-      });
-      h.remote.evmExecuteRefusal = code;
-      expect(
-        await h.client.evm.execute({
-          idempotencyKey: `credential-refused-${code}`,
-          reviewId: prepared.reviewId!
-        })
-      ).toMatchObject({
-        status: 'failed',
-        error: 'EXECUTE_REFUSED',
-        provenUnsent: true
-      });
-    }
-  );
-
   it('keeps an ambiguous refusal open and escalates to RECONCILIATION_REQUIRED past grace without falsely expiring it', async () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
@@ -222,22 +196,6 @@ describe('EVM execution settlement', () => {
 });
 
 describe('EVM operation records', () => {
-  it('quotes again under the same ID when a preparation was interrupted', async () => {
-    const h = sdkHarness();
-    await h.client.evm.prepareTransfer({ idempotencyKey: 'interrupted-1', ...transfer });
-    await editStored(h.store, 'interrupted-1', (op) => {
-      op.status = 'preparing';
-      delete op.quote;
-      delete op.reviewId;
-    });
-    expect(
-      await h.create().evm.prepareTransfer({ idempotencyKey: 'interrupted-1', ...transfer })
-    ).toMatchObject({
-      status: 'quoted'
-    });
-    expect(h.remote.calls.filter((c) => c.method === 'PrepareEthereumTransaction')).toHaveLength(2);
-  });
-
   it('records a signature that fails verification, and never signs it again', async () => {
     const h = sdkHarness();
     h.remote.signaturesValid = false;

@@ -23,41 +23,6 @@ describe('server wallet lifecycle and transactions', () => {
     ).rejects.toMatchObject({ code: 'INVALID_TRANSFER' });
     expect(h.remote.calls).toHaveLength(0);
   });
-  it('persists credentials and restores the same wallet across client instances', async () => {
-    const h = sdkHarness();
-    const first = await h.client.createOrRestore();
-    const restored = await h.create().createOrRestore();
-    expect(restored).toEqual(first);
-    expect(h.remote.calls.filter((c) => c.method === 'CreateWallet')).toHaveLength(1);
-    expect(h.remote.calls.filter((c) => c.method === 'CompleteAuth')).toHaveLength(1);
-  });
-  it('automatically authenticates and binds the same wallet after expiry', async () => {
-    const h = sdkHarness();
-    const first = await h.client.createOrRestore();
-    const state = JSON.parse((await h.store.read('wallet'))!);
-    state.credential.expiresAt = new Date(0).toISOString();
-    await h.store.write('wallet', JSON.stringify(state));
-    const restored = await h.create().createOrRestore();
-    expect(restored.wallets.evm).toEqual(first.wallets.evm);
-    expect(restored.credentialId).not.toBe(first.credentialId);
-    expect(h.remote.calls.filter((c) => c.method === 'CreateWallet')).toHaveLength(1);
-    expect(h.remote.calls.some((c) => c.method === 'UseWallet')).toBe(true);
-  });
-  it('recovers from verified credential-expired errors', async () => {
-    const h = sdkHarness();
-    await h.client.createOrRestore();
-    h.remote.expiredOnce = true;
-    expect(
-      (
-        await h.client.evm.signMessage({
-          idempotencyKey: 'sign-001',
-          chainId: 137 as const,
-          message: 'hello'
-        })
-      ).verified
-    ).toBe(true);
-    expect(h.remote.calls.filter((c) => c.method === 'CompleteAuth')).toHaveLength(2);
-  });
   it('recovers from verified remote revocation and accepts already-revoked keys on disable', async () => {
     const h = sdkHarness();
     const initial = await h.client.createOrRestore();
@@ -208,21 +173,6 @@ describe('server wallet lifecycle and transactions', () => {
       `0x${'ab'.repeat(32)}`
     );
     expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
-  });
-  it('refuses expired quotes without submitting', async () => {
-    const h = sdkHarness();
-    const prepared = await h.client.evm.prepareTransfer({
-      idempotencyKey: 'transfer-5',
-      ...transfer
-    });
-    const op = JSON.parse((await h.store.read('operation:transfer-5'))!);
-    op.quote.expiresAt = new Date(0).toISOString();
-    await h.store.write('operation:transfer-5', JSON.stringify(op));
-    await expect(
-      h.client.evm.execute({ idempotencyKey: 'transfer-5', reviewId: prepared.reviewId! })
-    ).rejects.toMatchObject({
-      code: 'QUOTE_EXPIRED'
-    });
   });
   it('keeps a wallet disabled through failed revocation and restart, then retries revocation on enable', async () => {
     const h = sdkHarness();

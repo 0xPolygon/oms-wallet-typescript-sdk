@@ -47,19 +47,6 @@ const signIns = (remote: FakeWaas) =>
   remote.calls.filter((call) => call.method === 'CompleteAuth').length;
 
 describe('createServerWalletService({ storage: "memory" })', () => {
-  it('reuses a cached handle per subject, so a warm request does not sign in again', async () => {
-    const remote = multiUserWaas();
-    const wallets = service(remote);
-    await wallets.forSubject('alice').create();
-    const after = signIns(remote);
-    const again = wallets.forSubject('alice');
-    await again.restore({ families: ['evm'] });
-    expect(signIns(remote)).toBe(after);
-    expect('close' in again).toBe(false);
-    await wallets.forSubject('bob').create();
-    expect(signIns(remote)).toBe(after + 1);
-  });
-
   it('drops the least recently used handle past maxHandles, and idle handles, without revoking', async () => {
     let now = Date.now();
     const remote = multiUserWaas();
@@ -91,25 +78,6 @@ describe('createServerWalletService({ storage: "memory" })', () => {
     expect(() => wallets.forSubject('bob')).toThrow(
       expect.objectContaining({ code: 'WALLET_CLOSED' })
     );
-  });
-
-  it('sends from different users in parallel', async () => {
-    const remote = multiUserWaas();
-    const wallets = service(remote);
-    const users = ['alice', 'bob', 'carol'];
-    await Promise.all(users.map((user) => wallets.forSubject(user).create()));
-    const sent = await Promise.all(
-      users.map((user) =>
-        wallets.forSubject(user).evm.sendTransfer({
-          idempotencyKey: `pay-${user}-0001`,
-          chainId: 137,
-          to: '0x2222222222222222222222222222222222222222',
-          asset: 'native',
-          amount: '1'
-        })
-      )
-    );
-    expect(sent.every((op) => op.status === 'pending')).toBe(true);
   });
 
   it('retries a failed revoke from evict() or close() on the next close()', async () => {

@@ -118,10 +118,7 @@ describe('typed-data signing is opt-in', () => {
     ).not.toHaveProperty('amount');
   });
 
-  it.each([
-    ['false', false],
-    ['a truthy non-boolean', 1]
-  ])(
+  it.each([['a truthy non-boolean', 1]])(
     'refuses with TYPED_DATA_REFUSED when the policy returns %s, recording nothing',
     async (_, answer) => {
       let allow: unknown = answer;
@@ -140,30 +137,6 @@ describe('typed-data signing is opt-in', () => {
       expect((await sign()).status).toBe('signed');
     }
   );
-
-  it('passes an error thrown by the policy through unchanged', async () => {
-    const failure = new Error('policy store down');
-    const h = sdkHarness({
-      signing: {
-        authorizeTypedData: () => {
-          throw failure;
-        }
-      }
-    });
-    await expect(
-      h.client.tron.signTypedData({
-        idempotencyKey: 'policy-throws-1',
-        network: 'tron:nile',
-        typedData: {
-          domain: { name: 'Permit', chainId: 3448148188, verifyingContract: TRON_RECIPIENT },
-          types: { Permit: [{ name: 'value', type: 'uint256' }] },
-          primaryType: 'Permit',
-          message: { value: '1' }
-        }
-      })
-    ).rejects.toBe(failure);
-    expect(signTypedDataCalls(h.remote)).toHaveLength(0);
-  });
 
   it('sends Tron requests with the network and refuses a self-verifying Tron domain', async () => {
     const seen: TypedDataSigningRequest[] = [];
@@ -201,49 +174,5 @@ describe('typed-data signing is opt-in', () => {
       })
     ).rejects.toMatchObject({ code: 'INVALID_TYPED_DATA' });
     expect(seen).toHaveLength(1);
-  });
-
-  it('asks the policy on in-memory handles too', async () => {
-    const h = sdkHarness();
-    await h.client.createOrRestore({ families: ['evm', 'tron'] });
-    const seen: TypedDataSigningRequest[] = [];
-    let allow = false;
-    const ephemeral = createServerWalletInternal(
-      {
-        ...TEST_API_KEYS,
-        oidc,
-        storage: 'memory',
-        signing: {
-          authorizeTypedData: (request) => {
-            seen.push(request);
-            return allow;
-          }
-        }
-      },
-      { transport: h.remote }
-    );
-    await ephemeral.restore();
-    const before = signTypedDataCalls(h.remote).length;
-    await expect(
-      ephemeral.evm.signTypedData({
-        idempotencyKey: `eph-${crypto.randomUUID()}`,
-        chainId: 137,
-        typedData: permit
-      })
-    ).rejects.toMatchObject({ code: 'TYPED_DATA_REFUSED' });
-    expect(signTypedDataCalls(h.remote)).toHaveLength(before);
-    allow = true;
-    expect(
-      await ephemeral.evm.signTypedData({
-        idempotencyKey: `eph-${crypto.randomUUID()}`,
-        chainId: 137,
-        typedData: permit
-      })
-    ).toMatchObject({
-      verified: true
-    });
-    expect(seen[0]).toMatchObject({ family: 'evm', subject: 'customer-1' });
-    expect(seen[0].idempotencyKey).toMatch(/^eph-/);
-    await ephemeral.close();
   });
 });

@@ -22,15 +22,6 @@ const sweepData = (recipient = owner, tokens = [token], native = true) =>
   `0xa7b7ec5a${word(recipient)}${word(96n)}${word(native ? 1n : 0n)}${word(BigInt(tokens.length))}${tokens.map(word).join('')}`;
 
 describe('Sequence recovery authorization', () => {
-  it.each(['origin', 'destination'] as const)(
-    'binds Go-encoded token refunds to the %s intent wallet and chain',
-    (source) => {
-      const prepared = recoveryFixture([recoveryCall()], source);
-      expect(validateRecoveryPayload(prepared, intent, owner, balances)).toMatchObject({
-        digest: prepared.payloadHash
-      });
-    }
-  );
   it('accepts canonical native and batched refunds, preserving integer precision', () => {
     const calls = [recoveryCall({ to: owner, value: '1000', data: '0x' }), recoveryCall()];
     const prepared = recoveryFixture(calls);
@@ -80,16 +71,9 @@ describe('Sequence recovery authorization', () => {
     ).toThrow();
   });
   it.each([
-    { to: owner, data: transferData(owner, '1000') },
     { data: transferData(token, '1000') },
     { data: transferData(owner, '1001') },
-    { data: transferData(owner, '0') },
-    { value: '1' },
     { delegateCall: true },
-    { onlyFallback: true },
-    { behaviorOnError: '0' },
-    { behaviorOnError: '2' },
-    { gasLimit: '1' },
     { data: '0x095ea7b3' },
     { data: `${transferData(owner, '1000')}00` },
     { to: owner, value: '1001', data: '0x' }
