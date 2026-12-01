@@ -15,7 +15,7 @@ export function waasSentence(method: string, name: string, chain?: string) {
     case 'ListWallets':
       return `WaaS listed ${name}'s wallets`;
     case 'Execute':
-      return 'WaaS sent the transaction';
+      return 'WaaS received the send request';
     case 'TransactionStatus':
       return "WaaS checked the transaction's status";
     case 'SignMessage':
@@ -55,33 +55,33 @@ export function size(bytes: number) {
 /** What an operation status means, in a few words. */
 export const STATUS: Record<string, string> = {
   preparing: 'Preparing the quote',
-  quoted: 'Quoted, waiting for your approval',
+  quoted: 'Quoted, awaiting execute',
   submitting: 'Sending transaction',
   pending: 'Sent, waiting for on-chain confirmation',
-  executed: 'Confirmed on chain',
+  executed: 'Executed by WaaS',
   signed: 'Signed and verified by WaaS',
   failed: 'Failed',
   cancelled: 'Cancelled: nothing was sent',
-  expired: 'Quote expired: nothing was sent',
-  unknown: 'Outcome unknown: reconcile before retrying'
+  expired: 'Quote expired',
+  unknown: 'Outcome uncertain: keep polling it; never retry under a new key'
 };
 
 export const TERMS = {
   idToken:
-    'A short-lived JWT your server signs and sends to WaaS to prove which user is acting. WaaS verifies it against your OIDC issuer’s public keys.',
+    'A short-lived JWT your server signs and sends to WaaS to sign the user in. WaaS verifies it against your OIDC issuer’s public keys; later calls are signed with the session credential.',
   waas: 'Wallet-as-a-Service: the signing service running inside an AWS Nitro enclave. It holds wallet keys and signs transactions for your server.',
   enclave:
     'An AWS Nitro enclave is an isolated, hardware-backed compute environment with no shell or external access. It cryptographically proves what code is running.',
   attestation:
     'A hardware-signed proof from AWS Nitro attached to every WaaS reply. Before using a reply, the SDK verifies the enclave measurement (PCR0), signature, freshness, and that it matches this exact request.',
   queue:
-    'In durable mode, each user has a one-at-a-time call queue (backed by your ExclusiveExecutor lock) so concurrent requests or multiple servers never race on the same wallet.',
+    'In durable mode, each user has a one-at-a-time call queue (your ExclusiveExecutor). This demo’s single-process pool serializes calls within one process; across servers it needs a distributed lock.',
   sponsored:
     'Your project pays the network gas fee, so the user’s wallet can send transactions with a zero balance.',
   twoPhase:
     'Quote first, then approve and send in a second call. Prevents sending a transaction whose fee or terms were not reviewed.',
   idempotencyKey:
-    'A unique key you choose for each operation. Retrying with the same key returns the existing operation instead of sending a duplicate transaction.',
+    'A unique key you choose for each operation. Retrying with the same key returns the existing operation instead of sending a duplicate transaction. In-memory, only while the same handle lives.',
   reviewId:
     'A token bound to a specific quote’s exact terms. Passing it to execute() guarantees nothing changed between quoting and sending.',
   txnId:
@@ -89,12 +89,12 @@ export const TERMS = {
   onPrepared:
     'A callback that runs after WaaS quotes a transaction and before it is sent, giving your app a chance to save the txnId first.',
   provenUnsent:
-    'The SDK verified that this transaction was never submitted on chain (for example, cancelled or expired before sending), so it is safe to start a new one.',
+    'The SDK has proof this transaction was never broadcast (for example, cancelled, refused before sending, or expired before sending). describeOperation says whether to resume it or start a new one.',
   indexer:
     'The read-only service that returns token balances. Unlike WaaS, its replies are not attested, so use balances for display only.',
-  aes: 'Authenticated encryption performed inside the SDK using your encryption key before anything is written. Your database only ever sees opaque ciphertext.',
+  aes: 'Authenticated encryption performed inside the SDK using your encryption key before anything is written. Stored values are ciphertext; record keys (such as operation:<idempotencyKey>) are stored in plain text.',
   describeOperation:
-    'An SDK helper that inspects an operation’s state and returns the safe next step (such as approve, wait, reconcile, or done).'
+    'An SDK helper that inspects an operation’s state and returns the safe next step (such as await-review, poll-original, reconcile-original or done).'
 } as const;
 
 export type TermId = keyof typeof TERMS;
@@ -104,12 +104,12 @@ export const LANES = [
   {
     id: 'lock',
     label: 'Queue',
-    hint: 'Per-user call queue (ExclusiveExecutor): runs one call at a time per user so two servers never race (durable mode only).'
+    hint: 'Per-user call queue (ExclusiveExecutor): runs one call at a time per user within this process (durable mode only).'
   },
   {
     id: 'store',
     label: 'Your DB',
-    hint: 'Your database: stores only AES-256-GCM ciphertext from the SDK (durable mode only).'
+    hint: 'Your database: stores AES-256-GCM ciphertext from the SDK under plain record keys (durable mode only).'
   },
   {
     id: 'waas',
@@ -140,6 +140,7 @@ const durable = createServerWalletService({
   secretKey,
   apiSecret,
   oidc,
+  approval: 'allow-immediate', // adds sendCall / sendTransfer
   storage: { adapter: yourStore, encryptionKey },
   executor: createSingleProcessExecutorPool()
 });
@@ -150,6 +151,7 @@ const memory = createServerWalletService({
   secretKey,
   apiSecret,
   oidc,
+  approval: 'allow-immediate',
   storage: 'memory'
 });
 
@@ -209,19 +211,19 @@ const result = await wallet.${FACET[family]}.waitForOperation(idempotencyKey, { 
   ],
   [
     /^Retry/,
-    () => `// The same call with the same idempotencyKey.
-await wallet.evm.prepareCall({ idempotencyKey, chainId: 80002, to, value: '0', data: '0x' });
+    () => `// The same call with the same idempotencyKey and input.
+await wallet[family].prepareTransfer({ idempotencyKey, ...sameInput }); // or prepareCall / send*
 // Durable: returns the stored operation. In-memory: only while the handle lives.`
   ],
   [
     /^Check receipt/,
     () => `const { txnId, expiresAt } = await db.loadTxn(paymentId);
-const result = await wallet.evm.waitForTransaction({ txnId, expiresAt }, { timeoutMs: 120_000 });
+const result = await wallet[family].waitForTransaction({ txnId, expiresAt }, { timeoutMs: 120_000 });
 // result.outcome: 'executed' | 'failed' | 'reconciliation-required' | …`
   ],
   [/^Rotate/, () => `await wallet.rotateCredential();`],
   [/^Simulate restart/, () => `await memory.evict(userId); // ends the session, forgets records`],
-  [/^Disable/, () => `await wallet.disable(); // every call refuses with WALLET_DISABLED`],
+  [/^Disable/, () => `await wallet.disable(); // signing and sending refuse with WALLET_DISABLED`],
   [/^Enable/, () => `await wallet.enable();`],
   [
     /^Cancel/,

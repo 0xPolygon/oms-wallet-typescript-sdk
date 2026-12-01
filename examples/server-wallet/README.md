@@ -1,7 +1,8 @@
 # Server wallet example
 
 A small custodial wallet backend built on `@polygonlabs/oms-server-wallet-sdk`, with a browser app that
-triggers actions and draws what happens: every WaaS request (and whether its response was attested),
+triggers actions and draws what happens: every WaaS request an action makes (and whether its response
+carried an attestation, which the SDK verifies),
 each per-user lock, every encrypted state write, and each operation's status as it moves.
 
 It runs both modes side by side, one per user:
@@ -9,8 +10,9 @@ It runs both modes side by side, one per user:
 - **Durable**: `createServerWalletService({ storage: { adapter, encryptionKey }, executor })`. State is
   encrypted by the SDK and written to the app's store (`.data/store.json` under Node, Durable Object
   storage on Cloudflare). Records, idempotency and the kill switch (`disable()`) survive restarts.
-- **In-memory**: `createServerWalletService({ storage: 'memory' })`. Credentials and records live in
-  this process. The app saves each `txnId` from `onPrepared` to its own ledger, and **Simulate restart**
+- **In-memory**: `createServerWalletService({ storage: 'memory' })`. Credentials and records live in a
+  cached handle in this process, dropped after 10 minutes idle. The app saves each quote's `txnId`
+  (from `prepare`, or from `onPrepared` for `send*`) to its own ledger, and **Simulate restart**
   followed by **Check receipt** shows recovery from a handle with no records.
 
 Live: <https://oms-server-wallet-example.0xsequence.workers.dev> (a shared testnet sandbox).
@@ -41,12 +43,13 @@ an `OIDC_ISSUER` registered in your WaaS project, whose discovery document and J
 from the internet. Either:
 
 - **reuse an issuer you already have**: put its URL, audience and ES256 private JWK in `.env.local`;
+  its JWKS must publish this key's public half with `kid` set to the key's RFC 7638 thumbprint;
 - **use this server as the issuer**: run `pnpm --filter server-wallet-example keygen` for a key,
   expose port 5190 with a tunnel (for example `cloudflared tunnel --url http://localhost:5190`), set
   `OIDC_ISSUER` to the tunnel URL and register it in your WaaS project. This server serves
   `/.well-known/openid-configuration` and `/oidc/jwks` for it.
 
-`.data/` holds the demo's state; delete it to start over.
+`.data/` holds the demo's state: stop the server and delete it to start over, or use Reset in the app.
 
 ## Deploy to Cloudflare Workers
 
@@ -56,10 +59,17 @@ Cloudflare evicts the idle object, in-memory handles go with it, as in a restart
 
 ```sh
 cd examples/server-wallet
-cp .env.local .dev.vars && pnpm dev:worker   # the Worker locally, on http://localhost:5191
+cp .env.local .dev.vars && pnpm dev:worker   # the Worker locally, on http://localhost:5191 (point
+                                             # the issuer tunnel at 5191 if this server is the issuer)
 pnpm deploy                                  # builds, then wrangler deploy
 npx wrangler secret bulk secrets.json        # once: the .env.local values as a JSON object
 ```
+
+The deployed Worker's `OIDC_ISSUER` must be reachable from the internet and registered in the WaaS
+project of the secret key, since WaaS fetches the issuer's discovery document and JWKS from it: the
+Worker's own URL works, because it serves both, or reuse an issuer you already have. Write
+`secrets.json` outside the repository, or delete it after the upload: it is not git-ignored. Set
+`RESET_KEY` as well to require a key for Reset.
 
 Anyone with the URL can create users and send sponsored testnet transactions, and everyone sees the
 same users and trace. Keep it on testnet keys.
@@ -74,5 +84,6 @@ same users and trace. Keep it on testnet keys.
 - [`src/App.tsx`](src/App.tsx): the browser app, built with [UI SDK](https://ui-sdk.dev) components.
   It never imports the SDK.
 - [`src/flows.ts`](src/flows.ts): the guided flows (approve before sending, kill switch, old quotes
-  die with the session, safe retries, one call at a time, surviving a restart), and
+  die with the session, safe retries, one call at a time, surviving a restart, why your app keeps
+  records), and
   [`src/explain.ts`](src/explain.ts): the plain names and SDK code shown in the trace.

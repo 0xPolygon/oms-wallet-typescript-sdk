@@ -154,7 +154,10 @@ export function App() {
                   <code>{config?.issuer ?? '…'}</code>
                 </dd>
                 <dt>Networks</dt>
-                <dd>Polygon Amoy (sponsored), Solana devnet, Tron Nile</dd>
+                <dd>
+                  Polygon Amoy and Solana devnet (sponsored), Tron Nile (sponsored, or up to 2 TRX
+                  fee)
+                </dd>
                 <dt>Approval</dt>
                 <dd>
                   <code>allow-immediate</code> in this demo so “Send now” is available. The SDK
@@ -304,11 +307,11 @@ function UsersPanel(props: {
           </SegmentedControl>
           <FieldDescription>
             {mode === 'durable' ? (
-              'The SDK keeps an encrypted record of every call in your database. It survives restarts.'
+              'The SDK keeps an encrypted record of every transaction and signature in your database. It survives restarts.'
             ) : (
               <>
-                The SDK saves nothing. Your app keeps the receipts (<Term id="txnId">txnIds</Term>)
-                it needs.
+                The SDK keeps records in process memory only. Your app keeps the receipts (
+                <Term id="txnId">txnIds</Term>) it needs.
               </>
             )}
           </FieldDescription>
@@ -404,9 +407,9 @@ function Launchpad(props: {
         <div className="mode-card">
           <ModeBadge mode="durable" />
           <p>
-            The SDK keeps an encrypted record of every call in your database and runs calls one at a
-            time through a <Term id="queue">call queue</Term>. Retries, history and the kill switch
-            survive restarts.
+            The SDK keeps an encrypted record of every transaction and signature in your database
+            and runs calls one at a time through a <Term id="queue">call queue</Term>. Retries,
+            history and the kill switch survive restarts.
           </p>
           <button
             disabled={busy}
@@ -418,9 +421,9 @@ function Launchpad(props: {
         <div className="mode-card">
           <ModeBadge mode="memory" />
           <p>
-            No database and no <Term id="queue">call queue</Term>. Your app saves each
-            transaction&apos;s receipt (<Term id="txnId">txnId</Term>) and can always ask WaaS what
-            happened, even after a restart.
+            No database and no lock to provide; each handle runs its calls one at a time. Your app
+            saves each transaction&apos;s receipt (<Term id="txnId">txnId</Term>) and can always ask
+            WaaS what happened, even after a restart.
           </p>
           <button disabled={busy} onClick={() => props.onStart([{ name: 'bob', mode: 'memory' }])}>
             Create bob only

@@ -3,8 +3,9 @@
 // Two services share one issuer:
 // - durable: encrypted state in a store the app provides (a JSON file under Node, Durable Object
 //   storage on Workers) and a lock per user, so records and idempotency survive restarts;
-// - memory: credentials and records live in a per-user handle in this process; the app keeps the
-//   txnIds it needs itself (saved from onPrepared) and recovers by txnId after a restart.
+// - memory: credentials and records live in a per-user handle cached in this process (dropped after
+//   10 minutes idle); the app keeps the txnIds it needs itself (from prepare, or from onPrepared for
+//   send*) and recovers by txnId after a restart.
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import {
@@ -129,7 +130,7 @@ const tracedFetch: typeof fetch = async (input, init) => {
       name: 'Exchanged the secret key for an API token',
       detail: `(HTTP ${response.status}, ${ms} ms)`,
       title:
-        'POST /v0.13/auth/token { apiKey, apiSecret } → a short-lived bearer token for WaaS and the indexer, shared by every wallet and renewed before it expires'
+        'POST /v0.13/auth/token { apiKey, apiSecret } → a short-lived bearer token for WaaS and the indexer, shared by every wallet of this service and renewed before it expires'
     });
     return response;
   }
@@ -527,8 +528,8 @@ export async function createWallets(
           const snapshot =
             'createOrRestore' in wallet
               ? await wallet.createOrRestore({ families })
-              : Object.keys(user.wallets).length === FAMILIES.length
-                ? await wallet.restore({ families })
+              : Object.keys(user.wallets).length
+                ? await wallet.restore()
                 : await wallet.create({ families });
           return remember(user, snapshot);
         },
@@ -631,12 +632,14 @@ export async function createWallets(
           if (!input) throw new WalletError('INVALID_INPUT', 'Unknown idempotencyKey.', 404);
           const started = Date.now();
           const operation = await quote(user, idempotencyKey, input);
-          return { operation, reused: Date.parse(operation.createdAt) < started };
+          return { operation, reused: Date.parse(operation.createdAt) < started, mode: input.mode };
         },
-        ({ reused }) =>
+        ({ reused, mode }) =>
           reused
             ? 'Returned the existing operation: nothing was sent twice'
-            : 'No record of this key in memory, so a new quote was created'
+            : mode === 'send'
+              ? 'No record of this key in memory, so a new transaction was sent'
+              : 'No record of this key in memory, so a new quote was created'
       ),
 
     /** In-memory recovery: wait on a saved txnId from any handle, with no record of the operation. */
@@ -659,7 +662,7 @@ export async function createWallets(
           await saveApp();
           return entry;
         },
-        (entry) => `WaaS reported: ${entry.outcome ?? 'no response'}`
+        (entry) => `Outcome: ${entry.outcome ?? 'no response'}`
       ),
 
     rotate: (subject: string) =>
@@ -687,7 +690,10 @@ export async function createWallets(
         subject,
         disabled ? 'Enable wallet' : 'Disable wallet',
         async () => remember(user, disabled ? await wallet.enable() : await wallet.disable()),
-        (result) => (result.disabled ? 'Disabled: every call is refused' : 'Enabled again')
+        (result) =>
+          result.disabled
+            ? 'Disabled: signing and sending are refused until enabled'
+            : 'Enabled again'
       );
     },
 

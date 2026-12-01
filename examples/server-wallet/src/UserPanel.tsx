@@ -70,7 +70,7 @@ export function UserPanel(props: {
             hint={
               memory
                 ? hasWallets
-                  ? 'Signs in with a fresh ID token and reconnects to the same wallets. Never creates new ones.'
+                  ? 'Reconnects to the same wallets, signing in with a fresh ID token if the handle has no valid session. Never creates new ones.'
                   : 'Signs in and creates the EVM, Solana and Tron wallets.'
                 : 'Reconnects to the wallets WaaS holds for this user, creating any that are missing.'
             }
@@ -90,10 +90,10 @@ export function UserPanel(props: {
             code={memory ? 'evict()' : session.disabled ? 'enable()' : 'disable()'}
             hint={
               memory
-                ? 'Drops the in-memory wallet handle, as a server restart would: the session ends and local operation records are cleared. The wallets stay in WaaS.'
+                ? 'Evicts the in-memory handle: its operation records are forgotten, as in a restart, and its session is revoked (a real restart cannot revoke it). The wallets stay in WaaS.'
                 : session.disabled
                   ? 'Re-enables this wallet so calls can run again.'
-                  : 'The kill switch: every call for this user is refused until you enable it.'
+                  : 'The kill switch: signing and sending for this user are refused until you enable it.'
             }
             onClick={() => act('toggle')}
             disabled={busy}
@@ -454,7 +454,7 @@ function Workbench(props: {
           className="primary"
           label="Get a quote"
           code={sdkCall(family, 'prepare')}
-          hint="WaaS prices the transaction and returns a reviewId. Nothing is sent until you approve."
+          hint="WaaS prices the transaction and the SDK binds the terms to a reviewId. Nothing is sent until you approve."
           onClick={() => run('prepare', transfer)}
           disabled={props.busy || props.disabled || !units || unfunded}
         />
@@ -489,7 +489,7 @@ function Funding(props: {
   busy: boolean;
   onRefresh(): void;
 }) {
-  const { symbol, name, network } = CHAIN[props.family];
+  const { symbol, name } = CHAIN[props.family];
   const amount = props.balance
     ? formatUnits(props.balance.balance, props.balance.decimals)
     : undefined;
@@ -505,7 +505,9 @@ function Funding(props: {
               : `${props.name}'s ${name} wallet has ${amount} ${symbol}`}
         </strong>
         <p className="hint">
-          {name} {network} transfers are not sponsored: the wallet pays its own fees.
+          {props.family === 'solana'
+            ? `${name} fees are sponsored, but the wallet must hold the ${symbol} it sends.`
+            : `${name} fees are sponsored when delegated resources cover them; otherwise the wallet pays up to 2 TRX (maxQuotedFee).`}
           {empty ? ` Send it some test ${symbol} from the faucet, then refresh.` : ''} Signing
           messages needs no funds.
         </p>
@@ -552,7 +554,7 @@ function Records(props: {
         </div>
         <p className="hint">
           {memory
-            ? 'Kept in server memory only. After “Simulate restart” they are cleared.'
+            ? 'Kept in server memory only, as long as the handle lives: “Simulate restart”, a restart or 10 idle minutes clears them.'
             : 'Encrypted and stored in your database so they survive restarts.'}
         </p>
         {operations.length === 0 && <p className="empty-line">No operations yet.</p>}
@@ -632,7 +634,8 @@ function Records(props: {
           </div>
           <p className="hint">
             What the SDK wrote to your database for {user.name}: <Term id="aes">AES-256-GCM</Term>{' '}
-            ciphertext, readable only with your encryption key.
+            ciphertext, readable only with your encryption key. Record keys are stored in plain
+            text.
           </p>
           <div className="store-list">
             {(allRows ? store : store.slice(0, 5)).map((entry) => (

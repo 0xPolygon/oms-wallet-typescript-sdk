@@ -28,7 +28,8 @@ export interface Flow {
 
 const quote: Step = {
   label: 'Get a quote',
-  explain: 'WaaS prices a sponsored call on Amoy and returns a reviewId. Nothing is sent.',
+  explain:
+    'WaaS prices a sponsored call on Amoy; the SDK binds the quoted terms to a reviewId. Nothing is sent.',
   async run(h, memo) {
     memo.op = await h.post<Quoted>('prepare', { family: 'evm' });
     return `Quoted. Its receipt number (txnId) is ${short(memo.op.quote?.txnId ?? '')}.`;
@@ -36,7 +37,8 @@ const quote: Step = {
 };
 const restart: Step = {
   label: 'Simulate a restart',
-  explain: 'Drop the in-memory wallet handle, as a server crash or deploy would.',
+  explain:
+    'Evict the in-memory handle: its records are forgotten, as in a restart, and its session is revoked.',
   async run(h) {
     await h.post('toggle');
     return 'In-memory state cleared: the session ended and the Operations list is empty.';
@@ -73,12 +75,12 @@ export const FLOWS: readonly Flow[] = [
       },
       {
         label: 'Wait until it lands',
-        explain: 'The SDK polls WaaS until the transaction is executed on chain.',
+        explain: 'The server polls WaaS with refreshOperation until WaaS reports it executed.',
         async run(h, memo) {
           for (let tries = 0; tries < 40; tries++) {
             const op = (await h.reload()).operations.find((o) => o.id === memo.op!.id);
             if (op?.status === 'executed')
-              return 'Confirmed on chain. The explorer link is on the operation card.';
+              return 'Executed. The explorer link appears once WaaS reports the transaction hash.';
             await new Promise((resolve) => setTimeout(resolve, 2000));
           }
           throw new Error('TIMEOUT: still not executed after 80s');
@@ -90,7 +92,7 @@ export const FLOWS: readonly Flow[] = [
     id: 'kill',
     mode: 'durable',
     title: 'Kill switch',
-    why: 'disable() stops every call for one user at once, for example while you investigate.',
+    why: 'disable() stops signing and sending for one user at once, for example while you investigate.',
     takeaway: 'While disabled, nothing could sign or send for this user.',
     steps: [
       {
@@ -102,7 +104,7 @@ export const FLOWS: readonly Flow[] = [
       },
       {
         label: 'Try to sign',
-        explain: 'Any call is refused.',
+        explain: 'Signing and sending are refused; reads, cancel and balances still work.',
         expect: 'WALLET_DISABLED',
         run: (h) =>
           h.post('sign', { family: 'evm' }).then(() => {
@@ -152,7 +154,7 @@ export const FLOWS: readonly Flow[] = [
     id: 'retry',
     mode: 'durable',
     title: 'Safe retries',
-    why: 'Every call takes an idempotencyKey. Retrying with the same key never does the work twice.',
+    why: 'Every transaction and signing call takes an idempotencyKey. Retrying with the same key never does the work twice.',
     takeaway: 'Retries after a timeout or crash are safe: the stored operation comes back.',
     steps: [
       quote,
@@ -174,7 +176,7 @@ export const FLOWS: readonly Flow[] = [
     id: 'lock',
     mode: 'durable',
     title: 'One call at a time',
-    why: "A durable user's calls take turns through a per-user call queue, so two servers never race.",
+    why: "A durable user's calls take turns through a per-user call queue, so two calls in this process never race.",
     takeaway: 'The second call waited for the first: its trace card says “waited”.',
     steps: [
       {
@@ -212,7 +214,7 @@ export const FLOWS: readonly Flow[] = [
           const entry = await h.post<{ outcome?: string }>('recover', {
             txnId: memo.op!.quote!.txnId
           });
-          return `WaaS reported: ${entry.outcome}.`;
+          return `Outcome: ${entry.outcome}.`;
         }
       }
     ]
@@ -221,7 +223,7 @@ export const FLOWS: readonly Flow[] = [
     id: 'memory-retry',
     mode: 'memory',
     title: 'Why your app keeps records',
-    why: "In-memory idempotency lasts only until a restart. After that, the SDK can't recognize a retry.",
+    why: "In-memory idempotency lasts only as long as the handle: until a restart, evict(), or 10 idle minutes. After that, the SDK can't recognize a retry.",
     takeaway:
       'After a restart, a retry created a new quote. Check your own ledger before retrying.',
     steps: [
