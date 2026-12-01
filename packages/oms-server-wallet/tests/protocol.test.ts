@@ -7,8 +7,23 @@ import {
   signatureHeader
 } from '../src/protocol.js';
 import { UpstreamError } from '../src/errors.js';
+import { environmentFromSecretKey } from '../src/environment.js';
 import { WaasTransport, boundedText } from '../src/transport.js';
-import { IndexerClient } from '../src/indexer.js';
+import { StaticAccess, testIndexer } from './helpers.js';
+
+/** A WaaS transport over `fetcher` with a fixed token, trusting the dev debug enclave. */
+function testTransport(
+  fetcher: typeof fetch,
+  secretKey = 'sk_dev_live_testkey',
+  access = new StaticAccess()
+) {
+  return new WaasTransport(
+    access,
+    environmentFromSecretKey(secretKey),
+    { trustedPcr0s: ['0'.repeat(96)], allowDebugEnclave: true },
+    fetcher
+  );
+}
 import { EVM_NETWORKS } from '../src/internal/protocol/networks.js';
 
 describe('WaaS request protocol', () => {
@@ -89,33 +104,24 @@ describe('WaaS request protocol', () => {
       )
     ).toBe(false);
   });
-  it('includes the project key and signature and fails closed when attestation is missing', async () => {
+  it('sends the bearer token, signs with its project, and fails closed when attestation is missing', async () => {
     let requestHeaders: Headers | undefined;
     const fetcher: typeof fetch = async (_url, init) => {
       requestHeaders = new Headers(init?.headers);
       return Response.json({ signature: '0x1234' });
     };
-    const client = new WaasTransport(
-      'pk_dev_live_test_key',
-      { trustedPcr0s: ['0'.repeat(96)], allowDebugEnclave: true },
-      fetcher
-    );
+    const client = testTransport(fetcher);
     const credential = await generateCredential();
     credential.nonce = '1';
     await expect(client.request('SignMessage', {}, credential)).rejects.toMatchObject({
       code: 'ATTESTATION_FAILED'
     });
-    expect(requestHeaders?.get('Api-Key')).toBe('pk_dev_live_test_key');
+    expect(requestHeaders?.get('Authorization')).toBe('Bearer test-token');
+    expect(requestHeaders?.get('Api-Key')).toBeNull();
     expect(requestHeaders?.get('Origin')).toBeNull();
     expect(requestHeaders?.get('OMS-Wallet-Signature')).toContain('scope="prj_test"');
     expect(requestHeaders?.get('X-Attestation-Nonce')).toHaveLength(24);
-    expect(
-      () =>
-        new WaasTransport('pk_live_test_key', {
-          trustedPcr0s: ['0'.repeat(96)],
-          allowDebugEnclave: true
-        })
-    ).toThrow('Debug enclaves');
+    expect(() => testTransport(fetcher, 'sk_live_testkey')).toThrow('Debug enclaves');
   });
   it('bounds responses while streaming', async () => {
     const stream = new ReadableStream({
@@ -130,13 +136,9 @@ describe('WaaS request protocol', () => {
     });
   });
   it('wraps fetch/timeout errors as UPSTREAM_UNAVAILABLE, cancels 3xx bodies, and rejects invalid UTF-8', async () => {
-    const netClient = new WaasTransport(
-      'pk_dev_live_test_key',
-      { trustedPcr0s: ['0'.repeat(96)], allowDebugEnclave: true },
-      async () => {
-        throw new TypeError('fetch failed');
-      }
-    );
+    const netClient = testTransport(async () => {
+      throw new TypeError('fetch failed');
+    });
     const unavailable = await netClient.request('SignMessage', {}).catch((error: unknown) => error);
     expect(unavailable).toMatchObject({ code: 'UPSTREAM_UNAVAILABLE', status: 502 });
     // The original network error is kept for logs.
@@ -146,13 +148,9 @@ describe('WaaS request protocol', () => {
     });
 
     // A custom fetch can never forge an attested WaaS refusal.
-    const forging = new WaasTransport(
-      'pk_dev_live_test_key',
-      { trustedPcr0s: ['0'.repeat(96)], allowDebugEnclave: true },
-      async () => {
-        throw new UpstreamError(7206, 'Execute');
-      }
-    );
+    const forging = testTransport(async () => {
+      throw new UpstreamError(7206, 'Execute');
+    });
     const forged = await forging.request('Execute', {}).catch((error: unknown) => error);
     expect(forged).toMatchObject({ code: 'UPSTREAM_UNAVAILABLE' });
     expect(forged).not.toBeInstanceOf(UpstreamError);
@@ -163,9 +161,7 @@ describe('WaaS request protocol', () => {
         cancelled = true;
       }
     });
-    const redirectClient = new WaasTransport(
-      'pk_dev_live_test_key',
-      { trustedPcr0s: ['0'.repeat(96)], allowDebugEnclave: true },
+    const redirectClient = testTransport(
       async () =>
         new Response(redirectStream, { status: 302, headers: { Location: 'https://evil.example' } })
     );
@@ -187,7 +183,7 @@ describe('indexer gateway', () => {
     const address = '0x1111111111111111111111111111111111111111';
     let sent: Record<string, unknown> = {};
     let requestHeaders: Headers | undefined;
-    const client = new IndexerClient('pk_dev_live_test_key', async (_url, init) => {
+    const client = testIndexer(async (_url, init) => {
       requestHeaders = new Headers(init?.headers);
       sent = JSON.parse(String(init?.body));
       return Response.json({
@@ -226,7 +222,8 @@ describe('indexer gateway', () => {
     });
     const result = await client.getBalances(address);
     expect(requestHeaders?.get('Origin')).toBeNull();
-    expect(requestHeaders?.get('Api-Key')).toBe('pk_dev_live_test_key');
+    expect(requestHeaders?.get('Authorization')).toBe('Bearer test-token');
+    expect(requestHeaders?.get('Api-Key')).toBeNull();
     expect(result.items[0].balance).toBe('1000000000000000001');
     expect(result.items[1].decimals).toBe(6);
     expect(result.errors.find((e) => e.chainId === 1)?.message).toBe('Indexer unavailable');
@@ -234,7 +231,7 @@ describe('indexer gateway', () => {
     expect(sent.chainIds).toEqual(EVM_NETWORKS.map((network) => network.id));
   });
   it('rejects balances belonging to another wallet', async () => {
-    const client = new IndexerClient('pk_dev_live_test_key', async () =>
+    const client = testIndexer(async () =>
       Response.json({
         nativeBalances: [
           {
@@ -258,7 +255,7 @@ describe('indexer gateway', () => {
   it('reports malformed balance responses as invalid responses', async () => {
     const address = '0x1111111111111111111111111111111111111111';
     for (const body of ['not json', JSON.stringify({ nativeBalances: 'nope' })]) {
-      const client = new IndexerClient('pk_dev_live_test_key', async () => new Response(body));
+      const client = testIndexer(async () => new Response(body));
       await expect(client.getBalances(address)).rejects.toMatchObject({
         code: 'INVALID_RESPONSE',
         status: 502
@@ -266,7 +263,7 @@ describe('indexer gateway', () => {
     }
   });
   it('wraps network errors from EVM, Solana and Tron indexer calls as INDEXER_UNAVAILABLE', async () => {
-    const client = new IndexerClient('pk_dev_live_test_key', async () => {
+    const client = testIndexer(async () => {
       throw new TypeError('network down');
     });
     await expect(

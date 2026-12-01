@@ -6,7 +6,11 @@ import {
   type StateStore
 } from '@polygonlabs/oms-server-wallet-sdk';
 import type { Credential } from '../src/protocol.js';
+import type { ApiAccess, ApiAccessSource } from '../src/apiAccess.js';
 import type { RpcTransport } from '../src/transport.js';
+
+import { environmentFromSecretKey } from '../src/environment.js';
+import { IndexerClient } from '../src/indexer.js';
 
 import { base58Encode, hexToTron } from '../src/internal/protocol/addresses.js';
 import { createServerWalletInternal } from '../src/wallet.js';
@@ -28,7 +32,32 @@ export const SOLANA_ADDRESS = base58Encode(new Uint8Array(32).fill(1));
 export const SOLANA_RECIPIENT = base58Encode(new Uint8Array(32).fill(2));
 export const TRON_ADDRESS = hexToTron('0x3333333333333333333333333333333333333333');
 export const TRON_RECIPIENT = hexToTron('0x4444444444444444444444444444444444444444');
-export const TEST_PUBLISHABLE_KEY = 'pk_dev_live_test_key';
+export const TEST_PROJECT_ID = 'prj_test';
+/** Secret-key options for a dev route; the fake transports never exchange them. */
+export const TEST_API_KEYS = {
+  secretKey: 'sk_dev_live_testkey',
+  apiSecret: 'test-api-secret'
+} as const;
+
+/** An indexer client over `fetcher` with a fixed token, routed by a dev secret key by default. */
+export function testIndexer(fetcher: typeof fetch, secretKey: string = TEST_API_KEYS.secretKey) {
+  return new IndexerClient(new StaticAccess(), environmentFromSecretKey(secretKey), fetcher);
+}
+
+/** API access that hands out one fixed token, for clients built directly in tests. */
+export class StaticAccess implements ApiAccessSource {
+  rejected: string[] = [];
+  constructor(
+    public projectId = TEST_PROJECT_ID,
+    public token = 'test-token'
+  ) {}
+  async authorize(): Promise<ApiAccess> {
+    return { projectId: this.projectId, token: this.token };
+  }
+  reject(token: string): void {
+    this.rejected.push(token);
+  }
+}
 
 const created: Record<string, FakeWallet> = {
   solana: { id: 'wallet-sol', address: SOLANA_ADDRESS, networkFamily: 'solana', type: 'solana' },
@@ -90,6 +119,16 @@ export class FakeWaas implements RpcTransport {
   maxInFlight = 0;
   /** Credentials that have bound a wallet (UseWallet or CreateWallet). */
   bound = new Set<string>();
+  /** The project the API token names; change it to model a secret key for another project. */
+  projectId = TEST_PROJECT_ID;
+  /** Calls `authorize()` answered, and the error it throws when set. */
+  authorizations = 0;
+  failAuthorize: Error | undefined;
+  async authorize(): Promise<ApiAccess> {
+    this.authorizations++;
+    if (this.failAuthorize) throw this.failAuthorize;
+    return { projectId: this.projectId, token: 'test-token' };
+  }
   async request(
     method: string,
     body: Record<string, unknown>,
@@ -294,7 +333,7 @@ export function sdkHarness<TApproval extends ApprovalMode = 'allow-immediate'>(
   const create = <M extends ApprovalMode = TApproval>(overrideApproval?: M) =>
     createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
           issuer: 'https://issuer.example',

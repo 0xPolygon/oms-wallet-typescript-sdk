@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { TypedDataInput } from '@polygonlabs/oms-server-wallet-sdk';
 
 import { createServerWalletInternal } from '../src/wallet.js';
-import { FakeWaas, TEST_PUBLISHABLE_KEY, sdkHarness } from './helpers.js';
+import { FakeWaas, TEST_API_KEYS, sdkHarness } from './helpers.js';
 
 const usdt = 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf';
 const tronTypedData: TypedDataInput = {
@@ -22,7 +22,7 @@ const evmTypedData = (verifyingContract: string): TypedDataInput => ({
 const ephemeral = (remote: FakeWaas, oidc: { sessionLifetimeSeconds?: number } = {}) =>
   createServerWalletInternal(
     {
-      publishableKey: TEST_PUBLISHABLE_KEY,
+      ...TEST_API_KEYS,
       oidc: {
         subject: 'customer-1',
         issuer: 'https://issuer.example',
@@ -251,7 +251,7 @@ describe('createServerWallet({ storage: "memory" })', () => {
     const remote = await provisioned();
     const wallet = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
           issuer: 'https://issuer.example',
@@ -277,7 +277,7 @@ describe('createServerWallet({ storage: "memory" })', () => {
       expect(() =>
         createServerWalletInternal(
           {
-            publishableKey: TEST_PUBLISHABLE_KEY,
+            ...TEST_API_KEYS,
             oidc: {
               subject: 'customer-1',
               issuer: 'https://issuer.example',
@@ -293,7 +293,7 @@ describe('createServerWallet({ storage: "memory" })', () => {
     expect(() =>
       createServerWalletInternal(
         {
-          publishableKey: TEST_PUBLISHABLE_KEY,
+          ...TEST_API_KEYS,
           oidc: {
             subject: 'customer-1',
             issuer: 'https://issuer.example',
@@ -312,7 +312,7 @@ describe('transactions on in-memory handles', () => {
   const immediate = (remote: FakeWaas) =>
     createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
           issuer: 'https://issuer.example',

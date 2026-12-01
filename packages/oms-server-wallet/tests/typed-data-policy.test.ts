@@ -13,7 +13,7 @@ import { createServerWalletInternal, createServerWalletServiceInternal } from '.
 import {
   FakeWaas,
   MemoryStore,
-  TEST_PUBLISHABLE_KEY,
+  TEST_API_KEYS,
   TRON_ADDRESS,
   TRON_RECIPIENT,
   sdkHarness
@@ -44,7 +44,7 @@ describe('typed-data signing is opt-in', () => {
     const remote = new FakeWaas();
     const wallet = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc,
         storage: { encryptedStore: new MemoryStore() },
         executor: createSingleProcessExecutor(),
@@ -54,7 +54,7 @@ describe('typed-data signing is opt-in', () => {
     );
     const service = createServerWalletServiceInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken },
         storage: { encryptedStore: { read: async () => null, write: async () => undefined } },
         executor: createSingleProcessExecutorPool()
@@ -62,7 +62,7 @@ describe('typed-data signing is opt-in', () => {
       { transport: remote }
     );
     const ephemeral = createServerWalletInternal(
-      { publishableKey: TEST_PUBLISHABLE_KEY, oidc, storage: 'memory' },
+      { ...TEST_API_KEYS, oidc, storage: 'memory' },
       { transport: remote }
     );
     for (const handle of [wallet, service.forSubject('customer-2'), ephemeral]) {
@@ -75,7 +75,7 @@ describe('typed-data signing is opt-in', () => {
   it('rejects a signing option without a policy function', () => {
     expect(() =>
       createServerWalletInternal({
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc,
         storage: { encryptedStore: new MemoryStore() },
         executor: createSingleProcessExecutor(),
@@ -243,7 +243,7 @@ describe('typed-data signing is opt-in', () => {
     let allow = false;
     const ephemeral = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc,
         storage: 'memory',
         signing: {

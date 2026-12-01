@@ -24,8 +24,7 @@ import {
   type StoredSwapEntry
 } from '@polygonlabs/oms-server-wallet-sdk/trails';
 
-import { environmentFromKey, resolveAttestationPolicy } from '../src/environment.js';
-import { IndexerClient } from '../src/indexer.js';
+import { environmentFromSecretKey, resolveAttestationPolicy } from '../src/environment.js';
 import { computeIdentityNamespace } from '../src/storage.js';
 import { trailsInternal } from '../src/trails/coordinator.js';
 import { createServerWalletInternal, createServerWalletServiceInternal } from '../src/wallet.js';
@@ -34,9 +33,10 @@ import {
   FakeWaas,
   MemoryStore,
   SOLANA_RECIPIENT,
-  TEST_PUBLISHABLE_KEY,
+  TEST_API_KEYS,
   TRON_RECIPIENT,
-  sdkHarness
+  sdkHarness,
+  testIndexer
 } from './helpers.js';
 import { MemorySwapStore, SWAP_ENCRYPTION_KEY, swapHarness } from './swap-harness.js';
 
@@ -85,8 +85,8 @@ class MemoryNamespacedSwapStore implements NamespacedSwapStore {
 
 describe('attestation trust policy', () => {
   it('defaults to SDK stage-pinned PCR0s on managed non-debug routes and replaces them when explicit pins are provided', () => {
-    const prod = environmentFromKey('pk_live_abc_secret');
-    const stg = environmentFromKey('pk_stg_live_abc_secret');
+    const prod = environmentFromSecretKey('sk_live_abc');
+    const stg = environmentFromSecretKey('sk_stg_live_abc');
     expect(resolveAttestationPolicy(prod).size).toBeGreaterThan(0);
     expect(resolveAttestationPolicy(stg).size).toBeGreaterThan(0);
     // Explicit pins REPLACE defaults rather than unioning.
@@ -99,8 +99,8 @@ describe('attestation trust policy', () => {
   });
 
   it('unconditionally rejects debug PCR0 on staging and production (including production sandbox)', () => {
-    for (const key of ['pk_live_abc_secret', 'pk_sdbx_abc_secret', 'pk_stg_sdbx_abc_secret']) {
-      const env = environmentFromKey(key);
+    for (const key of ['sk_live_abc', 'sk_sdbx_abc', 'sk_stg_sdbx_abc']) {
+      const env = environmentFromSecretKey(key);
       expect(() =>
         resolveAttestationPolicy(env, { trustedPcr0s: [debugPcr0], allowDebugEnclave: true })
       ).toThrow(/staging or production/i);
@@ -108,8 +108,8 @@ describe('attestation trust policy', () => {
   });
 
   it('requires explicit allowDebugEnclave: true on local/dev routes even when all-zero pin is passed explicitly', () => {
-    for (const key of ['pk_dev_live_abc_secret', 'pk_local_sdbx_abc_secret']) {
-      const env = environmentFromKey(key);
+    for (const key of ['sk_dev_live_abc', 'sk_local_sdbx_abc']) {
+      const env = environmentFromSecretKey(key);
       expect(() => resolveAttestationPolicy(env)).toThrow(/allowDebugEnclave/);
       expect(() => resolveAttestationPolicy(env, { trustedPcr0s: [debugPcr0] })).toThrow(
         /allowDebugEnclave/
@@ -278,7 +278,8 @@ describe('swaps: trails(...) binding, scope isolation, and coordination marker',
     });
 
     const baseOpts = {
-      publishableKey: 'pk_live_abc_secret',
+      secretKey: 'sk_live_abc',
+      apiSecret: 'secret',
       oidc: {
         issuer: 'https://issuer.example',
         audience: 'oms',
@@ -300,7 +301,8 @@ describe('swaps: trails(...) binding, scope isolation, and coordination marker',
     // Wrong scope (wallet -> createServerWalletService) fails closed.
     expect(() =>
       createServerWalletService({
-        publishableKey: 'pk_live_abc_secret',
+        secretKey: 'sk_live_abc',
+        apiSecret: 'secret',
         oidc: {
           issuer: 'https://issuer.example',
           audience: 'oms',
@@ -329,7 +331,7 @@ describe('swaps: trails(...) binding, scope isolation, and coordination marker',
     // Construct a plain handle pointing at the exact same wallet state without swaps: trails(...)
     const plain = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
           issuer: 'https://issuer.example',
@@ -375,7 +377,7 @@ describe('swaps: trails(...) binding, scope isolation, and coordination marker',
 
     const service = createServerWalletServiceInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           issuer: 'https://issuer.example',
           audience: 'oms',
@@ -431,12 +433,11 @@ describe('swaps: trails(...) binding, scope isolation, and coordination marker',
     await w1.createOrRestore();
     await w2.createOrRestore();
     expect(walletStorage.data.size).toBe(2);
-    const env = environmentFromKey(TEST_PUBLISHABLE_KEY);
+    const env = environmentFromSecretKey(TEST_API_KEYS.secretKey);
     expect(
       walletStorage.data.has(
         computeIdentityNamespace({
           waasOrigin: env.origin,
-          projectId: env.projectId,
           issuer: 'https://issuer.example',
           audience: 'oms',
           subject: 'alice'
@@ -447,7 +448,6 @@ describe('swaps: trails(...) binding, scope isolation, and coordination marker',
     expect((await w2.swaps.list()).items).toEqual([]);
     const identity = {
       waasOrigin: env.origin,
-      projectId: env.projectId,
       audience: 'oms',
       subject: 'alice'
     };
@@ -1022,7 +1022,7 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
     const remote = new FakeWaas();
     const wallet = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
           issuer: 'https://issuer.example',
@@ -1032,7 +1032,7 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
         storage: { encryptedStore: store },
         executor: createSingleProcessExecutor()
       },
-      { transport: remote, indexer: new IndexerClient(TEST_PUBLISHABLE_KEY, fetcher) }
+      { transport: remote, indexer: testIndexer(fetcher) }
     );
     await expect(wallet.indexer.getEvmBalances()).rejects.toMatchObject({
       code: 'WALLET_NOT_INITIALIZED'
@@ -1051,7 +1051,7 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
     expect(balances.errors).toEqual([]);
     expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).chainIds).toEqual([137]);
 
-    const idx = new IndexerClient(TEST_PUBLISHABLE_KEY, fetcher);
+    const idx = testIndexer(fetcher);
     await expect(idx.getBalances('not-an-address')).rejects.toMatchObject({
       code: 'INVALID_ADDRESS'
     });
@@ -1074,7 +1074,7 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
     const make = (issuer: string) =>
       createServerWalletInternal(
         {
-          publishableKey: TEST_PUBLISHABLE_KEY,
+          ...TEST_API_KEYS,
           oidc: {
             subject: 'customer-1',
             issuer,
@@ -1124,7 +1124,7 @@ describe('review-audit boundary regressions', () => {
     };
     const walletB = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-b',
           issuer: 'https://issuer.example',
@@ -1334,7 +1334,7 @@ describe('deep systems hardening', () => {
     const remote = new FakeWaas();
     const wallet = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
           issuer: 'https://issuer.example',
@@ -1557,7 +1557,7 @@ describe('deep systems hardening', () => {
     let advanceOnAuth = false;
     const client = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
           issuer: 'https://issuer.example',
@@ -1631,7 +1631,7 @@ describe('deep systems hardening', () => {
     expect(() =>
       createServerWalletInternal(
         {
-          publishableKey: TEST_PUBLISHABLE_KEY,
+          ...TEST_API_KEYS,
           oidc: {
             subject: 123 as unknown as string,
             issuer: 'https://issuer.example',
@@ -1647,7 +1647,7 @@ describe('deep systems hardening', () => {
 
     const client = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
           issuer: 'https://issuer.example',

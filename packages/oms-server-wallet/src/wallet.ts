@@ -1,6 +1,7 @@
 import type { Abi, ContractFunctionName } from 'viem';
 
 import type { PreparedHook } from './engine/inputs.js';
+import type { ResolvedEnvironment } from './environment.js';
 import type { SwapsConfig } from './internal/swapsBridge.js';
 import type { NetworkFamily } from './protocol.js';
 import type { RpcTransport } from './transport.js';
@@ -59,10 +60,11 @@ import type {
   WalletStorageOption
 } from './types.js';
 
+import { SecretKeyAccess } from './apiAccess.js';
 import { WalletEngine } from './engine.js';
 import { ClosableExecutor, EphemeralLifecycle } from './engine/ephemeral.js';
 import { validateTxnId } from './engine/inputs.js';
-import { environmentFromKey, resolveAttestationPolicy } from './environment.js';
+import { environmentFromSecretKey, resolveAttestationPolicy } from './environment.js';
 import { UpstreamError, WalletError } from './errors.js';
 import { IndexerClient } from './indexer.js';
 import { WaasErrorCode } from './internal/protocol/waasErrors.js';
@@ -188,6 +190,26 @@ function validateOidcCore(issuer: unknown, audience: unknown, sessionLifetimeSec
       'sessionLifetimeSeconds must be an integer between 60 and 86,400.',
       503
     );
+}
+
+/** Validate the secret key and API secret and return the environment the key's prefix names. */
+function resolveApiCredentials(options: {
+  readonly secretKey?: unknown;
+  readonly apiSecret?: unknown;
+}): ResolvedEnvironment {
+  const environment = environmentFromSecretKey(options.secretKey);
+  if (
+    typeof options.apiSecret !== 'string' ||
+    !options.apiSecret ||
+    options.apiSecret.length > 1024 ||
+    options.apiSecret.trim() !== options.apiSecret
+  )
+    throw new WalletError(
+      'CONFIGURATION',
+      'Configure apiSecret, the secret of the secret key.',
+      503
+    );
+  return environment;
 }
 
 function validateApproval(approval: unknown): ApprovalMode {
@@ -671,7 +693,7 @@ type AnyInMemoryWallet = InMemoryServerWallet<ApprovalMode, undefined, boolean> 
 
 /** One in-memory handle for one identity, shared by the single-identity factory and the service. */
 function buildInMemoryHandle(params: {
-  environment: ReturnType<typeof environmentFromKey>;
+  environment: ResolvedEnvironment;
   approval: ApprovalMode;
   authorizeTypedData: ReturnType<typeof resolveSigning>;
   subject: string;
@@ -692,7 +714,6 @@ function buildInMemoryHandle(params: {
     params;
   const namespace = computeIdentityNamespace({
     waasOrigin: environment.origin,
-    projectId: environment.projectId,
     issuer: params.oidc.issuer,
     audience: params.oidc.audience,
     subject: params.subject
@@ -752,7 +773,7 @@ function instantiateServerWallet(
 ): AnyServerWallet | AnyInMemoryWallet {
   if (!options || typeof options !== 'object')
     throw new WalletError('CONFIGURATION', 'Configure createServerWallet options.', 503);
-  const environment = environmentFromKey(options.publishableKey);
+  const environment = resolveApiCredentials(options);
   const approval = validateApproval(options.approval);
   const authorizeTypedData = resolveSigning(options.signing);
   validateOidcCore(
@@ -767,9 +788,10 @@ function instantiateServerWallet(
   if (!overrides.transport) resolveAttestationPolicy(environment, options.attestation);
 
   const fetcher = options.fetch ?? fetch;
+  const access = new SecretKeyAccess(options.secretKey, options.apiSecret, environment, fetcher);
   const transport =
-    overrides.transport ?? new WaasTransport(options.publishableKey, options.attestation, fetcher);
-  const indexer = overrides.indexer ?? new IndexerClient(options.publishableKey, fetcher);
+    overrides.transport ?? new WaasTransport(access, environment, options.attestation, fetcher);
+  const indexer = overrides.indexer ?? new IndexerClient(access, environment, fetcher);
   const swapsBinder =
     options.swaps !== undefined ? resolveSwapsBinder(options.swaps, 'wallet') : undefined;
 
@@ -804,7 +826,6 @@ function instantiateServerWallet(
 
   const namespace = computeIdentityNamespace({
     waasOrigin: environment.origin,
-    projectId: environment.projectId,
     issuer: options.oidc.issuer,
     audience: options.oidc.audience,
     subject: options.oidc.subject
@@ -877,7 +898,7 @@ function instantiateServerWalletService(
     } {
   if (!options || typeof options !== 'object')
     throw new WalletError('CONFIGURATION', 'Configure createServerWalletService options.', 503);
-  const environment = environmentFromKey(options.publishableKey);
+  const environment = resolveApiCredentials(options);
   const approval = validateApproval(options.approval);
   const authorizeTypedData = resolveSigning(options.signing);
   validateOidcCore(
@@ -890,9 +911,10 @@ function instantiateServerWalletService(
   if (!overrides.transport) resolveAttestationPolicy(environment, options.attestation);
 
   const fetcher = options.fetch ?? fetch;
+  const access = new SecretKeyAccess(options.secretKey, options.apiSecret, environment, fetcher);
   const transport =
-    overrides.transport ?? new WaasTransport(options.publishableKey, options.attestation, fetcher);
-  const indexer = overrides.indexer ?? new IndexerClient(options.publishableKey, fetcher);
+    overrides.transport ?? new WaasTransport(access, environment, options.attestation, fetcher);
+  const indexer = overrides.indexer ?? new IndexerClient(access, environment, fetcher);
   const swapsBinder =
     options.swaps !== undefined ? resolveSwapsBinder(options.swaps, 'service') : undefined;
 
@@ -1067,7 +1089,6 @@ function instantiateServerWalletService(
         );
       const namespace = computeIdentityNamespace({
         waasOrigin: environment.origin,
-        projectId: environment.projectId,
         issuer: options.oidc.issuer,
         audience: options.oidc.audience,
         subject

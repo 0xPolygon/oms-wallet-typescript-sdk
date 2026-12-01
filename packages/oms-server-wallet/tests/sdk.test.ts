@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createSingleProcessExecutor, parseAmount } from '@polygonlabs/oms-server-wallet-sdk';
-import { environmentFromKey } from '../src/environment.js';
+import { environmentFromSecretKey } from '../src/environment.js';
 import { EncryptedStore } from '../src/storage.js';
 import { createServerWalletInternal } from '../src/wallet.js';
-import { MemoryStore, TEST_PUBLISHABLE_KEY, sdkHarness } from './helpers.js';
+import { MemoryStore, TEST_API_KEYS, sdkHarness } from './helpers.js';
 
 const transfer = {
   chainId: 137 as const,
@@ -256,7 +256,7 @@ describe('server wallet lifecycle and transactions', () => {
     const h = sdkHarness();
     const client = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'other-customer',
           issuer: 'https://issuer.example',
@@ -324,14 +324,15 @@ describe('encryption, amounts, environment routing', () => {
     for (const value of ['0', '-1', '1e5', '0.0000001', '1.0000001', 'NaN'])
       expect(() => parseAmount(value, 6)).toThrow();
   });
-  it('routes publishable keys and isolates project scopes', () => {
-    expect(environmentFromKey('pk_dev_live_abc_key').origin).toBe(
+  it('routes secret keys by their prefix', () => {
+    expect(environmentFromSecretKey('sk_dev_live_abc').origin).toBe(
       'https://api.dev.polygon-dev.technology'
     );
-    expect(environmentFromKey('pk_sdbx_abc_key').indexerUrl).toBe(
+    expect(environmentFromSecretKey('sk_sdbx_abc').indexerUrl).toBe(
       'https://sandbox-api.polygon.technology/v1/IndexerGateway/GetTokenBalancesDetails'
     );
-    expect(environmentFromKey('pk_stg_live_abc_key').projectId).toBe('prj_abc');
-    expect(() => environmentFromKey('pk_dev_live_x"\n_key')).toThrow();
+    expect(environmentFromSecretKey('sk_stg_live_abc')).not.toHaveProperty('projectId');
+    for (const key of ['sk_dev_live_x"\n', 'pk_live_abc_secret', 'sk_test_abc', 42])
+      expect(() => environmentFromSecretKey(key)).toThrow(/secret key/);
   });
 });

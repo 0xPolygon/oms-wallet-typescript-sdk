@@ -1,7 +1,10 @@
 import { getAddress, isAddress } from 'viem';
 import { z } from 'zod';
 
-import { CHAINS, environmentFromKey, requireChain } from './environment.js';
+import type { ApiAccessSource } from './apiAccess.js';
+import type { ResolvedEnvironment } from './environment.js';
+
+import { CHAINS, requireChain } from './environment.js';
 import { WalletError } from './errors.js';
 import { boundedText } from './http.js';
 import { isSolanaAddress, isTronAddress } from './internal/protocol/addresses.js';
@@ -108,12 +111,39 @@ const gatewaySchema = z.object({
  * and preflight checks only, never as proof of funds.
  */
 export class IndexerClient {
-  private readonly environment;
   constructor(
-    private readonly key: string,
+    private readonly access: ApiAccessSource,
+    private readonly environment: ResolvedEnvironment,
     private readonly fetcher: typeof fetch = fetch
-  ) {
-    this.environment = environmentFromKey(key);
+  ) {}
+  /** POST to the indexer gateway with a bearer token; a refused token is dropped for the next call. */
+  private async post(url: string, webrpc: string, body: string): Promise<Response> {
+    const { token } = await this.access.authorize();
+    let response: Response;
+    try {
+      response = await this.fetcher(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          Webrpc: webrpc
+        },
+        body,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(20_000)
+      });
+    } catch (error) {
+      throw new WalletError(
+        'INDEXER_UNAVAILABLE',
+        'Balance service request did not complete.',
+        502,
+        {
+          cause: error
+        }
+      );
+    }
+    if (response.status === 401) this.access.reject(token);
+    return response;
   }
   /** SOL and SPL/Token-2022 balances on the requested networks (both by default). */
   async getSolanaBalances(
@@ -165,27 +195,19 @@ export class IndexerClient {
         `Select networks from: ${supported.join(', ')}.`
       );
     const requested = [...new Set(networks)];
-    const fetcher = this.fetcher;
     const unavailable = (cause: unknown) =>
       new WalletError('INDEXER_UNAVAILABLE', 'Balance service request did not complete.', 502, {
         cause
       });
-    let response: Response;
-    try {
-      response = await fetcher(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Api-Key': this.key, Webrpc: webrpc },
-        body: JSON.stringify({
-          networks: requested,
-          filter: { accountAddresses: [address], omitNativeBalances: false },
-          omitMetadata: false
-        }),
-        redirect: 'manual',
-        signal: AbortSignal.timeout(20_000)
-      });
-    } catch (error) {
-      throw unavailable(error);
-    }
+    const response = await this.post(
+      url,
+      webrpc,
+      JSON.stringify({
+        networks: requested,
+        filter: { accountAddresses: [address], omitNativeBalances: false },
+        omitMetadata: false
+      })
+    );
     let body: string;
     try {
       body = await boundedText(response);
@@ -277,32 +299,20 @@ export class IndexerClient {
     for (const id of requestedChainIds) requireChain(id);
     const requestedSet = new Set<number>(requestedChainIds);
 
-    const fetcher = this.fetcher;
     const unavailable = (cause: unknown) =>
       new WalletError('INDEXER_UNAVAILABLE', 'Balance service request did not complete.', 502, {
         cause
       });
-    let response: Response;
-    try {
-      response = await fetcher(this.environment.indexerUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Api-Key': this.key,
-          Webrpc: 'webrpc@v0.31.2;gen-typescript@v0.23.1;sequence-indexer@v0.4.0'
-        },
-        body: JSON.stringify({
-          chainIds: requestedChainIds,
-          filter: { accountAddresses: [address], omitNativeBalances: false, contractStatus: 'ALL' },
-          omitMetadata: false,
-          page: { page, pageSize: 40 }
-        }),
-        redirect: 'manual',
-        signal: AbortSignal.timeout(20_000)
-      });
-    } catch (error) {
-      throw unavailable(error);
-    }
+    const response = await this.post(
+      this.environment.indexerUrl,
+      'webrpc@v0.31.2;gen-typescript@v0.23.1;sequence-indexer@v0.4.0',
+      JSON.stringify({
+        chainIds: requestedChainIds,
+        filter: { accountAddresses: [address], omitNativeBalances: false, contractStatus: 'ALL' },
+        omitMetadata: false,
+        page: { page, pageSize: 40 }
+      })
+    );
     let body: string;
     try {
       body = await boundedText(response);

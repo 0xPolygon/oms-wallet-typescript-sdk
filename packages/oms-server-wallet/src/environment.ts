@@ -8,7 +8,7 @@ import {
   SOLANA_NETWORKS as PROTOCOL_SOLANA_NETWORKS,
   TRON_NETWORKS as PROTOCOL_TRON_NETWORKS
 } from './internal/protocol/networks.js';
-import { routePublishableKey } from './internal/protocol/publishableKey.js';
+import { routeSecretKey } from './internal/protocol/publishableKey.js';
 
 /** Chain ID of an EVM network the SDK accepts. */
 export type SupportedEvmChainId = EvmChainId;
@@ -62,7 +62,6 @@ export interface AttestationOptions {
 }
 
 export interface ResolvedEnvironment {
-  readonly projectId: string;
   readonly origin: string;
   readonly indexerUrl: string;
   readonly solanaIndexerUrl: string;
@@ -79,11 +78,16 @@ export function requireChain(id: number) {
   return chain;
 }
 
-export function environmentFromKey(key: string): ResolvedEnvironment {
-  const route = routePublishableKey(key);
-  if (!route) throw new WalletError('CONFIGURATION', 'Configure a valid OMS publishable key.', 503);
+/** The API origin, stage, mode and enclave measurements a secret key's prefix names. */
+export function environmentFromSecretKey(secretKey: unknown): ResolvedEnvironment {
+  const route = typeof secretKey === 'string' ? routeSecretKey(secretKey) : undefined;
+  if (!route)
+    throw new WalletError(
+      'CONFIGURATION',
+      'Configure a valid OMS secret key (sk_live_…, sk_sdbx_…, or sk_<stage>_<mode>_… outside production).',
+      503
+    );
   return {
-    projectId: route.projectId,
     origin: route.apiUrl,
     indexerUrl: `${route.apiUrl}/v1/IndexerGateway/GetTokenBalancesDetails`,
     solanaIndexerUrl: `${route.apiUrl}/v1/SolanaIndexerGateway/GetTokenBalancesDetails`,
@@ -95,7 +99,7 @@ export function environmentFromKey(key: string): ResolvedEnvironment {
 }
 
 /**
- * Resolve the enclave PCR0 trust set for a routed key.
+ * Resolve the enclave PCR0 trust set for a routed secret key.
  * - Managed non-debug routes (`production`, `stg`): default to SDK stage-pinned PCR0s; explicit
  *   `trustedPcr0s` replaces defaults; debug all-zero PCR0 is unconditionally rejected.
  * - Nonproduction debug routes (`local`, `dev`): any all-zero debug PCR0 (whether default or

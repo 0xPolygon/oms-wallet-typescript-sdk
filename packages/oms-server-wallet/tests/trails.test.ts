@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { UpstreamError } from '@polygonlabs/oms-server-wallet-sdk';
 import { TrailsError } from '@polygonlabs/oms-server-wallet-sdk/trails';
-import { IndexerClient } from '../src/indexer.js';
 import { TrailsClient } from '../src/trails/client.js';
-import { TEST_PUBLISHABLE_KEY } from './helpers.js';
+import { testIndexer } from './helpers.js';
 import { buildSwapRequest, tokenAddress, validateSwapQuote } from '../src/trails/quote.js';
 import { contractsSchema } from '../src/trails/protocol.js';
 import {
@@ -55,7 +54,7 @@ describe('Trails direct API transport', () => {
       code: 'TRAILS_UNAVAILABLE',
       cause: forged
     });
-    const indexer = new IndexerClient(TEST_PUBLISHABLE_KEY, async () => {
+    const indexer = testIndexer(async () => {
       throw forged;
     });
     await expect(

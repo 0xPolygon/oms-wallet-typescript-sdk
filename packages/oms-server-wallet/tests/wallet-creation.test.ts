@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { UpstreamError, WalletError } from '@polygonlabs/oms-server-wallet-sdk';
 
 import { createServerWalletInternal } from '../src/wallet.js';
-import { FakeWaas, SOLANA_ADDRESS, TEST_PUBLISHABLE_KEY, sdkHarness } from './helpers.js';
+import { FakeWaas, SOLANA_ADDRESS, TEST_API_KEYS, sdkHarness } from './helpers.js';
 
 const oidc = {
   subject: 'customer-1',
@@ -16,7 +16,7 @@ const oidc = {
 };
 const ephemeral = (remote: FakeWaas) =>
   createServerWalletInternal(
-    { publishableKey: TEST_PUBLISHABLE_KEY, oidc, storage: 'memory' },
+    { ...TEST_API_KEYS, oidc, storage: 'memory' },
     { transport: remote, creationRecheckDelaysMs: [0, 0, 0] }
   );
 const creates = (remote: FakeWaas) => remote.calls.filter((call) => call.method === 'CreateWallet');
@@ -167,7 +167,7 @@ describe('identities with more than one wallet per family', () => {
     };
     const wallet = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
           issuer: 'https://issuer.example',
@@ -323,7 +323,7 @@ describe('wallets never get stuck', () => {
     remote.credentialLifetimeMs = 60_000;
     const wallet = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: { ...oidc, sessionLifetimeSeconds: 60 },
         storage: 'memory'
       },

@@ -5,7 +5,7 @@
 //
 //   node --import tsx --env-file=.env scripts/live-acceptance.ts
 //
-// Reads the same variables as the demo dashboard's acceptance: OMS_PUBLISHABLE_KEY,
+// Reads OMS_SECRET_KEY and OMS_API_SECRET (a project secret key and its secret), and
 // TRUSTED_PCR0S, ENCRYPTION_KEY, OIDC_PRIVATE_JWK, OIDC_ISSUER and OIDC_AUDIENCE. Secrets are
 // never printed. Set LIVE_SUBJECT to a fixed identity to keep funded testnet wallets across runs
 // (the default subject changes daily).
@@ -41,7 +41,7 @@ const env = (name: string, fallback?: string) => {
   if (!value) throw new Error(`Set ${name}.`);
   return value;
 };
-const key = env('OMS_PUBLISHABLE_KEY');
+const keys = { secretKey: env('OMS_SECRET_KEY'), apiSecret: env('OMS_API_SECRET') };
 const pcr0s = env('TRUSTED_PCR0S')
   .split(',')
   .map((value) => value.trim())
@@ -156,7 +156,7 @@ const signing = {
 
 const open = (identity: string, prefix = '') =>
   createServerWallet({
-    publishableKey: key,
+    ...keys,
     oidc: {
       subject: identity,
       issuer,
@@ -621,7 +621,7 @@ const tronRecipient = process.env.LIVE_TRON_RECIPIENT ?? lifecycleWallets.tron!.
 
 const ephemeral = (getIdToken: () => ReturnType<typeof idToken> = () => idToken(subject)) =>
   createServerWallet({
-    publishableKey: key,
+    ...keys,
     oidc: { subject, issuer, audience, getIdToken },
     storage: 'memory',
     attestation: { trustedPcr0s: pcr0s, allowDebugEnclave },
@@ -703,7 +703,7 @@ await check('observation: two ephemeral handles signing in with the same ID toke
 
 const sender = () =>
   createServerWallet({
-    publishableKey: key,
+    ...keys,
     oidc: { subject, issuer, audience, getIdToken: () => idToken(subject) },
     storage: 'memory',
     attestation: { trustedPcr0s: pcr0s, allowDebugEnclave },

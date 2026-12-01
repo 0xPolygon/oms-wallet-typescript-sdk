@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
+import type { ApiAccess, ApiAccessSource } from './apiAccess.js';
 import type { AttestationOptions, ResolvedEnvironment } from './environment.js';
 import type { Credential } from './protocol.js';
 
-import { environmentFromKey, resolveAttestationPolicy } from './environment.js';
+import { resolveAttestationPolicy } from './environment.js';
 import { UpstreamError, WalletError } from './errors.js';
 import { boundedText } from './http.js';
 import {
@@ -19,42 +20,56 @@ export { boundedText } from './http.js';
 
 /** Internal RPC seam. The public factory always builds an attested `WaasTransport`. */
 export interface RpcTransport {
-  request(method: string, body: Record<string, unknown>, credential?: Credential): Promise<unknown>;
+  /** API access for the next request; throws before anything is sent. */
+  authorize(): Promise<ApiAccess>;
+  /** Sends one request, with `access` from `authorize()` or, when omitted, a fresh one. */
+  request(
+    method: string,
+    body: Record<string, unknown>,
+    credential?: Credential,
+    access?: ApiAccess
+  ): Promise<unknown>;
 }
 
 /** Every WaaS response is verified. There is deliberately no skip-attestation switch. */
 export class WaasTransport implements RpcTransport {
-  private readonly environment: ResolvedEnvironment;
   private readonly pcrs: ReadonlySet<string>;
   constructor(
-    private readonly key: string,
+    private readonly access: ApiAccessSource,
+    private readonly environment: ResolvedEnvironment,
     attestation: AttestationOptions = {},
     private readonly fetcher: typeof fetch = fetch
   ) {
-    this.environment = environmentFromKey(key);
-    this.pcrs = resolveAttestationPolicy(this.environment, attestation);
+    this.pcrs = resolveAttestationPolicy(environment, attestation);
+  }
+  authorize(): Promise<ApiAccess> {
+    return this.access.authorize();
   }
   async request(
     method: string,
     params: Record<string, unknown>,
-    credential?: Credential
+    credential?: Credential,
+    access?: ApiAccess
   ): Promise<unknown> {
     if (!/^[A-Za-z]+$/.test(method)) throw new WalletError('INVALID_METHOD', 'Invalid RPC method.');
+    // Public routes are not authenticated at the gateway, so they need no token.
+    const granted = credential ? (access ?? (await this.access.authorize())) : undefined;
     const path = `/v1/${credential ? 'Waas' : 'WaasPublic'}/${method}`;
     const body = JSON.stringify(params);
     const nonce = randomAttestationNonce();
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      'Api-Key': this.key,
       [ATTESTATION_NONCE_HEADER]: nonce
     };
-    if (credential)
+    if (credential && granted) {
+      headers.Authorization = `Bearer ${granted.token}`;
       headers[ATTESTATION_BOUND_HEADER] = await signatureHeader(
         credential,
         path,
-        this.environment.projectId,
+        granted.projectId,
         body
       );
+    }
     const fetcher = this.fetcher;
     const unavailable = (cause: unknown) =>
       new WalletError('UPSTREAM_UNAVAILABLE', `WaaS ${method} request did not complete.`, 502, {
@@ -91,8 +106,14 @@ export class WaasTransport implements RpcTransport {
         throw error;
       throw unavailable(error);
     }
+    const encodedDocument = response.headers.get(ATTESTATION_DOCUMENT_HEADER);
+    if (!encodedDocument && response.status === 401 && granted) {
+      // An unattested 401 is the gateway refusing the token. It proves nothing about the request,
+      // so it stays a transport failure; the next request exchanges the key again.
+      this.access.reject(granted.token);
+      throw unavailable(new Error('The OMS API gateway refused the access token.'));
+    }
     try {
-      const encodedDocument = response.headers.get(ATTESTATION_DOCUMENT_HEADER);
       if (!encodedDocument || encodedDocument.length > 64_000)
         throw new Error('Missing or oversized attestation');
       await verifyAttestationDocument({

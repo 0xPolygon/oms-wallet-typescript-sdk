@@ -24,7 +24,7 @@ import {
   recoveryFixture,
   token
 } from './fixtures/trails.js';
-import { FakeWaas, MemoryStore, TEST_PUBLISHABLE_KEY } from './helpers.js';
+import { FakeWaas, MemoryStore, TEST_API_KEYS } from './helpers.js';
 
 /** Test-only 32-byte base64 key for swap record encryption. */
 export const SWAP_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
@@ -223,7 +223,7 @@ export async function swapHarness(native = false) {
   ) =>
     createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
           issuer: 'https://issuer.example',
@@ -288,7 +288,7 @@ export async function swapHarness(native = false) {
     async ephemeralWorker() {
       const handle = createServerWalletInternal(
         {
-          publishableKey: TEST_PUBLISHABLE_KEY,
+          ...TEST_API_KEYS,
           oidc: {
             subject: 'customer-1',
             issuer: 'https://issuer.example',
