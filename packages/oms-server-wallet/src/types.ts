@@ -124,8 +124,8 @@ export type ServiceStorageOption =
 
 /**
  * What a typed-data signing policy is asked to approve. Built after the SDK has validated the
- * request and before WaaS is called; every field is a frozen copy, so the policy reads exactly
- * what will be signed.
+ * request, signed in and bound the wallet, and before WaaS is asked to sign; every field is a
+ * frozen copy, so the policy reads exactly what will be signed.
  */
 export interface TypedDataSigningRequest {
   readonly family: 'evm' | 'tron';
@@ -155,7 +155,7 @@ export interface TypedDataSigningRequest {
 export interface SigningOptions {
   /**
    * Called for every public typed-data signature, while the wallet's executor is held, after SDK
-   * validation and before WaaS is called. Only a literal `true` lets the signature proceed; any
+   * validation and sign-in, and before WaaS is asked to sign. Only a literal `true` lets the signature proceed; any
    * other result refuses it with `TYPED_DATA_REFUSED` and records nothing. A thrown error passes
    * through unchanged. Keep it fast: other calls for this wallet wait for it.
    */
@@ -600,7 +600,7 @@ export interface OperationPage<TOperation extends WalletOperation> {
   readonly nextCursor?: string;
 }
 
-/** Options for `waitForOperation`. */
+/** Options for `waitForOperation` and `waitForTransaction`. */
 export interface WaitForOperationOptions {
   /** Maximum total wall-clock wait duration in milliseconds (1–300,000). */
   readonly timeoutMs: number;
@@ -748,7 +748,8 @@ export interface EvmFacetBase {
   /**
    * Resolve an operation stuck in `unknown` / `RECONCILIATION_REQUIRED` after out-of-band
    * verification. Re-checks WaaS `TransactionStatus` under lock and only transitions to terminal
-   * `expired` if WaaS still reports `TransactionExpired` past grace with no claim evidence.
+   * `expired` (`operatorResolved`) if, past the grace window, WaaS still answers
+   * `TransactionExpired`, `TransactionNotFound` or `quoted`, with no claim evidence.
    */
   resolveReconciliation(input: ResolveReconciliationInput): Promise<EvmOperation>;
   /** Bounded local listing of persisted EVM operations. */

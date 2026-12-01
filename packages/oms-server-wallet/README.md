@@ -33,7 +33,7 @@ The SDK authenticates with a project **secret key**: `secretKey` is the key ID (
 
 - The key's prefix selects the API host and the enclave measurements, so construction makes no network call.
 - On first use the SDK exchanges the key at `POST /v0.13/auth/token` for a short-lived bearer token, shares it across every wallet a factory makes, and renews it before it expires. The token names the project; the SDK signs requests for that project.
-- Wallet state records its project the first time it calls WaaS, and every later WaaS call with a secret key for another project fails with `CONFIGURATION` before it is sent. Local reads, `cancel` and `disable` do not call WaaS and are not checked, so give each project its own storage.
+- Wallet state records its project the first time it calls WaaS, and every later WaaS call with a secret key for another project fails with `CONFIGURATION` before it is sent. Local reads and `cancel` do not call WaaS and are not checked; `disable()` saves the disabled flag before it revokes through WaaS, so it takes effect even when the project check refuses the revoke. Give each project its own storage.
 - Rotating the secret key, or using another key of the same project, keeps every wallet and record.
 
 ## Quick start (single-identity wallet)
@@ -134,7 +134,7 @@ const wallets = createServerWalletService({
 const wallet = wallets.forSubject(authenticatedUserId);
 ```
 
-`forSubject` does no I/O, and `createOrRestore` makes no WaaS call once the identity holds a valid credential and the requested wallets (it reads stored state only); it signs in again when the credential is within a minute of expiry. Handles can be cached or created per request. Several handles for the same subject are safe as long as your `ExecutorProvider` serializes by namespace, so they all queue behind one lock: `createSingleProcessExecutorPool` does this within a process, and a distributed provider must lock per namespace too.
+`forSubject` does no I/O, and `createOrRestore` makes no WaaS call once the identity holds a valid credential and the requested wallets (it reads stored state only); it signs in again when the credential is within a minute of expiry (a quarter of the session lifetime for sessions under four minutes). Handles can be cached or created per request. Several handles for the same subject are safe as long as your `ExecutorProvider` serializes by namespace, so they all queue behind one lock: `createSingleProcessExecutorPool` does this within a process, and a distributed provider must lock per namespace too.
 
 ## Attestation & trust policy
 
@@ -158,7 +158,7 @@ By default (`approval: 'two-phase'`), one-shot `send*` shortcuts are omitted at 
 const wallet = createServerWallet({
   // ...
   signing: {
-    // Runs under the wallet's lock, after SDK validation and before WaaS is called.
+    // Runs under the wallet's lock, after SDK validation and sign-in, before WaaS is asked to sign.
     authorizeTypedData: ({ typedData, family, chainId }) =>
       family === 'evm' && chainId === 137 && typedData.primaryType === 'Order'
   }
@@ -194,7 +194,7 @@ Approval that can take longer than the quote lifetime should approve the busines
 
 | Surface | Methods |
 | --- | --- |
-| `wallet` | `inspect()`, `createOrRestore({ families?, wallets? })`, `listWallets()`, `rotateCredential()`, `disable()`, `enable()`; in-memory handles have `restore()`, `create()` and `close()` instead of `createOrRestore`, `disable` and `enable` |
+| `wallet` | `inspect()`, `createOrRestore({ families?, wallets? })`, `listWallets()`, `rotateCredential()`, `disable()`, `enable()`; in-memory handles have `restore()`, `create()` and `close()` instead of `createOrRestore`, `disable` and `enable` (handles from an in-memory service have no `close()`: call `evict(subject)` or `close()` on the service) |
 | `wallet.evm` | `prepareTransfer`, `prepareCall`, `execute`, `cancel`, `signMessage`, `getOperation`, `refreshOperation`, `waitForOperation`, `resolveReconciliation`, `listOperations`, `getTransactionStatus`, `waitForTransaction` (+ `sendTransfer`, `sendCall` in `allow-immediate` mode; + `signTypedData` with `signing`) |
 | `wallet.solana` | `prepareTransfer`, `execute`, `cancel`, `signMessage`, `getOperation`, `refreshOperation`, `waitForOperation`, `resolveReconciliation`, `listOperations`, `getTransactionStatus`, `waitForTransaction` (+ `sendTransfer` in `allow-immediate` mode) |
 | `wallet.tron` | `prepareTransfer`, `prepareCall`, `execute`, `cancel`, `signMessage`, `getOperation`, `refreshOperation`, `waitForOperation`, `resolveReconciliation`, `listOperations`, `getTransactionStatus`, `waitForTransaction` (+ `sendTransfer`, `sendCall` in `allow-immediate` mode; + `signTypedData` with `signing`) |
@@ -252,18 +252,18 @@ WaaS simulates the call while quoting; a call that would revert (for example, an
 
 ### Observation, settlement & `describeOperation`
 
-- `getOperation(id)` is a **local read** (never authenticates or polls WaaS). Use `refreshOperation(id)` for one remote status poll, or `waitForOperation(id, { timeoutMs, pollIntervalMs?, signal? })` to poll outside exclusive ownership with distinct outcomes: a finished operation reports its terminal status (`'executed' | 'failed' | 'expired' | 'signed' | 'cancelled'`), and `'reconciliation-required' | 'timed-out' | 'aborted'` mean the wait ended first (`'aborted'` is your `AbortSignal`). Only `'executed'` means the transaction went through. The deadline and the signal also bound a wait for the lock or a status read in progress.
+- `getOperation(id)` is a **local read** (never authenticates or polls WaaS). Use `refreshOperation(id)` for one remote status poll, or `waitForOperation(id, { timeoutMs, pollIntervalMs?, signal? })` to poll outside exclusive ownership with distinct outcomes: a finished operation reports its terminal status (`'executed' | 'failed' | 'expired' | 'signed' | 'cancelled'`), `'reconciliation-required'` needs an operator, and `'timed-out' | 'aborted'` mean the wait ended first (`'aborted'` is your `AbortSignal`). Only `'executed'` means the transaction went through. The deadline and the signal also bound a wait for the lock or a status read in progress.
 - **Pre-submit quote expiry** marks the operation terminal `expired` (`QUOTE_EXPIRED`, `provenUnsent: true`) and never calls WaaS `Execute`.
-- **Ambiguous `Execute` (lost response)** stays **open** (`status: 'unknown'`). If WaaS still answers `TransactionExpired` two minutes past quote expiry without claim evidence, the operation escalates to `error: 'RECONCILIATION_REQUIRED'` while remaining open (`status: 'unknown'`) and retaining swap debit reservations — because an eventually-consistent negative read is a heuristic, not proof nothing was broadcast. Once an operator verifies out of band that nothing was broadcast, call `resolveReconciliation({ idempotencyKey, txnId, resolution: 'not-broadcast' })` (or `wallet.swaps.resolveReconciliation({ swapId, txnId, resolution: 'not-broadcast' })` for swap funding/recovery), which re-checks WaaS under lock before releasing reservations and marks the operation `expired` with `operatorResolved: true`. A stale `TransactionExpired` read inside the grace window leaves the operation unchanged, so `waitForOperation` keeps polling.
+- **Ambiguous `Execute` (lost response)** stays **open** (`status: 'unknown'`). If WaaS still shows no claim (`TransactionExpired`, `TransactionNotFound`, `quoted` or an inconclusive read) two minutes past quote expiry, the operation escalates to `error: 'RECONCILIATION_REQUIRED'` while remaining open (`status: 'unknown'`) and retaining swap debit reservations — because an eventually-consistent negative read is a heuristic, not proof nothing was broadcast. Once an operator verifies out of band that nothing was broadcast, call `resolveReconciliation({ idempotencyKey, txnId, resolution: 'not-broadcast' })` (or `wallet.swaps.resolveReconciliation({ swapId, txnId, resolution: 'not-broadcast' })` for swap funding/recovery), which re-checks WaaS under lock before releasing reservations and marks the operation `expired` with `operatorResolved: true`. A stale `TransactionExpired` read inside the grace window leaves the operation unchanged, so `waitForOperation` keeps polling.
 - `getTransactionStatus(txnId)` reads the current WaaS status of a transaction by the `txnId` from its quote, for reconciling from your own records. It works before any wallet is restored, never changes a stored operation and never creates a wallet. `status: 'unknown'` means WaaS answered without information (it does under load); read again. Like any status read, a `quoted` or `TransactionExpired` answer is not proof that nothing was broadcast while WaaS is still catching up after the quote expired.
 - `waitForTransaction({ txnId, expiresAt }, { timeoutMs })` waits on a transaction by `txnId` from any handle or process, without the operation record: `executed` or `failed`, or `reconciliation-required` when WaaS still shows no claim two minutes past the quote's expiry.
-- **A transaction can only be executed by the credential that prepared it.** Preparing renews a credential that would expire before the quote, and `execute` never re-signs in: if the credential was rotated in between, `execute` fails with `CREDENTIAL_CHANGED` and nothing is sent; prepare again.
-- A `prepare*` or `sign*` call that fails without an answer from WaaS (network error, timeout) leaves the operation `preparing`; call it again with the same key and input.
+- **A transaction can only be executed by the credential that prepared it.** Preparing renews a credential with less than 16 minutes (or half the session lifetime) left, and `execute` never re-signs in; with sessions shorter than about 32 minutes, execute well before the quote expires. If the credential was rotated in between, `execute` fails with `CREDENTIAL_CHANGED` and nothing is sent; prepare again.
+- A `prepare*` or `sign*` call that fails without an answer from WaaS (network error, timeout) leaves the operation `preparing`, or unrecorded if it failed while signing in; call it again with the same key and input.
 - `describeOperation(op)` derives a pure next-action recommendation (`await-review`, `resume-original`, `poll-original`, `reconcile-original`, `safe-to-reprepare`, `investigate`, or `done`) strictly from validated evidence, with original IDs. `investigate` is a failure whose outcome needs a look: never treat it as success, and never as safe to pay again.
 
 ### Unattested indexer reads (`wallet.indexer` / `service.indexer`)
 
-Indexer balances are **not attested by the WaaS enclave**; use them for display and preflight checks only, never as proof of funds. `wallet.indexer.*` snapshots the initialized address under lock, releases the lock before HTTP I/O, never authenticates or creates a wallet, and throws `WALLET_NOT_INITIALIZED` (distinct from a zero balance) if that family has not been created or restored yet.
+Indexer balances are **not attested by the WaaS enclave**; use them for display and preflight checks only, never as proof of funds. `wallet.indexer.*` snapshots the initialized address under lock, releases the lock before HTTP I/O, never signs in to WaaS or creates a wallet (it uses the shared API token), and throws `WALLET_NOT_INITIALIZED` (distinct from a zero balance) if that family has not been created or restored yet.
 
 ## Trails swaps & recovery (`@polygonlabs/oms-server-wallet-sdk/trails`)
 
@@ -313,7 +313,7 @@ See [docs/SWAPS-INTEGRATION.md](docs/SWAPS-INTEGRATION.md) and [TRAILS-API.md](T
 Pass `storage: 'memory'` (and omit `executor`) to `createServerWallet` or `createServerWalletService` for the full wallet API with nothing to store: no `StateStore`, encryption key or lock. Each handle signs in with its own credential and keeps it, its wallets and its operation records in memory, so handles in different processes run in parallel; calls on one handle run one at a time.
 
 ```ts
-import { createServerWallet } from '@polygonlabs/oms-server-wallet-sdk';
+import { createServerWallet, parseAmount } from '@polygonlabs/oms-server-wallet-sdk';
 
 const wallet = createServerWallet({
   secretKey,
@@ -383,7 +383,7 @@ A clustered backend supplies an `ExecutorProvider` backed by a distributed lock,
 
 ## Custody: protect the OIDC signing key
 
-WaaS trusts ID tokens from your registered issuer. Whoever can mint an ID token for a subject controls that subject's wallet: the project's publishable key, which browser apps embed, is enough to call WaaS with it, so the secret key does not protect wallets. Treat the issuer's signing key as the custody key for every wallet:
+WaaS trusts ID tokens from your registered issuer. Whoever can mint an ID token for a subject controls that subject's wallet: the OMS API gateway also accepts the project's publishable key, which browser apps embed, on WaaS routes, so the secret key does not protect wallets. Treat the issuer's signing key as the custody key for every wallet:
 
 - Keep it in a KMS or HSM and sign ID tokens there; never ship it in application config or images.
 - Mint tokens only inside the backend path that has already authorized the end user, and only for that user's subject.
