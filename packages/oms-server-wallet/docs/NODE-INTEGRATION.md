@@ -260,15 +260,15 @@ try {
 
 | Status / Error | Meaning | What to do |
 | --- | --- | --- |
-| `preparing` | `prepare*` or `send*` did not finish (crash or timeout) | Call the same method again with the same key and input (`resume-original`). Never start a new key. |
+| `preparing` | `prepare*` or `send*` did not finish (crash or timeout) | Call the same method again with the same key and input (`resume-original`), or `cancel` it first; never start a new key while it can still be resumed. |
 | `quoted` | Prepared and sponsored, not submitted | Review terms, then call `execute({ idempotencyKey, reviewId })` before expiry, or `cancel({ idempotencyKey })` to drop it. |
 | `submitting` / `pending` | Claimed or in flight | Call `refreshOperation(id)` or `waitForOperation(id, ...)`. Never issue a replacement transfer. |
-| `unknown` (`SUBMISSION_UNCERTAIN`) | Response lost after submission | Keep refreshing the same operation ID. |
+| `unknown` (`SUBMISSION_UNCERTAIN`) | Execute's outcome is unknown: no answer, or an error that does not prove nothing was sent | Keep refreshing the same operation ID. |
 | `unknown` (`RECONCILIATION_REQUIRED`) | Unconfirmed past the 2-minute post-expiry grace window | Stays open; reconcile the original operation and WaaS `txnId` before authorizing any replacement. |
 | `executed` | WaaS reported execution | Record `txnHash` and verify on-chain receipt/confirmations before treating payment as settled. |
 | `expired` (`QUOTE_EXPIRED`, `provenUnsent: true`) | Quote expired locally before submission | Nothing was sent; prepare and review again under a new `idempotencyKey`. |
 | `expired` (`QUOTE_EXPIRED`, `operatorResolved: true`) | An operator resolved it with `resolveReconciliation` | Treated as not sent on the operator's word; prepare and review again under a new `idempotencyKey`. |
-| `failed` (`EXECUTE_REFUSED`, `provenUnsent: true`) | WaaS refused before claiming | Nothing was sent; inspect error and prepare under a new `idempotencyKey` if desired. |
+| `failed` (`EXECUTE_REFUSED`, `FEE_ABOVE_QUOTE` or `CREDENTIAL_CHANGED`, `provenUnsent: true`) | WaaS refused before claiming, the fee was re-priced above the quote, or the preparing credential was replaced | Nothing was sent; inspect error and prepare under a new `idempotencyKey` if desired. |
 | `cancelled` (`OPERATION_CANCELLED`, `provenUnsent: true`) | Cancelled with `cancel` before submission | Nothing was sent; prepare under a new `idempotencyKey` if still wanted. |
 | `STALE_REVIEW` | `reviewId` does not match the prepared operation | Re-read and review the current operation before executing. |
 | `APPROVAL_REQUIRED` | Immediate `send*` called on an ID prepared for review | Review and call `execute({ idempotencyKey, reviewId })` instead. |

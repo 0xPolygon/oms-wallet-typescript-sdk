@@ -105,8 +105,8 @@ export interface SigningOptions {
 ### `TypedDataSigningRequest`
 
 What a typed-data signing policy is asked to approve. Built after the SDK has validated the
-request and before WaaS is called; every field is a frozen copy, so the policy reads exactly
-what will be signed.
+request, signed in and bound the wallet, and before WaaS is asked to sign; every field is a
+frozen copy, so the policy reads exactly what will be signed.
 
 ```typescript
 export interface TypedDataSigningRequest {
@@ -700,7 +700,8 @@ export type EvmOperation = OperationBase & {
 
 ### `Quote`
 
-Sponsored EVM transaction quote returned by WaaS.
+Transaction quote returned by WaaS. EVM operations require `sponsored: true`; Solana and Tron
+quotes extend it as `ChainQuote`.
 
 ```typescript
 export interface Quote {
@@ -1030,7 +1031,8 @@ export interface ChainQuote extends Quote {
 
 ### `FeeOption`
 
-Single fee option offered by WaaS for a non-sponsored chain transaction.
+One fee option WaaS lists on a Solana or Tron quote. The SDK pays one only for an unsponsored
+Tron quote, within `maxQuotedFee`.
 
 ```typescript
 export interface FeeOption {
@@ -1271,7 +1273,7 @@ export interface OperationPage<TOperation extends WalletOperation> {
 
 ### `WaitForOperationOptions`
 
-Options for `waitForOperation`.
+Options for `waitForOperation` and `waitForTransaction`.
 
 ```typescript
 export interface WaitForOperationOptions {

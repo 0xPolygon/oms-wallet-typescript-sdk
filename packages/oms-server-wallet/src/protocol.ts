@@ -75,7 +75,10 @@ export const statusSchema = z.object({
     .optional()
     .or(z.literal('').transform(() => undefined))
 });
-/** Sponsored EVM transaction quote returned by WaaS. */
+/**
+ * Transaction quote returned by WaaS. EVM operations require `sponsored: true`; Solana and Tron
+ * quotes extend it as `ChainQuote`.
+ */
 export interface Quote {
   readonly txnId: string;
   readonly status: 'quoted';
@@ -90,7 +93,10 @@ export const quoteSchema = z.object({
   expiresAt: z.string().datetime({ offset: true })
 });
 
-/** Single fee option offered by WaaS for a non-sponsored chain transaction. */
+/**
+ * One fee option WaaS lists on a Solana or Tron quote. The SDK pays one only for an unsponsored
+ * Tron quote, within `maxQuotedFee`.
+ */
 export interface FeeOption {
   readonly token: {
     readonly network: string;

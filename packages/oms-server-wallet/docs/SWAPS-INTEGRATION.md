@@ -35,7 +35,7 @@ const wallet = createServerWallet({
       { chainId: 137, asset: '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', decimals: 6, symbol: 'USDC' },
       { chainId: 8453, asset: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6, symbol: 'USDC' }
     ],
-    storage: { scope: 'wallet', adapter: swapStore, encryptionKey: process.env.ENCRYPTION_KEY! },
+    storage: { scope: 'wallet', adapter: swapStore, encryptionKey: env.ENCRYPTION_KEY },
     environment: 'my-trails-project'
   })
 });
@@ -147,11 +147,11 @@ UPDATE swaps SET version = ?, active = ?, next_at = ?, reserved_chain_id = ?, pa
 WHERE namespace = ? AND id = ? AND version = ?;
 ```
 
-With that contract, several processes can safely drive the **same** swap (`tick()`, `reconcile()`, recovery) without a shared lock: each step is saved before it reaches money, so when two workers race on one swap, one gets `SWAP_CONFLICT` and backs off (`tick()` skips it), and every transaction is journaled before `Execute`, so a worker that takes over polls it instead of sending it again. Note that per-row CAS only serializes updates to one `swapId`: if multiple processes without a shared lock can call `confirm()` concurrently on two **different** swaps on the same chain, serialize confirmations per wallet/chain (or add a partial unique index on `(namespace, reserved_chain_id)` where `reserved_chain_id IS NOT NULL`).
+Each swap step also runs under the wallet's executor, which durable storage requires to be exclusive across processes anyway. Beyond that, swaps need no lock of their own, and in-memory handles in different processes, which share nothing but the swap store, can safely drive the **same** swap (`tick()`, `reconcile()`, recovery): each step is saved before it reaches money, so when two workers race on one swap, one gets `SWAP_CONFLICT` and backs off (`tick()` skips it), and every transaction is journaled before `Execute`, so a worker that takes over polls it instead of sending it again. Note that per-row CAS only serializes updates to one `swapId`: if multiple processes without a shared lock can call `confirm()` concurrently on two **different** swaps on the same chain, serialize confirmations per wallet/chain (or add a partial unique index on `(namespace, reserved_chain_id)` where `reserved_chain_id IS NOT NULL`, and return `'conflict'` from `save` when it refuses a write).
 
 `storage.encryptionKey` is 32 base64-encoded bytes. It may be the wallet state key: swap records use a key derived separately for each wallet namespace. The SDK cannot detect a store that returns an older authentic version of an entry, so `save` must never be rolled back (restore a backup only together with the matching wallet state). It also trusts the store to list every entry: `list({ active: true })` decides which swaps hold a chain, so never delete an entry or change its `active` field outside the SDK.
 
-An entry that fails authentication (edited, wrong key, another wallet) does not stop the others: `tick()` keeps advancing the readable swaps and reports the bad entry's ID in `unreadable`, and `list()` does the same per page. Until it is repaired or removed, every EVM debit of the wallet fails with `STORAGE_INTEGRITY`, because the chain it holds cannot be known.
+An active entry that fails authentication (edited, wrong key, another wallet) does not stop the others: `tick()` keeps advancing the readable swaps and reports the bad entry's ID in `unreadable`, and `list()` does the same per page. Until it is repaired or removed, every EVM debit of the wallet fails with `STORAGE_INTEGRITY`, because the chain it holds cannot be known.
 
 Always arrange a durable wake-up (`nextAt`) before committing an action that can reach an external service. On Cloudflare Workers, use one SQLite Durable Object per wallet with one alarm set to the earliest active `nextAt`, and never hold `blockConcurrencyWhile` open across network I/O.
 
@@ -175,11 +175,12 @@ await wallet.swaps.confirmRecovery({
   recoveryId: recovery.id,
   reviewId: recovery.reviewId
 });
+// Confirm within 5 minutes of prepareRecovery, or prepare a new recovery.
 // Continue driving progress with `wallet.swaps.tick()`.
 ```
 
 - Pre-submit local quote expiry on funding marks the swap `expired` (`QUOTE_EXPIRED`) and releases the origin-chain debit reservation.
-- Ambiguous funding or recovery submissions that remain unconfirmed past the post-expiry grace window escalate to `RECONCILIATION_REQUIRED` while staying open and **retaining** the debit reservation until reconciled. After out-of-band verification that nothing was broadcast, call `wallet.swaps.resolveReconciliation({ swapId, txnId, resolution: 'not-broadcast' })` to re-check WaaS under lock and release the reservation.
+- Ambiguous funding or recovery submissions that remain unconfirmed past the post-expiry grace window escalate to `RECONCILIATION_REQUIRED` while staying open and **retaining** the debit reservation until reconciled. After out-of-band verification that nothing was broadcast, call `wallet.swaps.resolveReconciliation({ swapId, txnId, resolution: 'not-broadcast' })` to re-check WaaS under lock: if WaaS still shows no claim after the grace window, the swap expires and releases the reservation; otherwise it settles from WaaS's answer. Before the window ends it throws `RECONCILIATION_REQUIRED`.
 - To pause new swaps on a wallet that already has `swapsCoordinated` active, keep passing `swaps: trails({ ..., enabled: false })` instead of omitting `swaps`.
 
 See [TRAILS-API.md](../TRAILS-API.md) for the complete Trails API reference.
