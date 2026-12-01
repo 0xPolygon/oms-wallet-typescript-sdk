@@ -377,7 +377,7 @@ export interface ConfirmRecoveryInput {
  */
 export interface ResolveSwapReconciliationInput {
   readonly swapId: string;
-  /** Must match the funding or active recovery transaction's WaaS `txnId`. */
+  /** The WaaS `txnId` of the swap's funding, its active recovery, or a retired earlier attempt. */
   readonly txnId: string;
   readonly resolution: 'not-broadcast';
 }
@@ -399,13 +399,17 @@ export interface SwapsFacet {
   confirm(input: ConfirmSwapInput): Promise<SwapView>;
   /** Return the current sanitized view of a swap (expires unconfirmed quotes past deadline). */
   get(swapId: string): Promise<SwapView>;
-  /** Paginated list of persisted swaps owned by this wallet. */
+  /**
+   * Paginated list of persisted swaps owned by this wallet, including swaps created under another
+   * `environment`. Throws `WALLET_NOT_INITIALIZED` until the EVM wallet is restored on this handle.
+   */
   list(options?: ListSwapsOptions): Promise<SwapListPage>;
   /** Advance one due swap if its `nextAt` has elapsed and return its updated view. */
   reconcile(swapId: string): Promise<SwapView>;
   /**
    * Advance one bounded batch of due swaps, reconcile orphaned reservations, and return the
-   * earliest remaining `nextAt` timestamp for host / Durable Object alarm rescheduling.
+   * earliest remaining `nextAt` timestamp for host / Durable Object alarm rescheduling. Throws
+   * `WALLET_NOT_INITIALIZED` until the EVM wallet is restored on this handle.
    */
   tick(options?: TickSwapsOptions): Promise<TickSwapsResult>;
   /** Inspect on-chain intent balances and prepare a separately reviewable recovery plan. */
@@ -415,6 +419,8 @@ export interface SwapsFacet {
   /**
    * Resolve a swap funding or recovery transaction stuck in `unknown` / `RECONCILIATION_REQUIRED`
    * after out-of-band verification, re-checking WaaS status under lock before releasing the chain.
+   * When the swap record already shows that transaction settled (for example refused unsent by
+   * another process), it returns the swap and replaces this wallet store's stale copy.
    */
   resolveReconciliation(input: ResolveSwapReconciliationInput): Promise<SwapView>;
 }
