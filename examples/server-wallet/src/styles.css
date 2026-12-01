@@ -147,6 +147,8 @@ button.link {
   padding: 1px 7px;
   font-weight: 600;
   vertical-align: middle;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .badge.durable {
@@ -532,10 +534,16 @@ input[type='checkbox'] {
   outline: none;
 }
 
+.user-list [data-slot='listbox-item'] > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 [data-slot='listbox-item'] {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   padding: 7px 10px;
   border-radius: var(--oms-radius-button);
   border: 1px solid transparent;
@@ -1442,6 +1450,7 @@ button.caution:active:not(:disabled) {
   margin-top: 4px;
   padding-top: 10px;
   border-top: 1px solid var(--oms-slate-100);
+  border-radius: 0;
   width: 100%;
   text-align: left;
 }
