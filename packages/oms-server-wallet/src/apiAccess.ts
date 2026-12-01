@@ -54,7 +54,6 @@ export class SecretKeyAccess implements ApiAccessSource {
     readonly expiresAt: number;
   };
   private pending?: Promise<ApiAccess>;
-  private projectId?: string;
 
   constructor(
     private readonly secretKey: string,
@@ -69,7 +68,7 @@ export class SecretKeyAccess implements ApiAccessSource {
     if (current && this.now() < current.renewAt) return Promise.resolve(current.access);
     this.pending ??= this.exchange()
       .catch((error: unknown) => {
-        // Only an outage falls back; a refused key or a changed project fails at once.
+        // Only an outage falls back; a refused key fails at once.
         const fallback = this.current;
         const now = this.now();
         if (
@@ -148,13 +147,6 @@ export class SecretKeyAccess implements ApiAccessSource {
         `The secret key is for a ${expectedMode} route, but the OMS API issued a ${parsed.projectMode} token.`,
         503
       );
-    if (this.projectId !== undefined && parsed.projectId !== this.projectId)
-      throw new WalletError(
-        'CONFIGURATION',
-        `The secret key was issued for ${this.projectId}, but the OMS API now names ${parsed.projectId}.`,
-        503
-      );
-    this.projectId = parsed.projectId;
     const lifetime = parsed.expiresIn * 1000;
     const expiresAt = sentAt + lifetime;
     const access = { projectId: parsed.projectId, token: parsed.accessToken };

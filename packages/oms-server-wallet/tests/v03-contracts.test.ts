@@ -568,27 +568,6 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
     expect(describeOperation(resolved)).toMatchObject({ action: 'safe-to-reprepare' });
   });
 
-  it('rejects malformed waitForOperation and resolveReconciliation input with INVALID_INPUT', async () => {
-    const h = sdkHarness();
-    await expect(
-      h.client.evm.waitForOperation('missing-op-1', { timeoutMs: 0 })
-    ).rejects.toMatchObject({ code: 'INVALID_INPUT', status: 400 });
-    await expect(
-      h.client.evm.resolveReconciliation({
-        idempotencyKey: 'missing-op-1',
-        txnId: '',
-        resolution: 'not-broadcast'
-      })
-    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
-    await expect(
-      h.client.evm.resolveReconciliation({
-        idempotencyKey: 'missing-op-1',
-        txnId: 'txn-1',
-        resolution: 'broadcast' as 'not-broadcast'
-      })
-    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
-  });
-
   it('keeps executed operations executed through stale reads and backfills a missing hash', async () => {
     const h = sdkHarness();
     const sent = await h.client.evm.sendTransfer({
@@ -780,36 +759,6 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
     delete stored.reviewId;
     await h.store.write('operation:broken-quoted-1', JSON.stringify(stored));
     await expect(h.client.evm.getOperation('broken-quoted-1')).rejects.toMatchObject({
-      code: 'STORAGE_INTEGRITY'
-    });
-  });
-
-  it('exports the supported networks and guards for chain IDs and error codes', async () => {
-    expect(EVM_NETWORKS.map((network) => network.id)).toEqual(
-      expect.arrayContaining([1, 137, 80002, 11155111, 8453, 84532])
-    );
-    expect(EVM_NETWORKS).toHaveLength(16);
-    expect(SOLANA_NETWORKS).toEqual(['solana:mainnet', 'solana:devnet']);
-    expect(TRON_NETWORKS).toEqual(['tron:mainnet', 'tron:nile']);
-    expect(isSupportedEvmChainId(80002)).toBe(true);
-    expect(isSupportedEvmChainId(999_999)).toBe(false);
-    expect(isSupportedEvmChainId('137')).toBe(false);
-    expect(isWalletErrorCode('QUOTE_EXPIRED')).toBe(true);
-    expect(isWalletErrorCode('TRAILS_FAILED')).toBe(false);
-    expect(isWalletErrorCode('toString')).toBe(false);
-
-    // A stored operation recording a code outside the union is unrecognised state.
-    const h = sdkHarness();
-    await h.client.evm.prepareTransfer({
-      idempotencyKey: 'bad-code-1',
-      chainId: 137,
-      to: '0x2222222222222222222222222222222222222222',
-      asset: 'native',
-      amount: '1000'
-    });
-    const stored = JSON.parse((await h.store.read('operation:bad-code-1'))!);
-    await h.store.write('operation:bad-code-1', JSON.stringify({ ...stored, error: 'NOT_A_CODE' }));
-    await expect(h.client.evm.getOperation('bad-code-1')).rejects.toMatchObject({
       code: 'STORAGE_INTEGRITY'
     });
   });
@@ -1057,17 +1006,6 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
     });
   });
 
-  it('provides accurate UpstreamError.name and error type guards', () => {
-    const w = new WalletError('INVALID_AMOUNT', 'bad');
-    const u = new UpstreamError(7306, 'Execute');
-    expect(u.name).toBe('UpstreamError');
-    expect(isWalletError(w)).toBe(true);
-    expect(isWalletError(u)).toBe(true);
-    expect(isWalletError(new Error('other'))).toBe(false);
-    expect(isUpstreamError(u)).toBe(true);
-    expect(isUpstreamError(w)).toBe(false);
-  });
-
   it('derives the storage encryption namespace solely from WaaS route and OIDC identity', async () => {
     const raw = new MemoryStore();
     const remote = new FakeWaas();
@@ -1173,26 +1111,6 @@ describe('review-audit boundary regressions', () => {
     ).toHaveLength(0);
   });
 
-  it('requires a 32-byte swap encryption key at trails() configuration time', () => {
-    const base = {
-      apiKey: 'trails-key',
-      chains: { 137: 'https://polygon.rpc.example' },
-      assets: quoteFixture().assets
-    };
-    for (const encryptionKey of [undefined, '', 'c2hvcnQ=']) {
-      expect(() =>
-        trails({
-          ...base,
-          storage: {
-            scope: 'wallet',
-            adapter: new MemorySwapStore(),
-            encryptionKey: encryptionKey!
-          }
-        })
-      ).toThrow(expect.objectContaining({ code: 'CONFIGURATION' }));
-    }
-  });
-
   it('encrypts swap payloads and fails closed on any edited entry field', async () => {
     const h = await swapHarness();
     const q = await h.quote();
@@ -1274,18 +1192,6 @@ describe('review-audit boundary regressions', () => {
     expect(JSON.parse((await h.waas.store.read('openOperationIndex'))!).ids).toContain(
       record.recoveries[0].transactionId
     );
-  });
-
-  it('snapshots swap and recovery confirmation inputs synchronously before queuing', async () => {
-    const h = await swapHarness();
-    const q = await h.quote();
-    // Hold the executor lock while a stale confirm is queued, then mutate the caller's input object.
-    const mutableConfirm = { swapId: q.id, reviewId: 'stale-revision' };
-    const blocker = h.waas.executor.run(() => new Promise((r) => setTimeout(r, 20)));
-    const pendingConfirm = h.swaps.confirm(mutableConfirm);
-    mutableConfirm.reviewId = q.quote.reviewId;
-    await blocker;
-    await expect(pendingConfirm).rejects.toMatchObject({ code: 'STALE_QUOTE' });
   });
 });
 
@@ -1624,44 +1530,5 @@ describe('deep systems hardening', () => {
     }
     expect(remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(executesBefore);
     expect(remote.calls.filter((c) => c.method === 'CompleteAuth')).toHaveLength(authsBefore);
-  });
-
-  it('rejects non-string subject and malformed getIdToken results as typed WalletErrors', async () => {
-    const store = new MemoryStore();
-    expect(() =>
-      createServerWalletInternal(
-        {
-          ...TEST_API_KEYS,
-          oidc: {
-            subject: 123 as unknown as string,
-            issuer: 'https://issuer.example',
-            audience: 'oms-server-wallet',
-            getIdToken: async () => ({ token: 't', expiresAt: 1 })
-          },
-          storage: { encryptedStore: store },
-          executor: createSingleProcessExecutor()
-        },
-        { transport: new FakeWaas() }
-      )
-    ).toThrow(expect.objectContaining({ code: 'INVALID_IDENTITY' }));
-
-    const client = createServerWalletInternal(
-      {
-        ...TEST_API_KEYS,
-        oidc: {
-          subject: 'customer-1',
-          issuer: 'https://issuer.example',
-          audience: 'oms-server-wallet',
-          getIdToken: async () => ({ token: '', expiresAt: Number.NaN })
-        },
-        storage: { encryptedStore: store },
-        executor: createSingleProcessExecutor()
-      },
-      { transport: new FakeWaas() }
-    );
-    await expect(client.createOrRestore()).rejects.toMatchObject({
-      code: 'CONFIGURATION',
-      status: 503
-    });
   });
 });

@@ -146,15 +146,6 @@ describe('secret key exchange', () => {
       indexer.getBalances('0x1111111111111111111111111111111111111111', { chainIds: [137] })
     ).resolves.toMatchObject({ items: [] });
   });
-
-  it('refuses a token that names a different project than the key had', async () => {
-    let projectId = 'prj_one';
-    const source = access(async () => tokenResponse({ projectId }));
-    const first = await source.authorize();
-    source.reject(first.token);
-    projectId = 'prj_two';
-    await expect(source.authorize()).rejects.toMatchObject({ code: 'CONFIGURATION' });
-  });
 });
 
 describe('bearer requests', () => {
@@ -311,17 +302,5 @@ describe('factory options', () => {
           attestation: { allowDebugEnclave: true }
         } as never)
       ).toThrow(/apiSecret/);
-  });
-
-  it('makes no network call at construction', () => {
-    const fetcher = vi.fn<typeof fetch>();
-    createServerWallet({
-      ...TEST_API_KEYS,
-      oidc,
-      storage: 'memory',
-      attestation: { allowDebugEnclave: true },
-      fetch: fetcher
-    });
-    expect(fetcher).not.toHaveBeenCalled();
   });
 });

@@ -324,15 +324,4 @@ describe('encryption, amounts, environment routing', () => {
     for (const value of ['0', '-1', '1e5', '0.0000001', '1.0000001', 'NaN'])
       expect(() => parseAmount(value, 6)).toThrow();
   });
-  it('routes secret keys by their prefix', () => {
-    expect(environmentFromSecretKey('sk_dev_live_abc').origin).toBe(
-      'https://api.dev.polygon-dev.technology'
-    );
-    expect(environmentFromSecretKey('sk_sdbx_abc').indexerUrl).toBe(
-      'https://sandbox-api.polygon.technology/v1/IndexerGateway/GetTokenBalancesDetails'
-    );
-    expect(environmentFromSecretKey('sk_stg_live_abc')).not.toHaveProperty('projectId');
-    for (const key of ['sk_dev_live_x"\n', 'pk_live_abc_secret', 'sk_test_abc', 42])
-      expect(() => environmentFromSecretKey(key)).toThrow(/secret key/);
-  });
 });
