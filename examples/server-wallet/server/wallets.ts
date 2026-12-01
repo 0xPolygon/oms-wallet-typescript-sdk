@@ -113,12 +113,26 @@ async function chainOf(body: unknown, response: Response) {
   return family ? (CHAIN_NAMES[family] ?? family) : undefined;
 }
 
-/** Every WaaS and indexer request, with its latency and whether it carried an attestation. */
+/**
+ * Every WaaS and indexer request, with its latency and whether it carried an attestation, and the
+ * secret-key exchange for the API token those requests carry.
+ */
 const tracedFetch: typeof fetch = async (input, init) => {
   const started = performance.now();
   const response = await fetch(input, init);
   const ms = Math.round(performance.now() - started);
   const path = new URL(String(input instanceof Request ? input.url : input)).pathname;
+  if (path.endsWith('/auth/token')) {
+    emit({
+      lane: 'app',
+      kind: 'hook',
+      name: 'Exchanged the secret key for an API token',
+      detail: `(HTTP ${response.status}, ${ms} ms)`,
+      title:
+        'POST /v0.13/auth/token { apiKey, apiSecret } → a short-lived bearer token for WaaS and the indexer, shared by every wallet and renewed before it expires'
+    });
+    return response;
+  }
   const method = path.split('/').pop() ?? path;
   const chain = await chainOf(init?.body, response);
   if (/^\/v1\/Waas(Public)?\//.test(path))
@@ -248,7 +262,8 @@ export async function createWallets(
     .map((value) => value.trim())
     .filter(Boolean);
   const shared = {
-    publishableKey: required('OMS_PUBLISHABLE_KEY'),
+    secretKey: required('OMS_SECRET_KEY'),
+    apiSecret: required('OMS_API_SECRET'),
     oidc: {
       issuer: issuer.issuer,
       audience: issuer.audience,

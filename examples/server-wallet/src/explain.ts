@@ -137,7 +137,8 @@ const oidc = {
 // Durable: encrypted records in your database,
 // one call at a time per user.
 const durable = createServerWalletService({
-  publishableKey,
+  secretKey,
+  apiSecret,
   oidc,
   storage: { adapter: yourStore, encryptionKey },
   executor: createSingleProcessExecutorPool()
@@ -146,7 +147,8 @@ const durable = createServerWalletService({
 // In-memory: no database, no lock.
 // Your app keeps the txnIds it needs.
 const memory = createServerWalletService({
-  publishableKey,
+  secretKey,
+  apiSecret,
   oidc,
   storage: 'memory'
 });
