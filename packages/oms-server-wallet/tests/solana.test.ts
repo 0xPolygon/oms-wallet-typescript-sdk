@@ -6,13 +6,13 @@ import {
   type SolanaTransferInput
 } from '@polygonlabs/oms-server-wallet-sdk';
 
-import { IndexerClient } from '../src/indexer.js';
 import {
   SOLANA_ADDRESS,
   SOLANA_RECIPIENT,
   SOLANA_SIGNATURE,
   TRON_ADDRESS,
-  sdkHarness
+  sdkHarness,
+  testIndexer
 } from './helpers.js';
 
 const usdcDevnet = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
@@ -493,7 +493,7 @@ describe('Solana balances', () => {
   };
   const indexer = (payload: unknown, status = 200) => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify(payload), { status }));
-    return { fetcher, client: new IndexerClient('pk_dev_sdbx_abc_key', fetcher) };
+    return { fetcher, client: testIndexer(fetcher, 'sk_dev_sdbx_abc') };
   };
 
   it('reads SOL with 9 decimals and Token-2022 balances from the Solana gateway', async () => {

@@ -8,10 +8,16 @@ import {
   type TypedDataInput
 } from '@polygonlabs/oms-server-wallet-sdk';
 
-import { IndexerClient } from '../src/indexer.js';
 import { hexToTron, tronToHex } from '../src/internal/protocol/addresses.js';
 import { validateTronTypedData } from '../src/typed-data.js';
-import { SOLANA_ADDRESS, TRON_ADDRESS, TRON_RECIPIENT, TRON_TXID, sdkHarness } from './helpers.js';
+import {
+  SOLANA_ADDRESS,
+  TRON_ADDRESS,
+  TRON_RECIPIENT,
+  TRON_TXID,
+  sdkHarness,
+  testIndexer
+} from './helpers.js';
 
 const usdt = 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf';
 const transfer = {
@@ -519,7 +525,7 @@ describe('Tron balances', () => {
   };
   const indexer = (payload: unknown) => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify(payload), { status: 200 }));
-    return { fetcher, client: new IndexerClient('pk_sdbx_abc_key', fetcher) };
+    return { fetcher, client: testIndexer(fetcher, 'sk_sdbx_abc') };
   };
 
   it('reads TRX with 6 decimals and TRC-20 balances from the Tron gateway', async () => {

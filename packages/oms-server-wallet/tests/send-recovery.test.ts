@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { UpstreamError } from '@polygonlabs/oms-server-wallet-sdk';
 
 import { createServerWalletInternal } from '../src/wallet.js';
-import { TEST_PUBLISHABLE_KEY, sdkHarness } from './helpers.js';
+import { TEST_API_KEYS, sdkHarness } from './helpers.js';
 
 const transfer = {
   chainId: 137 as const,
@@ -79,7 +79,7 @@ describe('waitForTransaction', () => {
     // A fresh in-memory handle that never restored: the read binds existing wallets first.
     const other = createServerWalletInternal(
       {
-        publishableKey: TEST_PUBLISHABLE_KEY,
+        ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
           issuer: 'https://issuer.example',

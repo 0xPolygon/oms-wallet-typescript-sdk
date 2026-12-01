@@ -17,6 +17,11 @@ import {
 /** Persisted under the `wallet` key. Holds one wallet per network family and active coordination state. */
 export interface State {
   version: 2;
+  /**
+   * The OMS project the wallet's credential and wallets belong to, recorded from the first API
+   * token. A secret key for another project is refused instead of using this state.
+   */
+  projectId?: string;
   wallets: Partial<Record<NetworkFamily, RemoteWallet>>;
   credential?: Credential;
   disabled: boolean;
@@ -45,6 +50,10 @@ const credentialSchema = z.object({
 
 const stateSchema = z.strictObject({
   version: z.literal(2),
+  projectId: z
+    .string()
+    .regex(/^prj_[A-Za-z0-9]+$/)
+    .optional(),
   wallets: z.object({
     evm: storedWallet('evm').optional(),
     solana: storedWallet('solana').optional(),

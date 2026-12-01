@@ -164,7 +164,14 @@ export interface SigningOptions {
 
 /** Options for `createServerWallet`. */
 export type ServerWalletOptions = {
-  readonly publishableKey: string;
+  /**
+   * OMS secret API key ID (`sk_live_…`, `sk_sdbx_…`, or `sk_<stage>_<mode>_…` outside production).
+   * Its prefix selects the API host and enclave measurements; the project comes from the token
+   * the SDK exchanges it for. Keep it server-side.
+   */
+  readonly secretKey: string;
+  /** The secret shown once when the key was created. Never log it or send it to a browser. */
+  readonly apiSecret: string;
   /**
    * OIDC identity. `sessionLifetimeSeconds` defaults to 21,600 (6 hours) for durable storage and
    * 3,600 (1 hour) for `storage: 'memory'`.
@@ -195,7 +202,14 @@ export type ServerWalletOptions = {
 
 /** Options for `createServerWalletService`. */
 export type ServerWalletServiceOptions = {
-  readonly publishableKey: string;
+  /**
+   * OMS secret API key ID (`sk_live_…`, `sk_sdbx_…`, or `sk_<stage>_<mode>_…` outside production).
+   * Its prefix selects the API host and enclave measurements; the project comes from the token
+   * the SDK exchanges it for. Keep it server-side.
+   */
+  readonly secretKey: string;
+  /** The secret shown once when the key was created. Never log it or send it to a browser. */
+  readonly apiSecret: string;
   /**
    * OIDC configuration (`getIdToken(subject)` must mint a fresh ID token on every call).
    * `sessionLifetimeSeconds` defaults to 21,600 (6 hours) for durable storage and 3,600 (1 hour)

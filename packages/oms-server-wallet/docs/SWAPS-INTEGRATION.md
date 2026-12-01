@@ -20,7 +20,8 @@ declare const stateStore: StateStore;
 declare const swapStore: SwapStore;
 
 const wallet = createServerWallet({
-  publishableKey: env.OMS_PUBLISHABLE_KEY,
+  secretKey: env.OMS_SECRET_KEY,
+  apiSecret: env.OMS_API_SECRET,
   oidc: { issuer, audience, subject, getIdToken },
   storage: { adapter: stateStore, encryptionKey: env.ENCRYPTION_KEY },
   executor: createSingleProcessExecutor(),
@@ -56,7 +57,8 @@ declare const stateStorage: NamespacedStateStore;
 declare const swapStorage: NamespacedSwapStore;
 
 const wallets = createServerWalletService({
-  publishableKey: process.env.OMS_PUBLISHABLE_KEY!,
+  secretKey: process.env.OMS_SECRET_KEY!,
+  apiSecret: process.env.OMS_API_SECRET!,
   oidc: { issuer, audience, getIdToken },
   storage: { adapter: stateStorage, encryptionKey: process.env.ENCRYPTION_KEY! },
   executor: createSingleProcessExecutorPool(),

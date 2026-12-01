@@ -75,20 +75,19 @@ export function createSingleProcessExecutorPool(): ExecutorProvider {
 
 /**
  * Compute the canonical storage namespace and AES-GCM encryption context from the routed WaaS API
- * origin, project ID, and OIDC identity. A trailing slash on the issuer is ignored, as when
- * WaaS-authenticated identities are compared, so one identity always maps to one namespace,
- * executor and set of swap reservations.
+ * origin (which names the stage and mode) and the OIDC identity. A trailing slash on the issuer is
+ * ignored, as when WaaS-authenticated identities are compared, so one identity always maps to one
+ * namespace, executor and set of swap reservations. The project is not part of it: it is known only
+ * once the secret key is exchanged, so wallet state records it and refuses a key for another one.
  */
 export function computeIdentityNamespace(params: {
   waasOrigin: string;
-  projectId: string;
   issuer: string;
   audience: string;
   subject: string;
 }): string {
   return JSON.stringify([
     params.waasOrigin,
-    params.projectId,
     params.issuer.replace(/\/$/, ''),
     params.audience,
     params.subject

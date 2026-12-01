@@ -27,6 +27,15 @@ Both modes have the same wallet API: transfers, contract calls, signing, waits, 
 npm install @polygonlabs/oms-server-wallet-sdk@0.3.0
 ```
 
+## API keys
+
+The SDK authenticates with a project **secret key**: `secretKey` is the key ID (`sk_live_…` or `sk_sdbx_…`, `sk_<stage>_<mode>_…` outside production) and `apiSecret` is the secret shown once when the key was created. Keep both on the server.
+
+- The key's prefix selects the API host and the enclave measurements, so construction makes no network call.
+- On first use the SDK exchanges the key at `POST /v0.13/auth/token` for a short-lived bearer token, shares it across every wallet a factory makes, and renews it before it expires. The token names the project; the SDK signs requests for that project.
+- Durable wallet state records its project the first time it is used and refuses a secret key for another project with `CONFIGURATION`. Give each project its own storage.
+- Rotating the secret key, or using another key of the same project, keeps every wallet and record.
+
 ## Quick start (single-identity wallet)
 
 Use `createServerWallet` when each runtime instance owns one identity (such as one Cloudflare Durable Object per wallet):
@@ -43,7 +52,8 @@ import {
 declare const persistence: StateStore;
 
 const wallet = createServerWallet({
-  publishableKey: process.env.OMS_PUBLISHABLE_KEY!,
+  secretKey: process.env.OMS_SECRET_KEY!,
+  apiSecret: process.env.OMS_API_SECRET!,
   oidc: {
     issuer: process.env.OIDC_ISSUER!,
     audience: process.env.OIDC_AUDIENCE!,
@@ -105,7 +115,8 @@ import {
 declare const storage: NamespacedStateStore;
 
 const wallets = createServerWalletService({
-  publishableKey: process.env.OMS_PUBLISHABLE_KEY!,
+  secretKey: process.env.OMS_SECRET_KEY!,
+  apiSecret: process.env.OMS_API_SECRET!,
   oidc: {
     issuer: process.env.OIDC_ISSUER!,
     audience: process.env.OIDC_AUDIENCE!,
@@ -129,8 +140,8 @@ const wallet = wallets.forSubject(authenticatedUserId);
 
 Every WaaS response is verified against AWS Nitro attestation (root certificate, COSE signature, PCR0 allowlist, freshness, nonce, and request/response body binding). There is no skip-attestation switch.
 
-- **Staging & production keys (`pk_live_*`, `pk_sdbx_*`, `pk_stg_*`)**: default to the SDK's stage-pinned PCR0 measurements. Passing `attestation: { trustedPcr0s }` **replaces** those defaults (empty or malformed lists fail closed). All-zero debug PCR0s are unconditionally rejected.
-- **Local & dev keys (`pk_dev_*`, `pk_local_*`)**: require explicit `attestation: { allowDebugEnclave: true }` to accept an all-zero debug enclave measurement, or explicit non-debug `trustedPcr0s`.
+- **Staging & production keys (`sk_live_*`, `sk_sdbx_*`, `sk_stg_*`)**: default to the SDK's stage-pinned PCR0 measurements. Passing `attestation: { trustedPcr0s }` **replaces** those defaults (empty or malformed lists fail closed). All-zero debug PCR0s are unconditionally rejected.
+- **Local & dev keys (`sk_dev_*`, `sk_local_*`)**: require explicit `attestation: { allowDebugEnclave: true }` to accept an all-zero debug enclave measurement, or explicit non-debug `trustedPcr0s`.
 
 ## Approval modes & `reviewId`
 
@@ -265,7 +276,8 @@ import { trails, type SwapStore } from '@polygonlabs/oms-server-wallet-sdk/trail
 declare const swapStore: SwapStore;
 
 const wallet = createServerWallet({
-  publishableKey: process.env.OMS_PUBLISHABLE_KEY!,
+  secretKey: process.env.OMS_SECRET_KEY!,
+  apiSecret: process.env.OMS_API_SECRET!,
   oidc: { issuer, audience, subject, getIdToken },
   storage: { adapter: persistence, encryptionKey: process.env.ENCRYPTION_KEY! },
   executor: createSingleProcessExecutor(),
@@ -304,7 +316,8 @@ Pass `storage: 'memory'` (and omit `executor`) to `createServerWallet` or `creat
 import { createServerWallet } from '@polygonlabs/oms-server-wallet-sdk';
 
 const wallet = createServerWallet({
-  publishableKey,
+  secretKey,
+  apiSecret,
   oidc: { issuer, audience, subject, getIdToken }, // sessionLifetimeSeconds defaults to 3600
   storage: 'memory',
   approval: 'allow-immediate'
@@ -334,7 +347,8 @@ For many users, `createServerWalletService({ ..., storage: 'memory' })` keeps on
 
 ```ts
 const wallets = createServerWalletService({
-  publishableKey,
+  secretKey,
+  apiSecret,
   oidc: { issuer, audience, getIdToken: (subject) => issueIdToken(subject) },
   storage: 'memory',
   approval: 'allow-immediate',
@@ -355,7 +369,7 @@ Every error the SDK raises is a `WalletError` with a stable `code`, a safe `mess
 - `StateStore.write` / `NamespacedStateStore.write` must complete durable persistence before resolving.
 - `ExclusiveExecutor.run` must hold exclusive ownership for the entire async task, including remote I/O. `createSingleProcessExecutor` / `createSingleProcessExecutorPool` are sufficient only within one Node process or a single per-wallet Durable Object. Construct one wallet (and executor) per Durable Object instance — never a fresh `createSingleProcessExecutor()` per HTTP request — and never call back into the wallet from `getIdToken`, store adapters, or custom `fetch` hooks (which would deadlock the executor).
 - Once swaps are enabled and confirmed on a wallet, keep `swaps: trails({ ..., enabled: false })` if you later pause new swaps rather than removing `swaps` entirely, so existing reservations stay coordinated.
-- The SDK computes the canonical namespace (`JSON.stringify([waasOrigin, projectId, issuer, audience, subject])`) from the routed **WaaS API origin**, ignoring a trailing slash on the issuer, and binds AES-256-GCM AAD to it. Unrecognized or corrupted state fails closed with `STORAGE_INTEGRITY`.
+- The SDK computes the canonical namespace (`JSON.stringify([waasOrigin, issuer, audience, subject])`) from the **WaaS API origin** the secret key routes to (which names the stage and mode), ignoring a trailing slash on the issuer, and binds AES-256-GCM AAD to it. The project is not part of it, so key rotation keeps every record; the stored state records the project instead and refuses another one. Unrecognized or corrupted state fails closed with `STORAGE_INTEGRITY`.
 - Restoring a database backup after newer nonces or submissions have been sent requires upstream reconciliation — a backup alone is not a safe rollback.
 
 ### Distributed executors

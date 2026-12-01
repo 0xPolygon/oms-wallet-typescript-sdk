@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createServerWalletServiceInternal } from '../src/wallet.js';
-import { FakeWaas, TEST_PUBLISHABLE_KEY } from './helpers.js';
+import { FakeWaas, TEST_API_KEYS } from './helpers.js';
 
 /** A FakeWaas that signs each ID token in as the subject encoded in it. */
 function multiUserWaas() {
@@ -28,7 +28,7 @@ const service = (
 ) =>
   createServerWalletServiceInternal(
     {
-      publishableKey: TEST_PUBLISHABLE_KEY,
+      ...TEST_API_KEYS,
       oidc: {
         issuer: 'https://issuer.example',
         audience: 'oms-server-wallet',
@@ -117,7 +117,7 @@ describe('createServerWalletService({ storage: "memory" })', () => {
     expect(() =>
       createServerWalletServiceInternal(
         {
-          publishableKey: TEST_PUBLISHABLE_KEY,
+          ...TEST_API_KEYS,
           oidc: {
             issuer: 'https://issuer.example',
             audience: 'oms-server-wallet',
@@ -132,7 +132,7 @@ describe('createServerWalletService({ storage: "memory" })', () => {
     expect(() =>
       createServerWalletServiceInternal(
         {
-          publishableKey: TEST_PUBLISHABLE_KEY,
+          ...TEST_API_KEYS,
           oidc: {
             issuer: 'https://issuer.example',
             audience: 'oms-server-wallet',

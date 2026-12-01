@@ -74,7 +74,8 @@ Options for `createServerWallet`.
 
 ```typescript
 export type ServerWalletOptions = {
-    readonly publishableKey: string;
+    readonly secretKey: string;
+    readonly apiSecret: string;
     readonly oidc: WalletOidcOptions;
     readonly approval?: ApprovalMode;
     readonly swaps?: SwapsConfig<"wallet", unknown>;
@@ -126,7 +127,8 @@ Options for `createServerWalletService`.
 
 ```typescript
 export type ServerWalletServiceOptions = {
-    readonly publishableKey: string;
+    readonly secretKey: string;
+    readonly apiSecret: string;
     readonly oidc: ServiceOidcOptions;
     readonly approval?: ApprovalMode;
     readonly swaps?: SwapsConfig<"service", unknown>;

@@ -34,7 +34,8 @@ await writeFile(
     `ENCRYPTION_KEY=${randomBytes(32).toString('base64')}`,
     'OIDC_ISSUER=https://wallet-api.example.com',
     'OIDC_AUDIENCE=replace-with-your-registered-audience',
-    'OMS_PUBLISHABLE_KEY=replace-with-your-project-key',
+    'OMS_SECRET_KEY=replace-with-your-project-secret-key-id',
+    'OMS_API_SECRET=replace-with-the-secret-shown-at-key-creation',
     'DATABASE_PATH=.data/wallets.sqlite',
     ''
   ].join('\n'),
@@ -139,7 +140,8 @@ const storage: NamespacedStateStore = {
 };
 
 export const wallets = createServerWalletService({
-  publishableKey: required('OMS_PUBLISHABLE_KEY'),
+  secretKey: required('OMS_SECRET_KEY'),
+  apiSecret: required('OMS_API_SECRET'),
   oidc: {
     issuer,
     audience,
@@ -156,7 +158,7 @@ export const wallets = createServerWalletService({
 });
 ```
 
-The SDK automatically computes the canonical storage namespace (`[waasOrigin, projectId, issuer, audience, subject]`), encrypts every record with AES-256-GCM bound to that namespace and key, advances monotonic nonces before dispatch, and verifies AWS Nitro attestation on every WaaS response.
+The SDK automatically computes the canonical storage namespace (`[waasOrigin, issuer, audience, subject]`; the stored state records the project and refuses a secret key for another one), encrypts every record with AES-256-GCM bound to that namespace and key, advances monotonic nonces before dispatch, and verifies AWS Nitro attestation on every WaaS response.
 
 ### Stateless workers: `storage: 'memory'`
 
@@ -168,7 +170,8 @@ import { createServerWallet } from '@polygonlabs/oms-server-wallet-sdk';
 
 export async function signChallenge(subject: string, message: string) {
   const wallet = createServerWallet({
-    publishableKey: required('OMS_PUBLISHABLE_KEY'),
+    secretKey: required('OMS_SECRET_KEY'),
+  apiSecret: required('OMS_API_SECRET'),
     oidc: { issuer, audience, subject, getIdToken: () => issueIdToken(subject) },
     storage: 'memory'
   });

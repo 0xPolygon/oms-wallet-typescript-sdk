@@ -144,7 +144,7 @@ const nsSwapStore: NamespacedSwapStore = {
   list: async () => []
 };
 
-const key = 'pk_live_consumer_secret';
+const keys = { secretKey: 'sk_live_consumer', apiSecret: 'consumer-secret' } as const;
 const encryptionKey = btoa('k'.repeat(32));
 const oidc = {
   issuer: 'https://issuer.example',
@@ -169,7 +169,7 @@ const serviceSwaps = trails({
 
 // 1. Two-phase without swaps: neither send* nor swaps exist
 const wTwoPhase = createServerWallet({
-  publishableKey: key,
+  ...keys,
   oidc,
   storage: { adapter: state, encryptionKey },
   executor: createSingleProcessExecutor()
@@ -181,7 +181,7 @@ void wTwoPhase.swaps;
 
 // 2. Two-phase WITH swaps: swaps exists, send* STILL omitted
 const wTwoPhaseSwaps = createServerWallet({
-  publishableKey: key,
+  ...keys,
   oidc,
   storage: { adapter: state, encryptionKey },
   executor: createSingleProcessExecutor(),
@@ -193,7 +193,7 @@ void wTwoPhaseSwaps.evm.sendTransfer;
 
 // 3. Immediate without swaps: send* exists, swaps STILL omitted
 const wImmediate = createServerWallet({
-  publishableKey: key,
+  ...keys,
   oidc,
   storage: { adapter: state, encryptionKey },
   executor: createSingleProcessExecutor(),
@@ -205,7 +205,7 @@ void wImmediate.swaps;
 
 // 4. Immediate WITH swaps: both exist (via service)
 const svcImmediateSwaps = createServerWalletService({
-  publishableKey: key,
+  ...keys,
   oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken },
   storage: { adapter: nsState, encryptionKey },
   executor: createSingleProcessExecutorPool(),
@@ -218,19 +218,19 @@ void wSvc.swaps.list;
 
 // Scope mismatch is a compile-time error:
 // @ts-expect-error service-scoped trails cannot be passed to createServerWallet
-createServerWallet({ publishableKey: key, oidc, storage: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor(), swaps: serviceSwaps });
+createServerWallet({ ...keys, oidc, storage: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor(), swaps: serviceSwaps });
 // @ts-expect-error wallet-scoped trails cannot be passed to createServerWalletService
-createServerWalletService({ publishableKey: key, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: { adapter: nsState, encryptionKey }, executor: createSingleProcessExecutorPool(), swaps: walletSwaps });
+createServerWalletService({ ...keys, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: { adapter: nsState, encryptionKey }, executor: createSingleProcessExecutorPool(), swaps: walletSwaps });
 
 // Callers cannot claim capabilities via options annotations or generic arguments without enabling them:
 // @ts-expect-error cannot claim allow-immediate without passing approval: 'allow-immediate'
-createServerWallet<'allow-immediate'>({ publishableKey: key, oidc, storage: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor() });
+createServerWallet<'allow-immediate'>({ ...keys, oidc, storage: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor() });
 // @ts-expect-error cannot claim swaps facet without passing swaps: trails(...)
-createServerWallet<typeof walletSwaps>({ publishableKey: key, oidc, storage: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor() });
+createServerWallet<typeof walletSwaps>({ ...keys, oidc, storage: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor() });
 // @ts-expect-error cannot claim allow-immediate on service without passing approval: 'allow-immediate'
-createServerWalletService<'allow-immediate'>({ publishableKey: key, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: { adapter: nsState, encryptionKey }, executor: createSingleProcessExecutorPool() });
+createServerWalletService<'allow-immediate'>({ ...keys, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: { adapter: nsState, encryptionKey }, executor: createSingleProcessExecutorPool() });
 // @ts-expect-error cannot claim swaps facet on service without passing swaps: trails(...)
-createServerWalletService<typeof serviceSwaps>({ publishableKey: key, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: { adapter: nsState, encryptionKey }, executor: createSingleProcessExecutorPool() });
+createServerWalletService<typeof serviceSwaps>({ ...keys, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: { adapter: nsState, encryptionKey }, executor: createSingleProcessExecutorPool() });
 
 // Typed ABI checks on prepareCall / sendCall:
 const erc20 = [{ type: 'function', name: 'transfer', inputs: [{ name: 'to', type: 'address' }, { name: 'amount', type: 'uint256' }], outputs: [{ type: 'bool' }], stateMutability: 'nonpayable' }] as const;
@@ -263,34 +263,34 @@ void waitOutcome;
 
 // In-memory handles (storage: 'memory'): the same wallet API, no executor, no disable(), and
 // not substitutable for a durable ServerWallet.
-const mem = createServerWallet({ publishableKey: key, oidc, storage: 'memory' });
+const mem = createServerWallet({ ...keys, oidc, storage: 'memory' });
 void mem.evm.signMessage({ idempotencyKey: 'consumer-mem-sign', chainId: 80002, message: 'hi' });
 void mem.evm.prepareTransfer({ idempotencyKey: 'consumer-mem-1', chainId: 80002, to: '0x2222222222222222222222222222222222222222', asset: 'native', amount: '1' });
 // @ts-expect-error two-phase in-memory handles have no send*
 void mem.evm.sendTransfer;
-const memImmediate = createServerWallet({ publishableKey: key, oidc, storage: 'memory', approval: 'allow-immediate', swaps: walletSwaps });
+const memImmediate = createServerWallet({ ...keys, oidc, storage: 'memory', approval: 'allow-immediate', swaps: walletSwaps });
 void memImmediate.evm.sendTransfer({ idempotencyKey: 'consumer-mem-2', chainId: 80002, to: '0x2222222222222222222222222222222222222222', asset: 'native', amount: '1', onPrepared: async (op) => void op.quote.txnId });
 void memImmediate.swaps.tick;
 void memImmediate.evm.waitForTransaction({ txnId: 'txn_1', expiresAt: new Date().toISOString() }, { timeoutMs: 1000 });
-const memService = createServerWalletService({ publishableKey: key, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: 'memory', approval: 'allow-immediate', swaps: serviceSwaps, cache: { maxHandles: 100 } });
+const memService = createServerWalletService({ ...keys, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: 'memory', approval: 'allow-immediate', swaps: serviceSwaps, cache: { maxHandles: 100 } });
 void memService.forSubject('alice').evm.sendTransfer;
 void memService.forSubject('alice').swaps.tick;
 // @ts-expect-error the service owns its handles' lifetime
 void memService.forSubject('alice').close;
 // @ts-expect-error wallet-scoped trails cannot be passed to the in-memory service
-createServerWalletService({ publishableKey: key, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: 'memory', swaps: walletSwaps });
+createServerWalletService({ ...keys, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: 'memory', swaps: walletSwaps });
 // @ts-expect-error an in-memory handle is not a durable ServerWallet
 const asDurable: ServerWallet = mem;
 // @ts-expect-error in-memory handles have no disable()
 void mem.disable;
 // @ts-expect-error storage: 'memory' takes no executor
-createServerWallet({ publishableKey: key, oidc, storage: 'memory', executor: createSingleProcessExecutor() });
+createServerWallet({ ...keys, oidc, storage: 'memory', executor: createSingleProcessExecutor() });
 // @ts-expect-error storage is required (no implicit memory default)
-createServerWallet({ publishableKey: key, oidc });
+createServerWallet({ ...keys, oidc });
 // @ts-expect-error storage: 'memory' service takes no executor
-createServerWalletService({ publishableKey: key, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: 'memory', executor: createSingleProcessExecutorPool() });
+createServerWalletService({ ...keys, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: 'memory', executor: createSingleProcessExecutorPool() });
 // @ts-expect-error durable service takes no cache
-createServerWalletService({ publishableKey: key, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: { adapter: nsState, encryptionKey }, executor: createSingleProcessExecutorPool(), cache: { maxHandles: 10 } });
+createServerWalletService({ ...keys, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: { adapter: nsState, encryptionKey }, executor: createSingleProcessExecutorPool(), cache: { maxHandles: 10 } });
 void asDurable;
 
 // Wallet creation and selection: explicit create() on in-memory handles, wallets option, listWallets.
@@ -312,14 +312,14 @@ void wImmediate.tron.signTypedData;
 // @ts-expect-error signTypedData needs signing.authorizeTypedData
 void mem.evm.signTypedData;
 const signing = { authorizeTypedData: (request: TypedDataSigningRequest) => request.family === 'evm' };
-const wSigning = createServerWallet({ publishableKey: key, oidc, storage: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor(), signing });
+const wSigning = createServerWallet({ ...keys, oidc, storage: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor(), signing });
 void wSigning.evm.signTypedData;
 void wSigning.tron.signTypedData;
 // @ts-expect-error signing does not enable immediate send
 void wSigning.evm.sendTransfer;
-const svcSigning = createServerWalletService({ publishableKey: key, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: { adapter: nsState, encryptionKey }, executor: createSingleProcessExecutorPool(), signing });
+const svcSigning = createServerWalletService({ ...keys, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: { adapter: nsState, encryptionKey }, executor: createSingleProcessExecutorPool(), signing });
 void svcSigning.forSubject('alice').evm.signTypedData;
-const memSigning = createServerWallet({ publishableKey: key, oidc, storage: 'memory', signing });
+const memSigning = createServerWallet({ ...keys, oidc, storage: 'memory', signing });
 void memSigning.tron.signTypedData;
 // A wallet with signing still satisfies the plain ServerWallet type.
 const plain: ServerWallet = wSigning;
@@ -327,23 +327,25 @@ void plain;
 
 // Unknown option keys are compile errors even though the factories infer their options.
 // @ts-expect-error misspelled approval
-createServerWallet({ publishableKey: key, oidc, storage: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor(), aproval: 'allow-immediate' });
+createServerWallet({ ...keys, oidc, storage: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor(), aproval: 'allow-immediate' });
 // @ts-expect-error misspelled approval on storage: 'memory'
-createServerWallet({ publishableKey: key, oidc, storage: 'memory', aproval: 'allow-immediate' });
+createServerWallet({ ...keys, oidc, storage: 'memory', aproval: 'allow-immediate' });
 // @ts-expect-error store was renamed to storage
-createServerWallet({ publishableKey: key, oidc, store: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor() });
+createServerWallet({ ...keys, oidc, store: { adapter: state, encryptionKey }, executor: createSingleProcessExecutor() });
+// @ts-expect-error apiSecret is required
+createServerWallet({ secretKey: keys.secretKey, oidc, storage: 'memory' });
 // @ts-expect-error server wallets do not take an HTTP origin
-createServerWallet({ publishableKey: key, origin: 'https://app.example', oidc, storage: 'memory' });
+createServerWallet({ ...keys, origin: 'https://app.example', oidc, storage: 'memory' });
 // ...and one level down, in oidc, cache, attestation and storage:
 // @ts-expect-error misspelled sessionLifetimeSeconds
-createServerWallet({ publishableKey: key, oidc: { ...oidc, sessionLifeTimeSeconds: 60 }, storage: 'memory' });
+createServerWallet({ ...keys, oidc: { ...oidc, sessionLifeTimeSeconds: 60 }, storage: 'memory' });
 // @ts-expect-error misspelled trustedPcr0s
-createServerWallet({ publishableKey: key, oidc, storage: 'memory', attestation: { trustedPcr0: ['00'] } });
+createServerWallet({ ...keys, oidc, storage: 'memory', attestation: { trustedPcr0: ['00'] } });
 // @ts-expect-error misspelled encryptionKey
-createServerWallet({ publishableKey: key, oidc, storage: { adapter: state, encryptionkey: encryptionKey }, executor: createSingleProcessExecutor() });
+createServerWallet({ ...keys, oidc, storage: { adapter: state, encryptionkey: encryptionKey }, executor: createSingleProcessExecutor() });
 // @ts-expect-error misspelled idleTimeoutMs
-createServerWalletService({ publishableKey: key, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: 'memory', cache: { idleTimeOutMs: 5 } });
-void createServerWalletService({ publishableKey: key, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken, sessionLifetimeSeconds: 60 }, storage: 'memory', cache: { maxHandles: 5, idleTimeoutMs: 5 }, attestation: { allowDebugEnclave: true } }).forSubject('x').restore;
+createServerWalletService({ ...keys, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken }, storage: 'memory', cache: { idleTimeOutMs: 5 } });
+void createServerWalletService({ ...keys, oidc: { issuer: oidc.issuer, audience: oidc.audience, getIdToken: oidc.getIdToken, sessionLifetimeSeconds: 60 }, storage: 'memory', cache: { maxHandles: 5, idleTimeoutMs: 5 }, attestation: { allowDebugEnclave: true } }).forSubject('x').restore;
 
 // Tron transfers and calls mirror EVM: prepareTransfer / prepareCall, with maxQuotedFee.
 void wImmediate.tron.sendTransfer({ idempotencyKey: 'consumer-trc20', network: 'tron:nile', to: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', asset: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', amount: '1', maxQuotedFee: '1000000' });
@@ -427,7 +429,7 @@ const swapMem = () => {
     list: async () => [...m.values()]
   };
 };
-const key = 'pk_live_smoke_secret';
+const keys = { secretKey: 'sk_live_smoke', apiSecret: 'smoke-secret' };
 const encryptionKey = btoa('k'.repeat(32));
 const swaps = trails({
   apiKey: 'trails-key',
@@ -437,7 +439,7 @@ const swaps = trails({
   environment: 'smoke'
 });
 const wallet = createServerWallet({
-  publishableKey: key,
+  ...keys,
   oidc: { issuer: 'https://issuer.example', audience: 'oms', subject: 'smoke-1', getIdToken: async () => ({ token: 't', expiresAt: 1 }) },
   storage: { adapter: mem(), encryptionKey },
   executor: createSingleProcessExecutor(),
@@ -449,7 +451,7 @@ assert.deepEqual((await wallet.swaps.list()).items, []);
 // Forged/cloned handle fails closed
 assert.throws(
   () => createServerWallet({
-    publishableKey: key,
+    ...keys,
     oidc: { issuer: 'https://issuer.example', audience: 'oms', subject: 'smoke-2', getIdToken: async () => ({ token: 't', expiresAt: 1 }) },
     storage: { adapter: mem(), encryptionKey },
     executor: createSingleProcessExecutor(),
@@ -458,7 +460,7 @@ assert.throws(
   (err) => isWalletError(err) && err.code === 'CONFIGURATION'
 );
 const inMemory = createServerWallet({
-  publishableKey: key,
+  ...keys,
   oidc: { issuer: 'https://issuer.example', audience: 'oms', subject: 'smoke-3', getIdToken: async () => ({ token: 't', expiresAt: 1 }) },
   storage: 'memory'
 });
@@ -469,7 +471,7 @@ await inMemory.close();
 await assert.rejects(inMemory.inspect(), (err) => isWalletError(err) && err.code === 'WALLET_CLOSED');
 assert.throws(
   () => createServerWallet({
-    publishableKey: key,
+    ...keys,
     oidc: { issuer: 'https://issuer.example', audience: 'oms', subject: 'smoke-4', getIdToken: async () => ({ token: 't', expiresAt: 1 }) },
     storage: 'memory',
     executor: createSingleProcessExecutor()

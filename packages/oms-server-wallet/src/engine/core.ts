@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import type { ApiAccess } from '../apiAccess.js';
 import type { CoordinatorGate } from '../internal/swapsBridge.js';
 import type { NetworkFamily, RemoteWallet } from '../protocol.js';
 import type { TransactionStatus } from '../settlement.js';
@@ -324,11 +325,14 @@ export class EngineCore {
       await beforeSubmit();
       await this.assertSubmittable(state, op);
     }
+    // API access is settled before the journal, so a token outage leaves the operation unsent.
+    const access = await this.config.transport.authorize();
+    this.assertProject(state, access);
     op.status = 'submitting';
     op.submitted = true;
     await this.writeOperation(op);
     try {
-      const result = parseWaas(schema, await this.call(state, 'Execute', params));
+      const result = parseWaas(schema, await this.call(state, 'Execute', params, access));
       op.status = result.status === 'quoted' ? 'unknown' : result.status;
       if (result.txnHash) op.txnHash = result.txnHash;
     } catch (error) {
@@ -376,15 +380,29 @@ export class EngineCore {
     };
   }
 
+  /** Stored state is used only with a secret key of the project it was recorded under. */
+  private assertProject(state: State, access: ApiAccess): void {
+    if (state.projectId !== undefined && state.projectId !== access.projectId)
+      throw new WalletError(
+        'CONFIGURATION',
+        `This wallet's stored state belongs to ${state.projectId}, but the secret key is for ${access.projectId}. Give each project its own storage.`,
+        503
+      );
+  }
+
   private async call(
     state: State,
     method: string,
-    params: Record<string, unknown>
+    params: Record<string, unknown>,
+    authorized?: ApiAccess
   ): Promise<unknown> {
     if (!state.credential) throw new WalletError('NO_CREDENTIAL', 'Credential unavailable.');
+    const access = authorized ?? (await this.config.transport.authorize());
+    this.assertProject(state, access);
+    state.projectId = access.projectId;
     state.credential.nonce = nextWalletNonce(BigInt(state.credential.nonce), this.now()).toString();
     await this.save(state);
-    return this.config.transport.request(method, params, state.credential);
+    return this.config.transport.request(method, params, state.credential, access);
   }
 
   async activeCall(
