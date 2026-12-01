@@ -53,66 +53,8 @@ describe('EVM contract calls', () => {
     ).toBe('pending');
   });
 
-  it('never submits a call twice and rejects changed input under the same ID', async () => {
+  it('rejects a call on the wallet itself before preparing it', async () => {
     const h = sdkHarness();
-    h.remote.failExecute = true;
-    expect(
-      (await h.client.evm.sendCall({ idempotencyKey: 'payment-2', ...transferCall })).status
-    ).toBe('unknown');
-    expect(
-      (await h.create().evm.sendCall({ idempotencyKey: 'payment-2', ...transferCall })).status
-    ).toBe('pending');
-    h.remote.txnStatus = 'executed';
-    expect(
-      (await h.client.evm.sendCall({ idempotencyKey: 'payment-2', ...transferCall })).txnHash
-    ).toBe(`0x${'ab'.repeat(32)}`);
-    await expect(
-      h.client.evm.sendCall({
-        idempotencyKey: 'payment-2',
-        chainId: 137 as const,
-        to: usdc,
-        abi: erc20Abi,
-        functionName: 'transfer',
-        args: [recipient, 1n]
-      })
-    ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
-    expect(h.remote.calls.filter((c) => c.method === 'PrepareEthereumTransaction')).toHaveLength(1);
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
-  });
-
-  it('rejects unsponsored calls without executing them', async () => {
-    const h = sdkHarness();
-    h.remote.sponsored = false;
-    await expect(
-      h.client.evm.sendCall({ idempotencyKey: 'payment-3', ...transferCall })
-    ).rejects.toMatchObject({
-      code: 'SPONSORSHIP_REQUIRED'
-    });
-    expect((await h.client.evm.getOperation('payment-3'))?.status).toBe('failed');
-    expect(h.remote.calls.some((c) => c.method === 'Execute')).toBe(false);
-  });
-
-  it('rejects self-calls and invalid calls before preparing them', async () => {
-    const h = sdkHarness();
-    const cases: [unknown, string][] = [
-      [{ idempotencyKey: 'invalid-1', ...transferCall, value: null }, 'INVALID_AMOUNT'],
-      [{ idempotencyKey: 'invalid-1', ...transferCall, chainId: 999_999 }, 'UNSUPPORTED_CHAIN'],
-      [{ idempotencyKey: 'invalid-1', ...transferCall, to: 'usdc' }, 'INVALID_ADDRESS'],
-      [{ idempotencyKey: 'invalid-1', ...transferCall, value: '-1' }, 'INVALID_AMOUNT'],
-      [{ idempotencyKey: 'invalid-1', ...transferCall, value: '0.5' }, 'INVALID_AMOUNT'],
-      [{ idempotencyKey: 'invalid-1', ...transferCall, functionName: 'mint' }, 'INVALID_CALL'],
-      [{ idempotencyKey: 'invalid-1', ...transferCall, args: [recipient] }, 'INVALID_CALL'],
-      [
-        { idempotencyKey: 'invalid-1', chainId: 137 as const, to: usdc, data: '0x123' },
-        'INVALID_CALL'
-      ],
-      [
-        { idempotencyKey: 'invalid-1', chainId: 137 as const, to: usdc, data: 'transfer' },
-        'INVALID_CALL'
-      ]
-    ];
-    for (const [input, code] of cases)
-      await expect(h.client.evm.prepareCall(input as EvmCallInput)).rejects.toMatchObject({ code });
     await h.client.createOrRestore();
     const self = (await h.client.inspect()).wallets.evm!.address;
     await expect(

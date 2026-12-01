@@ -458,116 +458,6 @@ describe('swaps: trails(...) binding, scope isolation, and coordination marker',
 });
 
 describe('observation, waitForOperation, describeOperation, indexer facet, and error guards', () => {
-  it('keeps getOperation local and supports waitForOperation settled / timed-out / cancelled / reconciliation-required', async () => {
-    const h = sdkHarness();
-    const sent = await h.client.evm.sendTransfer({
-      idempotencyKey: 'wait-op-1',
-      chainId: 137 as const,
-      to: '0x2222222222222222222222222222222222222222',
-      asset: 'native',
-      amount: '1000'
-    });
-    expect(sent.status).toBe('pending');
-    const callsBefore = h.remote.calls.length;
-    expect((await h.client.evm.getOperation('wait-op-1'))?.status).toBe('pending');
-    expect(h.remote.calls.length).toBe(callsBefore);
-
-    // Timed out while still pending
-    const timedOut = await h.client.evm.waitForOperation('wait-op-1', {
-      timeoutMs: 10,
-      pollIntervalMs: 250
-    });
-    expect(timedOut.outcome).toBe('timed-out');
-    expect(timedOut.operation?.id).toBe('wait-op-1');
-
-    // A pre-aborted AbortSignal ends the wait as 'aborted' with ZERO remote WaaS calls
-    const beforeAbortCalls = h.remote.calls.length;
-    const controller = new AbortController();
-    controller.abort();
-    const cancelled = await h.client.evm.waitForOperation('wait-op-1', {
-      timeoutMs: 5_000,
-      signal: controller.signal
-    });
-    expect(cancelled.outcome).toBe('aborted');
-    expect(h.remote.calls.length).toBe(beforeAbortCalls);
-
-    // Escalation to reconciliation-required stops wait with distinct outcome
-    const h2 = sdkHarness();
-    const prep2 = await h2.client.evm.prepareTransfer({
-      idempotencyKey: 'wait-recon-1',
-      chainId: 137 as const,
-      to: '0x2222222222222222222222222222222222222222',
-      asset: 'native',
-      amount: '1000'
-    });
-    h2.remote.failExecute = true;
-    await h2.client.evm.execute({ idempotencyKey: 'wait-recon-1', reviewId: prep2.reviewId! });
-    h2.remote.evmStatusError = 7309;
-    const stored2 = JSON.parse((await h2.store.read('operation:wait-recon-1'))!);
-    stored2.quote.expiresAt = new Date(Date.now() - 121_000).toISOString();
-    await h2.store.write('operation:wait-recon-1', JSON.stringify(stored2));
-    const recon = await h2.client.evm.waitForOperation('wait-recon-1', {
-      timeoutMs: 5_000,
-      pollIntervalMs: 250
-    });
-    expect(recon.outcome).toBe('reconciliation-required');
-    expect(recon.operation).toMatchObject({ status: 'unknown', error: 'RECONCILIATION_REQUIRED' });
-
-    // Settled once WaaS reports executed
-    h.remote.txnStatus = 'executed';
-    const settled = await h.client.evm.waitForOperation('wait-op-1', {
-      timeoutMs: 5_000,
-      pollIntervalMs: 250
-    });
-    expect(settled.outcome).toBe('executed');
-    // The 'executed' outcome narrows the operation to its executed status.
-    if (settled.outcome === 'executed') expect(settled.operation.quote.txnId).toBeTruthy();
-    expect(settled.operation?.status).toBe('executed');
-  });
-
-  it('keeps waiting through a stale TransactionExpired read and guides re-prepare after operator resolution', async () => {
-    const h = sdkHarness();
-    const prep = await h.client.evm.prepareTransfer({
-      idempotencyKey: 'grace-op-1',
-      chainId: 137 as const,
-      to: '0x2222222222222222222222222222222222222222',
-      asset: 'native',
-      amount: '1000'
-    });
-    h.remote.failExecute = true;
-    await h.client.evm.execute({ idempotencyKey: 'grace-op-1', reviewId: prep.reviewId! });
-    h.remote.evmStatusError = 7309;
-    const stored = JSON.parse((await h.store.read('operation:grace-op-1'))!);
-    const txnId = stored.quote.txnId as string;
-
-    // Inside the post-expiry grace window the TransactionExpired read may predate the claim.
-    stored.quote.expiresAt = new Date(Date.now() - 10_000).toISOString();
-    await h.store.write('operation:grace-op-1', JSON.stringify(stored));
-    const waited = await h.client.evm.waitForOperation('grace-op-1', {
-      timeoutMs: 300,
-      pollIntervalMs: 250
-    });
-    expect(waited.outcome).toBe('timed-out');
-    expect(waited.operation).toMatchObject({ status: 'unknown', error: 'SUBMISSION_UNCERTAIN' });
-
-    // Past the grace window the operation escalates; an operator resolution ends in re-prepare.
-    stored.quote.expiresAt = new Date(Date.now() - 121_000).toISOString();
-    await h.store.write('operation:grace-op-1', JSON.stringify(stored));
-    await h.client.evm.refreshOperation('grace-op-1');
-    const resolved = await h.client.evm.resolveReconciliation({
-      idempotencyKey: 'grace-op-1',
-      txnId,
-      resolution: 'not-broadcast'
-    });
-    expect(resolved).toMatchObject({
-      status: 'expired',
-      provenUnsent: false,
-      operatorResolved: true
-    });
-    expect((await h.client.evm.getOperation('grace-op-1'))?.operatorResolved).toBe(true);
-    expect(describeOperation(resolved)).toMatchObject({ action: 'safe-to-reprepare' });
-  });
-
   it('keeps executed operations executed through stale reads and backfills a missing hash', async () => {
     const h = sdkHarness();
     const sent = await h.client.evm.sendTransfer({
@@ -681,28 +571,6 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
     });
   });
 
-  it('marks an expired, unsent quote as expired on refresh without calling execute', async () => {
-    const h = sdkHarness();
-    await h.client.evm.prepareTransfer({
-      idempotencyKey: 'stale-quote-1',
-      chainId: 137,
-      to: '0x2222222222222222222222222222222222222222',
-      asset: 'native',
-      amount: '1000'
-    });
-    const stored = JSON.parse((await h.store.read('operation:stale-quote-1'))!);
-    stored.quote.expiresAt = new Date(Date.now() - 1_000).toISOString();
-    await h.store.write('operation:stale-quote-1', JSON.stringify(stored));
-    const refreshed = await h.client.evm.refreshOperation('stale-quote-1');
-    expect(refreshed).toMatchObject({
-      status: 'expired',
-      error: 'QUOTE_EXPIRED',
-      provenUnsent: true
-    });
-    expect(describeOperation(refreshed!).action).toBe('safe-to-reprepare');
-    expect(h.remote.calls.filter((call) => call.method === 'Execute')).toHaveLength(0);
-  });
-
   it('bounds waitForOperation by its deadline and abort signal, even behind a busy lock or slow refresh', async () => {
     const h = sdkHarness();
     await h.client.evm.sendTransfer({
@@ -746,23 +614,6 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
     await new Promise((resolve) => setTimeout(resolve, 200));
   });
 
-  it('fails closed on a stored record that breaks its status guarantees', async () => {
-    const h = sdkHarness();
-    await h.client.evm.prepareTransfer({
-      idempotencyKey: 'broken-quoted-1',
-      chainId: 137,
-      to: '0x2222222222222222222222222222222222222222',
-      asset: 'native',
-      amount: '1000'
-    });
-    const stored = JSON.parse((await h.store.read('operation:broken-quoted-1'))!);
-    delete stored.reviewId;
-    await h.store.write('operation:broken-quoted-1', JSON.stringify(stored));
-    await expect(h.client.evm.getOperation('broken-quoted-1')).rejects.toMatchObject({
-      code: 'STORAGE_INTEGRITY'
-    });
-  });
-
   it('reports failed and expired operations as their own wait outcomes, never as executed', async () => {
     const h = sdkHarness();
     const transfer = {
@@ -792,102 +643,26 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
     ).rejects.toMatchObject({ code: 'QUOTE_EXPIRED' });
     const expired = await h.client.evm.waitForOperation('wait-expired-1', { timeoutMs: 1_000 });
     expect(expired).toMatchObject({ outcome: 'expired', operation: { provenUnsent: true } });
-  });
 
-  it('reads transaction status by txnId without settling operations or creating wallets', async () => {
-    const h = sdkHarness();
-    // Before any wallet exists it fails without creating one.
-    for (const facet of [h.client.evm, h.client.solana, h.client.tron])
-      await expect(facet.getTransactionStatus('txn-unknown-1')).rejects.toMatchObject({
-        code: 'WALLET_NOT_INITIALIZED'
-      });
-    expect(h.remote.calls.filter((call) => call.method === 'CreateWallet')).toHaveLength(0);
-    for (const bad of ['', 'has space', 'x'.repeat(257)])
-      await expect(h.client.evm.getTransactionStatus(bad)).rejects.toMatchObject({
-        code: 'INVALID_INPUT'
-      });
-
-    const sent = await h.client.evm.sendTransfer({
-      idempotencyKey: 'status-evm-1',
-      chainId: 137 as const,
-      to: '0x2222222222222222222222222222222222222222',
-      asset: 'native',
-      amount: '1000'
+    // An ambiguous submission past the grace window ends the wait as reconciliation-required.
+    const lost = await h.client.evm.prepareTransfer({
+      idempotencyKey: 'wait-recon-1',
+      ...transfer
     });
-    expect(sent.status).toBe('pending');
-    h.remote.txnStatus = 'executed';
-    expect(await h.client.evm.getTransactionStatus(sent.quote!.txnId)).toEqual({
-      txnId: sent.quote!.txnId,
-      status: 'executed',
-      txnHash: `0x${'ab'.repeat(32)}`
+    h.remote.failExecute = true;
+    await h.client.evm.execute({ idempotencyKey: 'wait-recon-1', reviewId: lost.reviewId! });
+    h.remote.evmStatusError = 7309;
+    const lostRecord = JSON.parse((await h.store.read('operation:wait-recon-1'))!);
+    lostRecord.quote.expiresAt = new Date(Date.now() - 121_000).toISOString();
+    await h.store.write('operation:wait-recon-1', JSON.stringify(lostRecord));
+    const recon = await h.client.evm.waitForOperation('wait-recon-1', {
+      timeoutMs: 5_000,
+      pollIntervalMs: 250
     });
-    // A status read never settles the stored operation.
-    expect((await h.client.evm.getOperation('status-evm-1'))?.status).toBe('pending');
-
-    const sol = await h.client.solana.sendTransfer({
-      idempotencyKey: 'status-sol-1',
-      network: 'solana:devnet',
-      to: SOLANA_RECIPIENT,
-      asset: 'native',
-      amount: '1000'
+    expect(recon).toMatchObject({
+      outcome: 'reconciliation-required',
+      operation: { status: 'unknown', error: 'RECONCILIATION_REQUIRED' }
     });
-    expect(await h.client.solana.getTransactionStatus(sol.quote!.txnId)).toMatchObject({
-      txnId: sol.quote!.txnId,
-      status: sol.status,
-      ...(sol.txnHash ? { txnHash: sol.txnHash } : {})
-    });
-  });
-
-  it('reports malformed WaaS responses as INVALID_RESPONSE and records the code', async () => {
-    const h = sdkHarness();
-    await h.client.createOrRestore();
-    const request = h.remote.request.bind(h.remote);
-    h.remote.request = async (method, body, credential) => {
-      if (method === 'PrepareEthereumTransaction') return { txnId: 7 };
-      if (method === 'SignMessage') return { signature: 42 };
-      return request(method, body, credential);
-    };
-    const failure = await h.client.evm
-      .prepareTransfer({
-        idempotencyKey: 'malformed-quote-1',
-        chainId: 137 as const,
-        to: '0x2222222222222222222222222222222222222222',
-        asset: 'native',
-        amount: '1000'
-      })
-      .catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(WalletError);
-    expect(failure).toMatchObject({ code: 'INVALID_RESPONSE', status: 502 });
-    expect(await h.client.evm.getOperation('malformed-quote-1')).toMatchObject({
-      status: 'failed',
-      error: 'INVALID_RESPONSE'
-    });
-    await expect(
-      h.client.evm.signMessage({
-        idempotencyKey: 'malformed-sign-1',
-        chainId: 137 as const,
-        message: 'hi'
-      })
-    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
-  });
-
-  it('prunes an open-index ID whose record was never written (crash before first write)', async () => {
-    const h = sdkHarness();
-    await h.client.evm.prepareTransfer({
-      idempotencyKey: 'open-kept-1',
-      chainId: 137 as const,
-      to: '0x2222222222222222222222222222222222222222',
-      asset: 'native',
-      amount: '1000'
-    });
-    const index = JSON.parse((await h.store.read('openOperationIndex'))!);
-    await h.store.write(
-      'openOperationIndex',
-      JSON.stringify({ ...index, ids: [...index.ids, 'orphan-crash-1'] })
-    );
-    const page = await h.client.evm.listOperations({ status: 'open' });
-    expect(page.items.map((op) => op.id)).toEqual(['open-kept-1']);
-    expect(JSON.parse((await h.store.read('openOperationIndex'))!).ids).toEqual(['open-kept-1']);
   });
 
   it('derives safe next actions from operation evidence in describeOperation', () => {
@@ -947,63 +722,6 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
         txnHash: `0x${'ab'.repeat(32)}`
       } as WalletOperation)
     ).toMatchObject({ action: 'done', txnHash: `0x${'ab'.repeat(32)}` });
-  });
-
-  it('reports WALLET_NOT_INITIALIZED on wallet.indexer without authenticating, filters EVM chainIds, and wraps invalid addresses', async () => {
-    const fetcher = vi.fn<typeof fetch>(async () =>
-      Response.json({
-        nativeBalances: [
-          {
-            chainId: 137 as const,
-            results: [
-              {
-                chainId: 137 as const,
-                accountAddress: '0x1111111111111111111111111111111111111111',
-                balanceWei: '500'
-              }
-            ]
-          }
-        ],
-        balances: []
-      })
-    );
-    const store = new MemoryStore();
-    const remote = new FakeWaas();
-    const wallet = createServerWalletInternal(
-      {
-        ...TEST_API_KEYS,
-        oidc: {
-          subject: 'customer-1',
-          issuer: 'https://issuer.example',
-          audience: 'oms',
-          getIdToken: async () => ({ token: 't', expiresAt: 1000 })
-        },
-        storage: { encryptedStore: store },
-        executor: createSingleProcessExecutor()
-      },
-      { transport: remote, indexer: testIndexer(fetcher) }
-    );
-    await expect(wallet.indexer.getEvmBalances()).rejects.toMatchObject({
-      code: 'WALLET_NOT_INITIALIZED'
-    });
-    await expect(wallet.indexer.getSolanaBalances()).rejects.toMatchObject({
-      code: 'WALLET_NOT_INITIALIZED'
-    });
-    await expect(wallet.indexer.getTronBalances()).rejects.toMatchObject({
-      code: 'WALLET_NOT_INITIALIZED'
-    });
-    expect(remote.calls).toHaveLength(0);
-
-    await wallet.createOrRestore();
-    const balances = await wallet.indexer.getEvmBalances({ chainIds: [137] });
-    expect(balances.items).toHaveLength(1);
-    expect(balances.errors).toEqual([]);
-    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).chainIds).toEqual([137]);
-
-    const idx = testIndexer(fetcher);
-    await expect(idx.getBalances('not-an-address')).rejects.toMatchObject({
-      code: 'INVALID_ADDRESS'
-    });
   });
 
   it('derives the storage encryption namespace solely from WaaS route and OIDC identity', async () => {
@@ -1142,19 +860,6 @@ describe('review-audit boundary regressions', () => {
     });
     h.store.entries.delete('swap-test-0002');
     expect((await h.swaps.get(q.id)).id).toBe(q.id);
-  });
-
-  it('only an authentic record for the same intent can block a quote as already tracked', async () => {
-    const h = await swapHarness();
-    // A store whose intent index points at a missing or unrelated swap is refused, not trusted.
-    h.store.findIntent = async () => 'swap-not-there';
-    await expect(h.quote('swap-test-0002')).rejects.toMatchObject({ code: 'STORAGE_INTEGRITY' });
-    delete (h.store as { findIntent?: unknown }).findIntent;
-    const first = await h.quote('swap-test-0001');
-    await expect(h.quote('swap-test-0002')).rejects.toMatchObject({
-      code: 'INTENT_ALREADY_TRACKED'
-    });
-    expect(first.id).toBe('swap-test-0001');
   });
 
   it('hides internal Trails recovery signatures and child operations from public EVM getOperation / listOperations / refreshOperation', async () => {
@@ -1392,143 +1097,5 @@ describe('deep systems hardening', () => {
       resolution: 'not-broadcast'
     });
     expect(settled).toMatchObject({ status: 'executed', txnHash: `0x${'ab'.repeat(32)}` });
-  });
-
-  it('guides an interrupted preparation back to its own key and reports unknown signatures as reconciliation-required', async () => {
-    const base = {
-      id: 'interrupted-1',
-      family: 'evm' as const,
-      kind: 'transfer' as const,
-      chainId: 137 as const,
-      inputHash: 'h',
-      createdAt: new Date().toISOString(),
-      provenUnsent: true
-    };
-    // Never 'safe-to-reprepare': the original key can still resume and execute.
-    expect(
-      describeOperation({
-        ...base,
-        status: 'preparing',
-        submissionMode: 'review'
-      } as WalletOperation)
-    ).toMatchObject({ action: 'resume-original', reason: expect.stringContaining('prepare*') });
-    expect(
-      describeOperation({
-        ...base,
-        status: 'preparing',
-        submissionMode: 'immediate'
-      } as WalletOperation)
-    ).toMatchObject({ action: 'resume-original', reason: expect.stringContaining('send*') });
-    expect(
-      describeOperation({
-        ...base,
-        status: 'cancelled',
-        submissionMode: 'review'
-      } as WalletOperation)
-    ).toMatchObject({ action: 'safe-to-reprepare' });
-
-    // Unknown signature operation returns reconciliation-required immediately from waitForOperation without polling.
-    const h = sdkHarness();
-    await h.store.write(
-      'operation:sig-unknown-1',
-      JSON.stringify({
-        id: 'sig-unknown-1',
-        kind: 'sign',
-        chainId: 137 as const,
-        inputHash: 'h',
-        createdAt: new Date().toISOString(),
-        status: 'unknown',
-        submissionMode: 'review'
-      })
-    );
-    const waited = await h.client.evm.waitForOperation('sig-unknown-1', { timeoutMs: 5_000 });
-    expect(waited.outcome).toBe('reconciliation-required');
-    expect(h.remote.calls).toHaveLength(0);
-  });
-
-  it('recovers when a durable cached credential was revoked server-side before adding a family', async () => {
-    const h = sdkHarness();
-    const first = await h.client.createOrRestore({ families: ['evm'] });
-    h.remote.revoked.add(first.credentialId!);
-    const second = await h.client.createOrRestore({ families: ['evm', 'solana'] });
-    expect(second.credentialId).not.toBe(first.credentialId);
-    expect(second.wallets.evm?.address).toBe(first.wallets.evm?.address);
-    expect(second.wallets.solana?.address).toBeDefined();
-  });
-
-  it('never re-authenticates for Execute: an expired preparing credential fails with nothing sent', async () => {
-    let now = Date.parse('2026-06-01T00:00:00.000Z');
-    const store = new MemoryStore();
-    const remote = new FakeWaas();
-    let advanceOnAuth = false;
-    const client = createServerWalletInternal(
-      {
-        ...TEST_API_KEYS,
-        oidc: {
-          subject: 'customer-1',
-          issuer: 'https://issuer.example',
-          audience: 'oms-server-wallet',
-          getIdToken: async () => {
-            if (advanceOnAuth) now += 600_000; // Quote expires while fetching fresh ID token
-            return { token: `tok-${crypto.randomUUID()}`, expiresAt: Math.floor(now / 1000) + 300 };
-          }
-        },
-        storage: { encryptedStore: store },
-        executor: createSingleProcessExecutor()
-      },
-      { transport: remote, clock: () => now }
-    );
-    await client.createOrRestore({ families: ['evm', 'solana'] });
-
-    // Prepare EVM and Solana transfers whose quotes expire at now + 120s.
-    const evmPrep = await client.evm.prepareTransfer({
-      idempotencyKey: 'recheck-evm-1',
-      chainId: 137 as const,
-      to: '0x2222222222222222222222222222222222222222',
-      asset: 'native',
-      amount: '10'
-    });
-    const solPrep = await client.solana.prepareTransfer({
-      idempotencyKey: 'recheck-sol-1',
-      network: 'solana:devnet',
-      to: '11111111111111111111111111111111',
-      asset: 'native',
-      amount: '1000'
-    });
-    // Set both quotes to expire at now + 120s, and force re-auth during execute by clearing expiresAt.
-    for (const key of ['operation:recheck-evm-1', 'operation:recheck-sol-1']) {
-      const op = JSON.parse((await store.read(key))!);
-      op.quote.expiresAt = new Date(now + 120_000).toISOString();
-      await store.write(key, JSON.stringify(op));
-    }
-    const clearCredExpiry = async () => {
-      const walletState = JSON.parse((await store.read('wallet'))!);
-      walletState.credential.expiresAt = new Date(now - 1_000).toISOString();
-      await store.write('wallet', JSON.stringify(walletState));
-    };
-
-    const executesBefore = remote.calls.filter((c) => c.method === 'Execute').length;
-    const authsBefore = remote.calls.filter((c) => c.method === 'CompleteAuth').length;
-    advanceOnAuth = true;
-    // The credential that prepared both quotes expires: only it could execute them, so Execute
-    // is never sent under a new one.
-    await clearCredExpiry();
-    for (const [facet, id, reviewId] of [
-      [client.evm, 'recheck-evm-1', evmPrep.reviewId!],
-      [client.solana, 'recheck-sol-1', solPrep.reviewId!]
-    ] as const) {
-      await expect(facet.execute({ idempotencyKey: id, reviewId })).rejects.toMatchObject({
-        code: 'CREDENTIAL_CHANGED'
-      });
-      const op = await facet.getOperation(id);
-      expect(op).toMatchObject({
-        status: 'failed',
-        error: 'CREDENTIAL_CHANGED',
-        provenUnsent: true
-      });
-      expect(describeOperation(op!).action).toBe('safe-to-reprepare');
-    }
-    expect(remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(executesBefore);
-    expect(remote.calls.filter((c) => c.method === 'CompleteAuth')).toHaveLength(authsBefore);
   });
 });

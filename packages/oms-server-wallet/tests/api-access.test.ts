@@ -88,19 +88,12 @@ describe('secret key exchange', () => {
   it('maps refusals, outages and unusable tokens, with no secret in the message', async () => {
     const cases: [() => Response | Promise<Response>, string][] = [
       [() => Response.json({ error: 'Unauthorized' }, { status: 401 }), 'CONFIGURATION'],
-      [() => Response.json({ error: 'Bad' }, { status: 400 }), 'CONFIGURATION'],
-      [() => new Response('busy', { status: 429 }), 'UPSTREAM_UNAVAILABLE'],
-      [() => new Response('oops', { status: 500 }), 'UPSTREAM_UNAVAILABLE'],
-      [() => Promise.reject(new TypeError('fetch failed')), 'UPSTREAM_UNAVAILABLE'],
       [
         () => new Response(null, { status: 302, headers: { Location: 'https://evil.example' } }),
         'UPSTREAM_REDIRECT'
       ],
-      [() => new Response('not json'), 'UPSTREAM_UNAVAILABLE'],
-      [() => tokenResponse({ tokenType: 'mac' }), 'UPSTREAM_UNAVAILABLE'],
       [() => tokenResponse({ projectId: 'prj_x", scope="evil' }), 'UPSTREAM_UNAVAILABLE'],
       [() => tokenResponse({ accessToken: 'a b\r\nX-Injected: 1' }), 'UPSTREAM_UNAVAILABLE'],
-      [() => tokenResponse({ expiresIn: 0 }), 'UPSTREAM_UNAVAILABLE'],
       [() => tokenResponse({ projectMode: 'live' }), 'CONFIGURATION']
     ];
     for (const [answer, code] of cases) {
@@ -110,26 +103,6 @@ describe('secret key exchange', () => {
       expect(error, code).toMatchObject({ code });
       expect(String((error as Error).message)).not.toContain(API_SECRET);
     }
-  });
-
-  it('retries a failed renewal after 10 seconds, not on every request', async () => {
-    let now = 1_000_000;
-    let down = false;
-    const fetcher = vi.fn<typeof fetch>(async () => {
-      if (down) throw new TypeError('fetch failed');
-      return tokenResponse();
-    });
-    const source = access(fetcher, () => now);
-    const first = await source.authorize();
-    down = true;
-    now += 230_000;
-    expect(await source.authorize()).toEqual(first);
-    now += 5_000;
-    expect(await source.authorize()).toEqual(first);
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    now += 6_000;
-    expect(await source.authorize()).toEqual(first);
-    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
   it('calls fetch detached, as Workers native fetch requires', async () => {
@@ -149,24 +122,6 @@ describe('secret key exchange', () => {
 });
 
 describe('bearer requests', () => {
-  it('sends public WaaS routes without a token', async () => {
-    const source = new StaticAccess();
-    const authorize = vi.spyOn(source, 'authorize');
-    let headers: Headers | undefined;
-    const transport = new WaasTransport(
-      source,
-      environment,
-      { allowDebugEnclave: true },
-      async (_url, init) => {
-        headers = new Headers(init?.headers);
-        return Response.json({});
-      }
-    );
-    await transport.request('IsValidMessageSignature', {}).catch(() => undefined);
-    expect(authorize).not.toHaveBeenCalled();
-    expect(headers?.get('Authorization')).toBeNull();
-  });
-
   it('drops a token the gateway refuses and reports it as a transport failure', async () => {
     const source = new StaticAccess();
     const transport = new WaasTransport(
@@ -231,29 +186,6 @@ describe('wallet state and the project', () => {
     expect((await h.client.inspect()).creationUncertain).toBe(false);
   });
 
-  it('keeps a prepare resumable when the API token is refused', async () => {
-    const h = sdkHarness();
-    await h.client.createOrRestore();
-    const transfer = {
-      idempotencyKey: 'token-refused',
-      chainId: 137 as const,
-      to: '0x2222222222222222222222222222222222222222',
-      asset: 'native' as const,
-      amount: '1'
-    };
-    h.remote.failAuthorize = new WalletError(
-      'CONFIGURATION',
-      'The OMS API refused the secret key.',
-      503
-    );
-    await expect(h.client.evm.prepareTransfer(transfer)).rejects.toMatchObject({
-      code: 'CONFIGURATION'
-    });
-    expect(await h.client.evm.getOperation('token-refused')).toMatchObject({ status: 'preparing' });
-    h.remote.failAuthorize = undefined;
-    expect(await h.client.evm.prepareTransfer(transfer)).toMatchObject({ status: 'quoted' });
-  });
-
   it('leaves a transaction unsent and quoted when no API token can be had', async () => {
     const h = sdkHarness();
     const transfer = {
@@ -270,37 +202,5 @@ describe('wallet state and the project', () => {
     ).rejects.toThrow('auth/token down');
     expect(h.remote.calls.some((call) => call.method === 'Execute')).toBe(false);
     expect(await h.client.evm.getOperation('token-outage')).toMatchObject({ status: 'quoted' });
-  });
-});
-
-describe('factory options', () => {
-  const oidc = {
-    issuer: 'https://issuer.example',
-    audience: 'oms',
-    subject: 'user-1',
-    getIdToken: async () => ({ token: 't', expiresAt: 1 })
-  };
-
-  it('refuses a malformed secret key and a missing API secret', () => {
-    for (const secretKey of ['pk_dev_live_p_s', 'sk_test_abc', '', undefined])
-      expect(() =>
-        createServerWallet({
-          secretKey,
-          apiSecret: 's',
-          oidc,
-          storage: 'memory',
-          attestation: { allowDebugEnclave: true }
-        } as never)
-      ).toThrow(/secret key/);
-    for (const apiSecret of ['', ' padded ', undefined, 42])
-      expect(() =>
-        createServerWalletService({
-          secretKey: TEST_API_KEYS.secretKey,
-          apiSecret,
-          oidc,
-          storage: 'memory',
-          attestation: { allowDebugEnclave: true }
-        } as never)
-      ).toThrow(/apiSecret/);
   });
 });

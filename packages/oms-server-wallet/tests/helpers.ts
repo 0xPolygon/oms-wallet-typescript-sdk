@@ -32,7 +32,7 @@ export const SOLANA_ADDRESS = base58Encode(new Uint8Array(32).fill(1));
 export const SOLANA_RECIPIENT = base58Encode(new Uint8Array(32).fill(2));
 export const TRON_ADDRESS = hexToTron('0x3333333333333333333333333333333333333333');
 export const TRON_RECIPIENT = hexToTron('0x4444444444444444444444444444444444444444');
-export const TEST_PROJECT_ID = 'prj_test';
+const TEST_PROJECT_ID = 'prj_test';
 /** Secret-key options for a dev route; the fake transports never exchange them. */
 export const TEST_API_KEYS = {
   secretKey: 'sk_dev_live_testkey',
@@ -88,8 +88,6 @@ export class FakeWaas implements RpcTransport {
   failCreate = false;
   /** Answer CreateWallet with this WaaS error, without creating anything. */
   createRefusal: number | undefined;
-  /** How long a credential from CompleteAuth lasts. */
-  credentialLifetimeMs = 3_600_000;
   failExecute = false;
   /** Refuse the next EVM Execute with this code, before claiming the transaction. */
   evmExecuteRefusal: number | undefined;
@@ -102,17 +100,10 @@ export class FakeWaas implements RpcTransport {
   /** Solana and Tron transactions by ID, and how the next ones behave. */
   chainTxns = new Map<string, FakeChainTxn>();
   chainSponsored = true;
-  chainQuoteMs = 60_000;
   /** Sun charged for an unsponsored Tron transaction. */
   tronFee = '345000';
-  /** Send fee options as null, as servers before v1.2.0 do. */
-  nullFeeOptions = false;
   /** Refuse the next Execute with this code before claiming the transaction. */
   executeRefusal: number | undefined;
-  /** Status reads still answering from before the last claim, as an eventually consistent read can. */
-  staleStatusReads = 0;
-  /** Claim the transaction, then lose the Execute response. */
-  chainLoseExecute = false;
   /** Where a claimed transaction is when its status is read. */
   chainOutcome: 'pending' | 'executed' | 'failed' = 'pending';
   inFlight = 0;
@@ -121,11 +112,9 @@ export class FakeWaas implements RpcTransport {
   bound = new Set<string>();
   /** The project the API token names; change it to model a secret key for another project. */
   projectId = TEST_PROJECT_ID;
-  /** Calls `authorize()` answered, and the error it throws when set. */
-  authorizations = 0;
+  /** The error `authorize()` throws when set. */
   failAuthorize: Error | undefined;
   async authorize(): Promise<ApiAccess> {
-    this.authorizations++;
     if (this.failAuthorize) throw this.failAuthorize;
     return { projectId: this.projectId, token: 'test-token' };
   }
@@ -152,7 +141,7 @@ export class FakeWaas implements RpcTransport {
         identity: { type: 'oidc', iss: 'https://issuer.example', sub: 'customer-1' },
         credential: {
           credentialId: credential!.credentialId,
-          expiresAt: new Date(Date.now() + this.credentialLifetimeMs).toISOString()
+          expiresAt: new Date(Date.now() + 3_600_000).toISOString()
         },
         ...this.page(0)
       };
@@ -185,11 +174,6 @@ export class FakeWaas implements RpcTransport {
       return this.executeChain(body);
     if (method === 'TransactionStatus' && this.chainTxns.has(body.txnId as string)) {
       const txn = this.chainTxns.get(body.txnId as string)!;
-      if (this.staleStatusReads > 0) {
-        this.staleStatusReads--;
-        if (Date.now() > txn.expiresAt) throw new UpstreamError(7309, method);
-        return { status: 'quoted' };
-      }
       if (txn.status === 'quoted' && Date.now() > txn.expiresAt)
         throw new UpstreamError(7309, method);
       if (txn.status === 'pending') txn.status = this.chainOutcome;
@@ -277,7 +261,7 @@ export class FakeWaas implements RpcTransport {
     const txn: FakeChainTxn = {
       family,
       status: 'quoted',
-      expiresAt: Date.now() + this.chainQuoteMs,
+      expiresAt: Date.now() + 60_000,
       sponsored: this.chainSponsored,
       feeOptions,
       hash: family === 'solana' ? SOLANA_SIGNATURE : TRON_TXID
@@ -287,7 +271,7 @@ export class FakeWaas implements RpcTransport {
       txnId,
       status: 'quoted',
       sponsored: txn.sponsored,
-      feeOptions: this.nullFeeOptions ? null : feeOptions,
+      feeOptions,
       expiresAt: new Date(txn.expiresAt).toISOString()
     };
   }
@@ -302,7 +286,6 @@ export class FakeWaas implements RpcTransport {
       throw new UpstreamError(code, 'Execute');
     }
     txn.status = 'pending';
-    if (this.chainLoseExecute) throw new Error('Lost execute response');
     return { status: 'pending' };
   }
   all(): FakeWallet[] {

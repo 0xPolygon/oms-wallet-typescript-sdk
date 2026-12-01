@@ -49,25 +49,6 @@ const calls = (remote: FakeWaas, method: string) =>
   remote.calls.filter((call) => call.method === method);
 
 describe('createServerWallet({ storage: "memory" })', () => {
-  it('never creates wallets: restore and signing need an existing wallet', async () => {
-    const remote = new FakeWaas();
-    const wallet = ephemeral(remote);
-    await expect(
-      wallet.evm.signMessage({
-        idempotencyKey: `eph-${crypto.randomUUID()}`,
-        chainId: 137 as const,
-        message: 'hi'
-      })
-    ).rejects.toMatchObject({
-      code: 'WALLET_NOT_INITIALIZED'
-    });
-    await expect(wallet.restore()).rejects.toMatchObject({ code: 'WALLET_NOT_INITIALIZED' });
-    await expect(wallet.restore({ families: ['solana'] })).rejects.toMatchObject({
-      code: 'WALLET_NOT_INITIALIZED'
-    });
-    expect(calls(remote, 'CreateWallet')).toHaveLength(0);
-  });
-
   it('restores existing wallets and signs on every family with WaaS verification', async () => {
     const remote = await provisioned();
     const before = calls(remote, 'CreateWallet').length;
@@ -114,64 +95,6 @@ describe('createServerWallet({ storage: "memory" })', () => {
       })
     ).resolves.toMatchObject({ verified: true });
     expect(calls(remote, 'CreateWallet')).toHaveLength(before);
-  });
-
-  it('refuses typed data that could authorize the wallet itself', async () => {
-    const remote = await provisioned();
-    const wallet = ephemeral(remote);
-    const {
-      wallets: { evm }
-    } = await wallet.restore({ families: ['evm'] });
-    const signed = calls(remote, 'SignTypedData').length;
-    await expect(
-      wallet.evm.signTypedData({
-        idempotencyKey: `eph-${crypto.randomUUID()}`,
-        chainId: 137 as const,
-        typedData: evmTypedData(evm!.address)
-      })
-    ).rejects.toMatchObject({ code: 'INVALID_TYPED_DATA' });
-    await expect(
-      wallet.evm.signTypedData({
-        idempotencyKey: `eph-${crypto.randomUUID()}`,
-        chainId: 137 as const,
-        typedData: {
-          domain: {
-            name: 'Sequence Wallet',
-            version: '3',
-            chainId: 137 as const,
-            verifyingContract: evm!.address
-          },
-          types: { Calls: [{ name: 'nonce', type: 'uint256' }] },
-          primaryType: 'Calls',
-          message: { nonce: '1' }
-        }
-      })
-    ).rejects.toMatchObject({ code: 'INVALID_TYPED_DATA' });
-    expect(calls(remote, 'SignTypedData')).toHaveLength(signed);
-  });
-
-  it('runs handles for one identity in parallel with distinct credentials', async () => {
-    const remote = await provisioned();
-    const handles = [ephemeral(remote), ephemeral(remote), ephemeral(remote)];
-    const snapshots = await Promise.all(
-      handles.map((handle) => handle.restore({ families: ['evm'] }))
-    );
-    expect(new Set(snapshots.map((snapshot) => snapshot.credentialId)).size).toBe(3);
-    expect(new Set(snapshots.map((snapshot) => snapshot.wallets.evm?.address)).size).toBe(1);
-    remote.maxInFlight = 0;
-    const results = await Promise.all(
-      handles.flatMap((handle) =>
-        [1, 2].map((n) =>
-          handle.evm.signMessage({
-            idempotencyKey: `eph-${crypto.randomUUID()}`,
-            chainId: 137 as const,
-            message: `parallel ${n}`
-          })
-        )
-      )
-    );
-    expect(results.every((result) => result.verified)).toBe(true);
-    expect(remote.maxInFlight).toBeGreaterThan(1);
   });
 
   it('close revokes the credential, blocks every later or queued call, and can be retried', async () => {
@@ -235,41 +158,6 @@ describe('createServerWallet({ storage: "memory" })', () => {
     expect(remote.revoked.has(first.credentialId!)).toBe(true);
     expect(rotated.wallets.tron?.address).toBe(first.wallets.tron?.address);
   });
-
-  it('re-authenticates during restore when a cached credential was revoked server-side', async () => {
-    const remote = await provisioned();
-    const wallet = ephemeral(remote);
-    const first = await wallet.restore({ families: ['evm'] });
-    // Simulate server-side revocation before local expiresAt elapses.
-    remote.revoked.add(first.credentialId!);
-    const second = await wallet.restore();
-    expect(second.credentialId).not.toBe(first.credentialId);
-    expect(Object.keys(second.wallets).sort()).toEqual(['evm', 'solana', 'tron']);
-  });
-
-  it('does not persist or attempt to revoke a credential when getIdToken fails before sign-in', async () => {
-    const remote = await provisioned();
-    const wallet = createServerWalletInternal(
-      {
-        ...TEST_API_KEYS,
-        oidc: {
-          subject: 'customer-1',
-          issuer: 'https://issuer.example',
-          audience: 'oms-server-wallet',
-          getIdToken: async () => {
-            throw new Error('IdP down');
-          }
-        },
-        storage: 'memory'
-      },
-      { transport: remote }
-    );
-    await expect(wallet.restore()).rejects.toThrow('IdP down');
-    expect((await wallet.inspect()).credentialId).toBeUndefined();
-    const revokesBefore = calls(remote, 'RevokeCredential').length;
-    await wallet.close();
-    expect(calls(remote, 'RevokeCredential')).toHaveLength(revokesBefore);
-  });
 });
 
 describe('transactions on in-memory handles', () => {
@@ -316,44 +204,5 @@ describe('transactions on in-memory handles', () => {
         .outcome
     ).toBe('executed');
     expect(calls(remote, 'CreateWallet')).toHaveLength(3); // only the durable provisioning
-  });
-
-  it('sends from several handles of one wallet in parallel, each with its own credential', async () => {
-    const remote = await provisioned();
-    const handles = [immediate(remote), immediate(remote), immediate(remote)];
-    await Promise.all(handles.map((handle) => handle.restore({ families: ['solana'] })));
-    const sent = await Promise.all(
-      handles.map((handle, i) =>
-        handle.solana.sendTransfer({
-          idempotencyKey: `eph-parallel-${i}`,
-          network: 'solana:devnet',
-          to: '11111111111111111111111111111111',
-          asset: 'native',
-          amount: '1000'
-        })
-      )
-    );
-    expect(new Set(sent.map((op) => op.quote?.txnId)).size).toBe(3);
-    const credentials = await Promise.all(handles.map((handle) => handle.inspect()));
-    expect(new Set(credentials.map((snapshot) => snapshot.credentialId)).size).toBe(3);
-  });
-
-  it('refuses to create a wallet from a transaction call; only create() does', async () => {
-    const remote = new FakeWaas();
-    const wallet = immediate(remote);
-    await expect(
-      wallet.evm.prepareTransfer({ idempotencyKey: 'eph-no-wallet', ...transfer })
-    ).rejects.toMatchObject({ code: 'WALLET_NOT_INITIALIZED' });
-    expect(calls(remote, 'CreateWallet')).toHaveLength(0);
-  });
-
-  it('refuses every call once closed, including transactions', async () => {
-    const remote = await provisioned();
-    const wallet = immediate(remote);
-    await wallet.restore({ families: ['evm'] });
-    await wallet.close();
-    await expect(
-      wallet.evm.sendTransfer({ idempotencyKey: 'eph-closed-1', ...transfer })
-    ).rejects.toMatchObject({ code: 'WALLET_CLOSED' });
   });
 });

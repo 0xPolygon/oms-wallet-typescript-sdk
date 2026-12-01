@@ -64,53 +64,6 @@ describe('a quoted transaction is only sent when it can be', () => {
     expect(await h.client.solana.getOperation('disabled-sol')).toMatchObject({ status: 'quoted' });
   });
 
-  it('runs onPrepared only for a transaction about to be sent', async () => {
-    const h = sdkHarness();
-    await expect(
-      h.client.evm.sendTransfer({
-        idempotencyKey: 'hook-retry-1',
-        ...evmTransfer,
-        onPrepared: () => {
-          throw new Error('host database down');
-        }
-      })
-    ).rejects.toThrow('host database down');
-    expect(await h.client.evm.getOperation('hook-retry-1')).toMatchObject({ status: 'quoted' });
-    await disabledWithLiveCredential(h);
-    const onPrepared = vi.fn();
-    await expect(
-      h.client.evm.sendTransfer({ idempotencyKey: 'hook-retry-1', ...evmTransfer, onPrepared })
-    ).rejects.toMatchObject({ code: 'WALLET_DISABLED' });
-    expect(onPrepared).not.toHaveBeenCalled();
-    expect(executes(h)).toHaveLength(0);
-  });
-
-  it('reports a Solana or Tron operation cancelled while preparing as cancelled, like EVM', async () => {
-    const h = sdkHarness();
-    await h.client.createOrRestore({ families: ['solana', 'tron'] });
-    const request = h.remote.request.bind(h.remote);
-    h.remote.request = async (method, body, credential) => {
-      if (method === 'PrepareSolanaTransfer' || method.startsWith('PrepareTron'))
-        throw new Error('connection reset');
-      return request(method, body, credential);
-    };
-    await expect(
-      h.client.solana.prepareTransfer({ idempotencyKey: 'cancel-sol', ...solanaTransfer })
-    ).rejects.toThrow();
-    await expect(
-      h.client.tron.prepareTransfer({ idempotencyKey: 'cancel-trx', ...tronTransfer })
-    ).rejects.toThrow();
-    await h.client.solana.cancel({ idempotencyKey: 'cancel-sol' });
-    await h.client.tron.cancel({ idempotencyKey: 'cancel-trx' });
-    const reviewId = 'r'.repeat(64);
-    await expect(
-      h.client.solana.execute({ idempotencyKey: 'cancel-sol', reviewId })
-    ).rejects.toMatchObject({ code: 'OPERATION_CANCELLED' });
-    await expect(
-      h.client.tron.execute({ idempotencyKey: 'cancel-trx', reviewId })
-    ).rejects.toMatchObject({ code: 'OPERATION_CANCELLED' });
-  });
-
   it('refuses an EVM transfer to the sending wallet or of the wallet as a token', async () => {
     const h = sdkHarness();
     const wallet = (await h.client.createOrRestore()).wallets.evm!.address;

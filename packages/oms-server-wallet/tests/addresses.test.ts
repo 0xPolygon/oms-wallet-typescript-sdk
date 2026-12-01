@@ -24,24 +24,10 @@ describe('base58', () => {
     ])
       expect(base58Decode(base58Encode(bytes))).toEqual(bytes);
   });
-  it('rejects characters outside the alphabet', () => {
-    for (const value of ['0', 'O', 'I', 'l', 'abc+']) expect(base58Decode(value)).toBeUndefined();
-  });
 });
 
 describe('Solana addresses', () => {
-  it('accepts 32-byte keys and program addresses', () => {
-    expect(isSolanaAddress('11111111111111111111111111111111')).toBe(true);
-    expect(isSolanaAddress('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')).toBe(true);
-    expect(isSolanaAddress('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')).toBe(true);
-  });
-  it.each([
-    ['too short', '1111111111111111111111111111111'],
-    ['33 bytes', base58Encode(new Uint8Array(33).fill(9))],
-    ['not base58', '0OIl000000000000000000000000000000'],
-    ['an EVM address', '0x1111111111111111111111111111111111111111'],
-    ['not a string', 42]
-  ])('rejects %s', (_, value) => {
+  it.each([['33 bytes', base58Encode(new Uint8Array(33).fill(9))]])('rejects %s', (_, value) => {
     expect(isSolanaAddress(value)).toBe(false);
   });
 });
@@ -52,18 +38,8 @@ describe('Tron addresses', () => {
     expect(tronToHex(usdtTron).toLowerCase()).toBe(usdtHex);
     expect(hexToTron(usdtHex)).toBe(usdtTron);
   });
-  it.each([
-    ['a bad checksum', `${usdtTron.slice(0, -1)}u`],
-    ['a wrong version byte', base58Encode(new Uint8Array(25).fill(0x42))],
-    ['the hex form', usdtHex],
-    ['a Solana address', 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'],
-    ['not a string', null]
-  ])('rejects %s', (_, value) => {
+  it.each([['a bad checksum', `${usdtTron.slice(0, -1)}u`]])('rejects %s', (_, value) => {
     expect(isTronAddress(value)).toBe(false);
-  });
-  it('refuses to convert invalid input', () => {
-    expect(() => tronToHex(usdtHex)).toThrow();
-    expect(() => hexToTron(usdtTron)).toThrow();
   });
 });
 

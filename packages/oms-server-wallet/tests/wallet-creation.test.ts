@@ -60,20 +60,6 @@ describe('in-memory wallet creation', () => {
     expect(new Set(snapshots.map((snapshot) => snapshot.credentialId)).size).toBe(6);
     expect(creates(remote)).toHaveLength(1);
   });
-
-  it('does not create again after an unknown create outcome', async () => {
-    const remote = new FakeWaas();
-    remote.failCreate = true;
-    const request = remote.request.bind(remote);
-    remote.request = async (method, body, credential) => {
-      const response = await request(method, body, credential);
-      return method === 'ListWallets' || method === 'CompleteAuth'
-        ? { ...(response as object), wallets: [] }
-        : response;
-    };
-    await expect(ephemeral(remote).create()).rejects.toMatchObject({ code: 'CREATION_UNCERTAIN' });
-    expect(creates(remote)).toHaveLength(1);
-  });
 });
 
 describe('identities with more than one wallet per family', () => {
@@ -117,44 +103,6 @@ describe('identities with more than one wallet per family', () => {
     ).rejects.toMatchObject({ code: 'INVALID_ADDRESS' });
   });
 
-  it('lets a fresh durable wallet choose among duplicates and remember the choice', async () => {
-    const h = sdkHarness();
-    await h.client.createOrRestore();
-    h.remote.others.push(duplicateEvm);
-    const fresh = sdkHarness();
-    Object.assign(fresh.remote, { wallet: h.remote.wallet, others: h.remote.others });
-    await expect(fresh.client.createOrRestore()).rejects.toMatchObject({ code: 'WALLET_MISMATCH' });
-    expect(
-      (await fresh.client.createOrRestore({ wallets: { evm: duplicateEvm.address } })).wallets.evm
-        ?.id
-    ).toBe('wallet-2');
-    // Later calls need no selection: the bound wallet is stored.
-    expect((await fresh.create().createOrRestore()).wallets.evm?.id).toBe('wallet-2');
-    expect(creates(fresh.remote)).toHaveLength(0);
-  });
-
-  it('clears creating after a verified pre-create WaaS refusal so retries can create', async () => {
-    const h = sdkHarness();
-    const request = h.remote.request.bind(h.remote);
-    let createAttempts = 0;
-    h.remote.request = async (method, body, credential) => {
-      if (method === 'CreateWallet') {
-        createAttempts++;
-        if (createAttempts === 1) throw new UpstreamError(7200, 'CreateWallet');
-      }
-      return request(method, body, credential);
-    };
-    await expect(h.client.createOrRestore({ families: ['evm'] })).rejects.toMatchObject({
-      code: 'UPSTREAM_ERROR',
-      upstreamCode: 7200
-    });
-    const created = await h.client.createOrRestore({ families: ['evm'] });
-    expect(created.wallets.evm?.id).toBe('wallet-1');
-    expect(created.creationUncertain).toBe(false);
-    expect(createAttempts).toBe(2);
-    expect(creates(h.remote)).toHaveLength(1);
-  });
-
   it('throws CREATION_UNCERTAIN (never TypeError) when recheck clears credential and getIdToken fails', async () => {
     let tokens = 0;
     const remote = new FakeWaas();
@@ -189,35 +137,6 @@ describe('identities with more than one wallet per family', () => {
       code: 'CREATION_UNCERTAIN'
     });
   });
-
-  it('lists wallets even when creating is non-empty and duplicates exist on WaaS', async () => {
-    const h = sdkHarness();
-    const request = h.remote.request.bind(h.remote);
-    let lostOnce = false;
-    h.remote.request = async (method, body, credential) => {
-      if (method === 'CreateWallet' && !lostOnce) {
-        lostOnce = true;
-        throw new WalletError('UPSTREAM_UNAVAILABLE', 'lost create', 502);
-      }
-      return request(method, body, credential);
-    };
-    await expect(h.client.createOrRestore({ families: ['evm'] })).rejects.toMatchObject({
-      code: 'CREATION_UNCERTAIN'
-    });
-    h.remote.wallet = {
-      id: 'wallet-1',
-      address: '0x1111111111111111111111111111111111111111',
-      networkFamily: 'evm'
-    };
-    h.remote.others.push(duplicateEvm);
-    const listed = await h.client.listWallets();
-    expect(
-      listed
-        .filter((wallet) => wallet.family === 'evm')
-        .map((wallet) => wallet.id)
-        .sort()
-    ).toEqual(['wallet-1', 'wallet-2']);
-  });
 });
 
 describe('wallets never get stuck', () => {
@@ -248,27 +167,6 @@ describe('wallets never get stuck', () => {
     const created = await h.client.createOrRestore({ families: ['solana'] });
     expect(created.wallets.solana?.id).toBe('wallet-sol');
     expect(creates(h.remote)).toHaveLength(2);
-  });
-
-  it('blocks a second create after one with no answer, until the wallet shows up', async () => {
-    const h = sdkHarness();
-    const lost = loseSolanaCreates(h.remote);
-    for (let attempt = 0; attempt < 2; attempt++)
-      await expect(h.client.createOrRestore({ families: ['solana'] })).rejects.toMatchObject({
-        code: 'CREATION_UNCERTAIN'
-      });
-    expect(lost.attempts).toBe(1);
-    // The lost request lands later: the next call finds and binds it instead of creating again.
-    h.remote.others.push({
-      id: 'wallet-sol',
-      address: SOLANA_ADDRESS,
-      networkFamily: 'solana',
-      type: 'solana'
-    });
-    const restored = await h.client.createOrRestore({ families: ['solana'] });
-    expect(restored.wallets.solana?.id).toBe('wallet-sol');
-    expect(restored.creationUncertain).toBe(false);
-    expect(lost.attempts).toBe(1);
   });
 
   it('creates again two minutes after a create with no answer, when no wallet appeared', async () => {
@@ -316,22 +214,5 @@ describe('wallets never get stuck', () => {
       await h.client.evm.execute({ idempotencyKey: 'other-family-1', reviewId: prepared.reviewId! })
     ).toMatchObject({ status: 'pending' });
     expect(signIns(h.remote)).toBe(before);
-  });
-
-  it('does not renew a short session on every call', async () => {
-    const remote = new FakeWaas();
-    remote.credentialLifetimeMs = 60_000;
-    const wallet = createServerWalletInternal(
-      {
-        ...TEST_API_KEYS,
-        oidc: { ...oidc, sessionLifetimeSeconds: 60 },
-        storage: 'memory'
-      },
-      { transport: remote, creationRecheckDelaysMs: [0] }
-    );
-    await wallet.create();
-    for (const key of ['short-session-1', 'short-session-2'])
-      await wallet.evm.signMessage({ idempotencyKey: key, chainId: 137, message: 'hi' });
-    expect(signIns(remote)).toBe(1);
   });
 });

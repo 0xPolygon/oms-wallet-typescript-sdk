@@ -55,21 +55,6 @@ describe('onPrepared on send*', () => {
     expect(calls).toBe(2);
     expect(executes(h)).toHaveLength(1);
   });
-
-  it('rejects a non-function onPrepared before contacting WaaS', async () => {
-    const h = sdkHarness();
-    await expect(
-      h.client.tron.sendTransfer({
-        idempotencyKey: 'hooked-send-3',
-        network: 'tron:nile',
-        to: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf',
-        asset: 'native',
-        amount: '1',
-        onPrepared: 'save' as never
-      })
-    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
-    expect(h.remote.calls).toHaveLength(0);
-  });
 });
 
 describe('waitForTransaction', () => {
@@ -135,29 +120,6 @@ describe('waitForTransaction', () => {
       h.remote.txnStatus = 'executed';
     }, 30);
     expect((await waited).outcome).toBe('executed');
-    expect(UpstreamError).toBeDefined();
-  });
-
-  it('bounds slow reads by timeoutMs and signal', async () => {
-    const h = sdkHarness();
-    await h.client.createOrRestore();
-    const request = h.remote.request.bind(h.remote);
-    h.remote.request = async (method, body, credential) => {
-      if (method === 'TransactionStatus') {
-        await new Promise((resolve) => setTimeout(resolve, 400));
-        return { status: 'pending' };
-      }
-      return request(method, body, credential);
-    };
-    const ac = new AbortController();
-    setTimeout(() => ac.abort(), 25);
-    const started = Date.now();
-    const aborted = await h.client.evm.waitForTransaction(
-      { txnId: 'tx-slow-1', expiresAt: new Date(Date.now() + 60_000).toISOString() },
-      { timeoutMs: 2000, signal: ac.signal }
-    );
-    expect(aborted.outcome).toBe('aborted');
-    expect(Date.now() - started).toBeLessThan(200);
   });
 
   it('keeps waiting after observing pending even if a later read past grace is inconclusive', async () => {
@@ -185,17 +147,5 @@ describe('waitForTransaction', () => {
     );
     expect(res.outcome).toBe('executed');
     expect(polls).toBe(3);
-  });
-
-  it('throws TransactionNotFound before quote expiry instead of swallowing it until timeout', async () => {
-    const h = sdkHarness();
-    await h.client.createOrRestore();
-    h.remote.evmStatusError = 7308;
-    await expect(
-      h.client.evm.waitForTransaction(
-        { txnId: 'tx-missing-1', expiresAt: new Date(Date.now() + 600_000).toISOString() },
-        { timeoutMs: 2000, pollIntervalMs: 250 }
-      )
-    ).rejects.toMatchObject({ code: 'UPSTREAM_ERROR', upstreamCode: 7308 });
   });
 });

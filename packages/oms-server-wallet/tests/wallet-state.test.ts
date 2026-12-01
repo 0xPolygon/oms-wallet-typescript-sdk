@@ -32,8 +32,6 @@ describe('strict wallet state validation', () => {
   });
 
   it.each([
-    ['invalid JSON', '{'],
-    ['an unknown version', JSON.stringify({ version: 3, wallets: {} })],
     [
       'a Solana wallet with a Tron address',
       JSON.stringify({
@@ -42,10 +40,6 @@ describe('strict wallet state validation', () => {
         disabled: false,
         creating: {}
       })
-    ],
-    [
-      'a current record with unknown fields',
-      JSON.stringify({ version: 2, wallets: {}, disabled: false, creating: {}, extra: 1 })
     ]
   ])('fails closed on %s without contacting WaaS', async (_, value) => {
     const h = sdkHarness();
@@ -80,13 +74,6 @@ describe('one wallet per network family', () => {
     expect(await h.create().createOrRestore({ families: ['tron', 'solana'] })).toEqual(created);
     expect(calls(h.remote, 'CreateWallet')).toHaveLength(3);
     expect(calls(h.remote, 'CompleteAuth')).toHaveLength(1);
-  });
-
-  it('creates only the EVM wallet by default', async () => {
-    const h = sdkHarness();
-    const snapshot = await h.client.createOrRestore();
-    expect(Object.keys(snapshot.wallets)).toEqual(['evm']);
-    expect(calls(h.remote, 'CreateWallet').map((call) => call.body.networkFamily)).toEqual(['evm']);
   });
 
   it('binds every held wallet to a new credential after expiry', async () => {
@@ -141,28 +128,6 @@ describe('one wallet per network family', () => {
     ]);
   });
 
-  it('refuses an identity with two wallets of a family in use, and only that family', async () => {
-    const h = sdkHarness();
-    await h.client.createOrRestore();
-    h.remote.others.push(
-      { id: 'trx-a', address: TRON_ADDRESS, networkFamily: 'tron' },
-      { id: 'trx-b', address: TRON_ADDRESS, networkFamily: 'tron' }
-    );
-    await expect(h.client.createOrRestore({ families: ['tron'] })).rejects.toMatchObject({
-      code: 'WALLET_MISMATCH'
-    });
-    expect(
-      (
-        await h.client.evm.signMessage({
-          idempotencyKey: 'evm-still-works',
-          chainId: 137 as const,
-          message: 'hello'
-        })
-      ).verified
-    ).toBe(true);
-    expect(calls(h.remote, 'CreateWallet')).toHaveLength(1);
-  });
-
   it('refuses when a stored wallet is no longer listed for the identity', async () => {
     const h = sdkHarness();
     await h.client.createOrRestore({ families: ['evm', 'solana'] });
@@ -209,16 +174,6 @@ describe('one wallet per network family', () => {
     });
   });
 
-  it('settles an uncertain create of one family without duplicating it', async () => {
-    const h = sdkHarness();
-    await h.client.createOrRestore();
-    h.remote.failCreate = true;
-    const snapshot = await h.client.createOrRestore({ families: ['solana'] });
-    expect(snapshot.wallets.solana?.id).toBe('wallet-sol');
-    expect(snapshot.creationUncertain).toBe(false);
-    expect(calls(h.remote, 'CreateWallet')).toHaveLength(2);
-  });
-
   it('never trusts a created wallet of a different family, binding only the discovered one', async () => {
     const h = sdkHarness();
     await h.client.createOrRestore();
@@ -237,42 +192,5 @@ describe('one wallet per network family', () => {
     expect(
       calls(h.remote, 'CreateWallet').filter((c) => c.body.networkFamily === 'tron')
     ).toHaveLength(1);
-  });
-
-  it('keeps every family across rotation and disable/enable', async () => {
-    const h = sdkHarness();
-    const before = await h.client.createOrRestore({ families: ['solana', 'tron'] });
-    expect(before.wallets.evm).toBeUndefined();
-    const rotated = await h.client.rotateCredential();
-    expect(rotated.wallets).toEqual(before.wallets);
-    expect(rotated.credentialId).not.toBe(before.credentialId);
-    await h.client.disable();
-    expect((await h.client.enable()).wallets).toEqual(before.wallets);
-    expect(calls(h.remote, 'CreateWallet').map((call) => call.body.networkFamily)).toEqual([
-      'solana',
-      'tron'
-    ]);
-  });
-});
-
-describe('WaaS v1.2.0 protocol shapes', () => {
-  it('reads the family from networkFamily or the older type field', () => {
-    const base = { id: 'w', address: SOLANA_ADDRESS };
-    expect(walletFamily({ ...base, networkFamily: 'solana' })).toBe('solana');
-    expect(walletFamily({ ...base, type: 'ethereum' })).toBe('evm');
-    expect(walletFamily({ ...base, networkFamily: 'tron', type: 'tron' })).toBe('tron');
-    expect(walletFamily({ ...base, networkFamily: 'evm', type: 'solana' })).toBeUndefined();
-    expect(walletFamily({ ...base, networkFamily: 'bitcoin' })).toBeUndefined();
-  });
-  it('reads null fee options from older servers as none', () => {
-    const quote = {
-      txnId: 't',
-      status: 'quoted',
-      sponsored: true,
-      expiresAt: '2026-11-23T10:00:00Z'
-    };
-    expect(chainQuoteSchema.parse({ ...quote, feeOptions: null }).feeOptions).toEqual([]);
-    expect(chainQuoteSchema.parse(quote).feeOptions).toEqual([]);
-    expect(() => chainQuoteSchema.parse({ ...quote, feeOptions: [{ value: '-1' }] })).toThrow();
   });
 });

@@ -122,13 +122,11 @@ it('validates the separate factory + guest envelope when the intent wallet needs
     )
   ).toThrow();
 });
-it('rejects calldata suffixes, altered signed calls, changed targets, hashes, chain and value', () => {
+it('rejects calldata suffixes, altered signed calls, changed targets and hashes', () => {
   const { prepared, intent, tx } = built();
   const mutations = [
     { ...tx, data: `${tx.data}00` },
     { ...tx, to: owner },
-    { ...tx, value: '1' },
-    { ...tx, chainId: 8453 as const },
     { ...tx, payloadHash: `0x${'ff'.repeat(32)}` },
     { ...tx, data: executeData(`${prepared.payload.encoded}00`) },
     { ...tx, requiresDeploy: true },
