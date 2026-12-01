@@ -22,8 +22,9 @@ Live: <https://oms-server-wallet-example.0xsequence.workers.dev> (a shared testn
 ![An in-memory user after the "Survive a restart" flow](docs/memory-restart.png)
 
 Everything runs on testnets: sponsored zero-value calls on Polygon Amoy (no funds needed), and native
-transfers on Solana devnet and Tron Nile, which are not sponsored: the demo shows each wallet's
-balance and links its faucet until it is funded. Guided flows walk through each behaviour, and
+transfers on Solana devnet and Tron Nile. Their fees are sponsored (Tron pays up to 2 TRX when its
+delegated resources do not cover them), but each wallet needs the coins it sends, so the demo shows
+each wallet's balance and links its faucet until it is funded. Guided flows walk through each behaviour, and
 every step shows up in the live trace.
 
 ## Run it locally
@@ -33,8 +34,10 @@ cp examples/server-wallet/.env.example examples/server-wallet/.env.local   # the
 pnpm dev:server-wallet-example                                             # http://localhost:5190
 ```
 
-One process serves the API, the browser app (Vite in middleware mode) and the live event stream.
-Nothing has to be deployed, except that WaaS must be able to verify your ID tokens.
+`.env.local` needs a project secret API key (`OMS_API_KEY`, `sk_…`) and its secret
+(`OMS_API_SECRET`), an ID token issuer (below) and an `ENCRYPTION_KEY`. One process serves the API,
+the browser app (Vite in middleware mode) and the live event stream. Nothing has to be deployed,
+except that WaaS must be able to verify your ID tokens.
 
 ### The ID token issuer
 
