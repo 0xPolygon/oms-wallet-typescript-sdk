@@ -263,7 +263,7 @@ export async function createWallets(
     .map((value) => value.trim())
     .filter(Boolean);
   const shared = {
-    secretKey: required('OMS_SECRET_KEY'),
+    apiKey: required('OMS_API_KEY'),
     apiSecret: required('OMS_API_SECRET'),
     oidc: {
       issuer: issuer.issuer,

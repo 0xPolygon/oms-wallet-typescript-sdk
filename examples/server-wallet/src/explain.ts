@@ -137,7 +137,7 @@ const oidc = {
 // Durable: encrypted records in your database,
 // one call at a time per user.
 const durable = createServerWalletService({
-  secretKey,
+  apiKey,
   apiSecret,
   oidc,
   approval: 'allow-immediate', // adds sendCall / sendTransfer
@@ -148,7 +148,7 @@ const durable = createServerWalletService({
 // In-memory: no database, no lock.
 // Your app keeps the txnIds it needs.
 const memory = createServerWalletService({
-  secretKey,
+  apiKey,
   apiSecret,
   oidc,
   approval: 'allow-immediate',
