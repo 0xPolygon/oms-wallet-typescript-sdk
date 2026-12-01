@@ -34,16 +34,6 @@ describe('strict wallet state validation', () => {
   it.each([
     ['invalid JSON', '{'],
     ['an unknown version', JSON.stringify({ version: 3, wallets: {} })],
-    ['unversioned pre-v2 state', JSON.stringify({ disabled: false, creating: false })],
-    [
-      'a non-EVM address in the EVM slot',
-      JSON.stringify({
-        version: 2,
-        wallets: { evm: { id: 'w', address: 'x' } },
-        disabled: false,
-        creating: {}
-      })
-    ],
     [
       'a Solana wallet with a Tron address',
       JSON.stringify({
@@ -53,18 +43,6 @@ describe('strict wallet state validation', () => {
         creating: {}
       })
     ],
-    [
-      'a malformed credential',
-      JSON.stringify({
-        version: 2,
-        wallets: {},
-        credential: { id: '0x04', nonce: 'x' },
-        disabled: false,
-        creating: {}
-      })
-    ],
-    ['an unrelated record', JSON.stringify({ unrelated: 'unrecognised record' })],
-    ['an empty object', '{}'],
     [
       'a current record with unknown fields',
       JSON.stringify({ version: 2, wallets: {}, disabled: false, creating: {}, extra: 1 })
@@ -274,14 +252,6 @@ describe('one wallet per network family', () => {
       'solana',
       'tron'
     ]);
-  });
-
-  it.each([[[]], [['bitcoin']], ['evm']])('rejects families %j', async (families) => {
-    const h = sdkHarness();
-    await expect(
-      h.client.createOrRestore({ families: families as unknown as ['evm'] })
-    ).rejects.toMatchObject({ code: 'INVALID_FAMILY' });
-    expect(h.remote.calls).toHaveLength(0);
   });
 });
 

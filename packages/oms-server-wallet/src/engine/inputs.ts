@@ -469,6 +469,7 @@ export function isTransientFailure(error: unknown): boolean {
   return (
     !(error instanceof WalletError) ||
     error.code === 'UPSTREAM_UNAVAILABLE' ||
+    error.code === 'CONFIGURATION' ||
     error.code === 'RESPONSE_TOO_LARGE'
   );
 }

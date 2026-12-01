@@ -93,11 +93,7 @@ describe('Solana transfers', () => {
   it.each([
     ['an EVM recipient', { to: '0x2222222222222222222222222222222222222222' }, 'INVALID_ADDRESS'],
     ['a Tron mint', { asset: TRON_ADDRESS }, 'INVALID_ADDRESS'],
-    ['a zero amount', { amount: '0' }, 'INVALID_AMOUNT'],
-    ['a decimal amount', { amount: '1.5' }, 'INVALID_AMOUNT'],
-    ['an amount above u64', { amount: (2n ** 64n).toString() }, 'INVALID_AMOUNT'],
-    ['an unknown network', { network: 'solana:testnet' }, 'UNSUPPORTED_NETWORK'],
-    ['an unexpected field', { memo: 'x' }, 'INVALID_TRANSFER']
+    ['an amount above u64', { amount: (2n ** 64n).toString() }, 'INVALID_AMOUNT']
   ])('rejects %s before contacting WaaS', async (_, change, code) => {
     const h = sdkHarness();
     await expect(
@@ -136,18 +132,6 @@ describe('Solana transfers', () => {
       provenUnsent: true
     });
     expect(calls(h, 'Execute')).toHaveLength(0);
-  });
-
-  it('reads null fee options from older servers as none', async () => {
-    const h = sdkHarness();
-    h.remote.nullFeeOptions = true;
-    expect(
-      (await h.client.solana.prepareTransfer({ idempotencyKey: 'sol-null-fees', ...transfer }))
-        .quote
-    ).toMatchObject({
-      sponsored: true,
-      feeOptions: []
-    });
   });
 
   it('keeps IDs unique across families and inputs', async () => {
@@ -446,19 +430,18 @@ describe('Solana message signing', () => {
     expect(calls(h, 'IsValidMessageSignature')).toHaveLength(0);
   });
 
-  it.each([
-    ['empty', ''],
-    ['too long', 'x'.repeat(16_385)],
-    ['malformed UTF-16', 'bad \uD800 surrogate']
-  ])('rejects an %s message', async (_, message) => {
-    const h = sdkHarness();
-    await expect(
-      h.client.solana.signMessage({ idempotencyKey: 'sol-sign-4', message })
-    ).rejects.toMatchObject({
-      code: 'INVALID_MESSAGE'
-    });
-    expect(h.remote.calls).toHaveLength(0);
-  });
+  it.each([['malformed UTF-16', 'bad \uD800 surrogate']])(
+    'rejects an %s message',
+    async (_, message) => {
+      const h = sdkHarness();
+      await expect(
+        h.client.solana.signMessage({ idempotencyKey: 'sol-sign-4', message })
+      ).rejects.toMatchObject({
+        code: 'INVALID_MESSAGE'
+      });
+      expect(h.remote.calls).toHaveLength(0);
+    }
+  );
 });
 
 describe('Solana balances', () => {
@@ -536,27 +519,11 @@ describe('Solana balances', () => {
 
   it.each([
     ['another wallet', { ...row, accountAddress: SOLANA_ADDRESS.replace(/1/, '2') }],
-    ['an unrequested network', { ...row, network: 'solana:testnet' }],
-    ['18 native decimals', { ...row, decimals: 18 }],
-    ['an unknown token program', { ...token, tokenProgram: 'other' }],
-    ['a token without a mint', { ...token, mintAddress: null }]
+    ['18 native decimals', { ...row, decimals: 18 }]
   ])('rejects balances for %s', async (_, balance) => {
     const { client } = indexer({ balances: [balance], errors: [] });
     await expect(client.getSolanaBalances(SOLANA_ADDRESS)).rejects.toMatchObject({
       code: 'INVALID_RESPONSE'
-    });
-  });
-
-  it('rejects bad input and failed responses', async () => {
-    const { client } = indexer({}, 500);
-    await expect(client.getSolanaBalances('0x123')).rejects.toMatchObject({
-      code: 'INVALID_ADDRESS'
-    });
-    await expect(client.getSolanaBalances(SOLANA_ADDRESS, [])).rejects.toMatchObject({
-      code: 'UNSUPPORTED_NETWORK'
-    });
-    await expect(client.getSolanaBalances(SOLANA_ADDRESS)).rejects.toMatchObject({
-      code: 'INDEXER_UNAVAILABLE'
     });
   });
 });

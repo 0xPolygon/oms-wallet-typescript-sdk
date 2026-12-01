@@ -20,7 +20,11 @@ export interface ApiAccessSource {
 }
 
 const tokenResponseSchema = z.object({
-  accessToken: z.string().min(1).max(8192),
+  // RFC 6750 b64token, so the token can never break or be echoed by header validation.
+  accessToken: z
+    .string()
+    .max(8192)
+    .regex(/^[A-Za-z0-9\-._~+/]+=*$/),
   tokenType: z.string().refine((value) => value.toLowerCase() === 'bearer'),
   expiresIn: z.number().int().positive().max(86_400),
   // The project ID goes into every request signature, so nothing else may reach it.
@@ -33,8 +37,10 @@ function renewalMargin(lifetimeMs: number): number {
   return Math.min(Math.max(lifetimeMs / 4, 10_000), lifetimeMs / 2);
 }
 
-// A failed renewal still serves the current token while this much of it is left.
+// A failed renewal still serves the current token while this much of it is left, and is retried
+// after this long rather than on every request.
 const MIN_USABLE_MS = 30_000;
+const RENEWAL_BACKOFF_MS = 10_000;
 
 /**
  * Exchanges the secret key at `POST /v0.13/auth/token` and caches the bearer token for every request
@@ -48,7 +54,6 @@ export class SecretKeyAccess implements ApiAccessSource {
     readonly expiresAt: number;
   };
   private pending?: Promise<ApiAccess>;
-  private projectId?: string;
 
   constructor(
     private readonly secretKey: string,
@@ -63,15 +68,18 @@ export class SecretKeyAccess implements ApiAccessSource {
     if (current && this.now() < current.renewAt) return Promise.resolve(current.access);
     this.pending ??= this.exchange()
       .catch((error: unknown) => {
-        // Only an outage falls back; a refused key or a changed project fails at once.
+        // Only an outage falls back; a refused key fails at once.
         const fallback = this.current;
+        const now = this.now();
         if (
           error instanceof WalletError &&
           error.code === 'UPSTREAM_UNAVAILABLE' &&
           fallback &&
-          this.now() < fallback.expiresAt - MIN_USABLE_MS
-        )
+          now < fallback.expiresAt - MIN_USABLE_MS
+        ) {
+          this.current = { ...fallback, renewAt: now + RENEWAL_BACKOFF_MS };
           return fallback.access;
+        }
         throw error;
       })
       .finally(() => {
@@ -88,9 +96,11 @@ export class SecretKeyAccess implements ApiAccessSource {
     const sentAt = this.now();
     const unavailable = (message: string, cause?: unknown) =>
       new WalletError('UPSTREAM_UNAVAILABLE', message, 502, cause === undefined ? {} : { cause });
+    // Called detached: Workers' native fetch throws when invoked as a method of another object.
+    const fetcher = this.fetcher;
     let response: Response;
     try {
-      response = await this.fetcher(`${this.environment.origin}/v0.13/auth/token`, {
+      response = await fetcher(`${this.environment.origin}/v0.13/auth/token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ apiKey: this.secretKey, apiSecret: this.apiSecret }),
@@ -127,7 +137,8 @@ export class SecretKeyAccess implements ApiAccessSource {
     try {
       parsed = tokenResponseSchema.parse(JSON.parse(text));
     } catch {
-      throw new WalletError('INVALID_RESPONSE', 'The OMS API returned an invalid token.', 502);
+      // Nothing reached WaaS, so an unusable token is an outage like any other.
+      throw unavailable('The OMS API returned an unusable token.');
     }
     const expectedMode = this.environment.mode === 'sdbx' ? 'sandbox' : 'live';
     if (parsed.projectMode !== expectedMode)
@@ -136,13 +147,6 @@ export class SecretKeyAccess implements ApiAccessSource {
         `The secret key is for a ${expectedMode} route, but the OMS API issued a ${parsed.projectMode} token.`,
         503
       );
-    if (this.projectId !== undefined && parsed.projectId !== this.projectId)
-      throw new WalletError(
-        'CONFIGURATION',
-        `The secret key was issued for ${this.projectId}, but the OMS API now names ${parsed.projectId}.`,
-        503
-      );
-    this.projectId = parsed.projectId;
     const lifetime = parsed.expiresIn * 1000;
     const expiresAt = sentAt + lifetime;
     const access = { projectId: parsed.projectId, token: parsed.accessToken };

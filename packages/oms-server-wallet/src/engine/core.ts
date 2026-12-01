@@ -320,14 +320,15 @@ export class EngineCore {
     readStatus: () => Promise<TransactionStatus>,
     beforeSubmit?: () => unknown
   ): Promise<void> {
+    // API access comes first, so a token outage leaves the operation unsent and a slow exchange
+    // cannot outlast the quote and credential checks below.
+    const access = await this.config.transport.authorize();
+    this.assertProject(state, access);
     await this.assertSubmittable(state, op);
     if (beforeSubmit) {
       await beforeSubmit();
       await this.assertSubmittable(state, op);
     }
-    // API access is settled before the journal, so a token outage leaves the operation unsent.
-    const access = await this.config.transport.authorize();
-    this.assertProject(state, access);
     op.status = 'submitting';
     op.submitted = true;
     await this.writeOperation(op);
@@ -630,14 +631,19 @@ export class EngineCore {
           'A previous create request has an unknown outcome. Try again in two minutes; no duplicate wallet will be created.',
           409
         );
+      // A token outage must not mark a create as sent.
+      const access = await this.config.transport.authorize();
+      this.assertProject(state, access);
       state.creating[family] = new Date(this.now()).toISOString();
       await this.save(state);
       let answered = false;
       try {
-        const response = await this.call(state, 'CreateWallet', {
-          networkFamily: family,
-          reference: this.config.subject
-        });
+        const response = await this.call(
+          state,
+          'CreateWallet',
+          { networkFamily: family, reference: this.config.subject },
+          access
+        );
         answered = true;
         const { wallet } = parseWaas(z.object({ wallet: walletSchema }), response);
         if (walletFamily(wallet) !== family || !isWalletAddress(family, wallet.address))

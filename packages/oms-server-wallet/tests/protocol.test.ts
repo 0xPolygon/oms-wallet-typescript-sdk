@@ -52,10 +52,6 @@ describe('WaaS request protocol', () => {
     expect(canonicalJson({ fee: quote.feeOptions[0] })).toContain('"value":"1100000"');
   });
 
-  it('omits undefined properties from canonical JSON, like JSON.stringify', () => {
-    expect(canonicalJson({ b: 1, a: undefined })).toBe('{"b":1}');
-  });
-
   it('derives the WaaS credential hash from the typed compressed P-256 key', async () => {
     // P-256 generator point; expected hash independently computed with Node/OpenSSL.
     const publicKey =

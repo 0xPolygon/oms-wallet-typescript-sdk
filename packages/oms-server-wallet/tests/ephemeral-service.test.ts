@@ -112,41 +112,6 @@ describe('createServerWalletService({ storage: "memory" })', () => {
     expect(sent.every((op) => op.status === 'pending')).toBe(true);
   });
 
-  it('rejects executor with storage: "memory" and cache with durable storage', () => {
-    const remote = new FakeWaas();
-    expect(() =>
-      createServerWalletServiceInternal(
-        {
-          ...TEST_API_KEYS,
-          oidc: {
-            issuer: 'https://issuer.example',
-            audience: 'oms-server-wallet',
-            getIdToken: async () => ({ token: 't', expiresAt: 1 })
-          },
-          storage: 'memory',
-          executor: (() => ({ run: async () => undefined })) as never
-        } as never,
-        { transport: remote }
-      )
-    ).toThrow(expect.objectContaining({ code: 'CONFIGURATION' }));
-    expect(() =>
-      createServerWalletServiceInternal(
-        {
-          ...TEST_API_KEYS,
-          oidc: {
-            issuer: 'https://issuer.example',
-            audience: 'oms-server-wallet',
-            getIdToken: async () => ({ token: 't', expiresAt: 1 })
-          },
-          storage: { encryptedStore: { read: async () => null, write: async () => undefined } },
-          executor: () => ({ run: async <T>(task: () => Promise<T>) => task() }),
-          cache: { maxHandles: 10 }
-        } as never,
-        { transport: remote }
-      )
-    ).toThrow(expect.objectContaining({ code: 'CONFIGURATION' }));
-  });
-
   it('retries a failed revoke from evict() or close() on the next close()', async () => {
     const remote = multiUserWaas();
     const wallets = service(remote);

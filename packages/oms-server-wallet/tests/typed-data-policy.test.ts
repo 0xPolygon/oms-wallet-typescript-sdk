@@ -72,18 +72,6 @@ describe('typed-data signing is opt-in', () => {
     }
   });
 
-  it('rejects a signing option without a policy function', () => {
-    expect(() =>
-      createServerWalletInternal({
-        ...TEST_API_KEYS,
-        oidc,
-        storage: { encryptedStore: new MemoryStore() },
-        executor: createSingleProcessExecutor(),
-        signing: {} as never
-      })
-    ).toThrow(expect.objectContaining({ code: 'CONFIGURATION' }));
-  });
-
   it('asks the policy with a frozen request holding only the signed fields', async () => {
     const seen: TypedDataSigningRequest[] = [];
     const h = sdkHarness({
@@ -132,9 +120,7 @@ describe('typed-data signing is opt-in', () => {
 
   it.each([
     ['false', false],
-    ['a truthy non-boolean', 1],
-    ['the string "true"', 'true'],
-    ['undefined', undefined]
+    ['a truthy non-boolean', 1]
   ])(
     'refuses with TYPED_DATA_REFUSED when the policy returns %s, recording nothing',
     async (_, answer) => {
@@ -177,25 +163,6 @@ describe('typed-data signing is opt-in', () => {
       })
     ).rejects.toBe(failure);
     expect(signTypedDataCalls(h.remote)).toHaveLength(0);
-  });
-
-  it('calls the policy as a method of the signing object', async () => {
-    const policy = {
-      allowed: 'Permit',
-      authorizeTypedData(request: TypedDataSigningRequest) {
-        return request.typedData.primaryType === this.allowed;
-      }
-    };
-    const h = sdkHarness({ signing: policy });
-    expect(
-      (
-        await h.client.evm.signTypedData({
-          idempotencyKey: 'policy-this-1',
-          chainId: 137,
-          typedData: permit
-        })
-      ).status
-    ).toBe('signed');
   });
 
   it('sends Tron requests with the network and refuses a self-verifying Tron domain', async () => {

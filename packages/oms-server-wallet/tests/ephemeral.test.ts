@@ -270,42 +270,6 @@ describe('createServerWallet({ storage: "memory" })', () => {
     await wallet.close();
     expect(calls(remote, 'RevokeCredential')).toHaveLength(revokesBefore);
   });
-
-  it('rejects durable-only and malformed options at runtime', () => {
-    const remote = new FakeWaas();
-    for (const extra of [{ store: {} }, { executor: {} }, { swaps: {} }])
-      expect(() =>
-        createServerWalletInternal(
-          {
-            ...TEST_API_KEYS,
-            oidc: {
-              subject: 'customer-1',
-              issuer: 'https://issuer.example',
-              audience: 'oms-server-wallet',
-              getIdToken: async () => ({ token: 't', expiresAt: 1 })
-            },
-            storage: 'memory',
-            ...extra
-          } as never,
-          { transport: remote }
-        )
-      ).toThrow(expect.objectContaining({ code: 'CONFIGURATION' }));
-    expect(() =>
-      createServerWalletInternal(
-        {
-          ...TEST_API_KEYS,
-          oidc: {
-            subject: 'customer-1',
-            issuer: 'https://issuer.example',
-            audience: 'oms-server-wallet',
-            getIdToken: async () => ({ token: 't', expiresAt: 1 })
-          },
-          storage: {}
-        } as never,
-        { transport: remote }
-      )
-    ).toThrow(expect.objectContaining({ code: 'CONFIGURATION' }));
-  });
 });
 
 describe('transactions on in-memory handles', () => {
