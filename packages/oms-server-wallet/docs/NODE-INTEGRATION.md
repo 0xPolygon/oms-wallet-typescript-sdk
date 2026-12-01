@@ -171,7 +171,7 @@ import { createServerWallet } from '@polygonlabs/oms-server-wallet-sdk';
 export async function signChallenge(subject: string, message: string) {
   const wallet = createServerWallet({
     secretKey: required('OMS_SECRET_KEY'),
-  apiSecret: required('OMS_API_SECRET'),
+    apiSecret: required('OMS_API_SECRET'),
     oidc: { issuer, audience, subject, getIdToken: () => issueIdToken(subject) },
     storage: 'memory'
   });

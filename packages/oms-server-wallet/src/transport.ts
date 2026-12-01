@@ -22,7 +22,7 @@ export { boundedText } from './http.js';
 export interface RpcTransport {
   /** API access for the next request; throws before anything is sent. */
   authorize(): Promise<ApiAccess>;
-  /** Sends one request, with `access` from `authorize()` or, when omitted, a fresh one. */
+  /** Sends one request, with `access` from `authorize()`, or calls `authorize()` itself when omitted. */
   request(
     method: string,
     body: Record<string, unknown>,
@@ -93,6 +93,14 @@ export class WaasTransport implements RpcTransport {
       await response.body?.cancel().catch(() => undefined);
       throw new WalletError('UPSTREAM_REDIRECT', 'WaaS redirects are not permitted.', 502);
     }
+    const encodedDocument = response.headers.get(ATTESTATION_DOCUMENT_HEADER);
+    if (!encodedDocument && response.status === 401 && granted) {
+      // An unattested 401 is the gateway refusing the token. It proves nothing about the request,
+      // so it stays a transport failure; the next request exchanges the key again.
+      this.access.reject(granted.token);
+      await response.body?.cancel().catch(() => undefined);
+      throw unavailable(new Error('The OMS API gateway refused the access token.'));
+    }
     let responseBody: string;
     try {
       responseBody = await boundedText(response);
@@ -105,13 +113,6 @@ export class WaasTransport implements RpcTransport {
       )
         throw error;
       throw unavailable(error);
-    }
-    const encodedDocument = response.headers.get(ATTESTATION_DOCUMENT_HEADER);
-    if (!encodedDocument && response.status === 401 && granted) {
-      // An unattested 401 is the gateway refusing the token. It proves nothing about the request,
-      // so it stays a transport failure; the next request exchanges the key again.
-      this.access.reject(granted.token);
-      throw unavailable(new Error('The OMS API gateway refused the access token.'));
     }
     try {
       if (!encodedDocument || encodedDocument.length > 64_000)

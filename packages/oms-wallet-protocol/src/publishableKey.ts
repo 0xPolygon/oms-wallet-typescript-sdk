@@ -119,8 +119,12 @@ export type SecretKeyRoute = Omit<PublishableKeyRoute, 'projectId'>;
  * project: the project comes from the `POST /v0.13/auth/token` exchange.
  */
 export function routeSecretKey(secretKey: string): SecretKeyRoute | undefined {
-  const route = routes.find(({ prefix }) => secretKey.startsWith(`sk_${prefix.slice(3)}`));
-  if (!route || !/^[A-Za-z0-9]+$/.test(secretKey.slice(route.prefix.length))) return undefined;
+  const route = routes.find(({ prefix }) =>
+    secretKey.startsWith(`sk_${prefix.slice('pk_'.length)}`)
+  );
+  if (!route) return undefined;
+  const prefix = `sk_${route.prefix.slice('pk_'.length)}`;
+  if (!/^[A-Za-z0-9]+$/.test(secretKey.slice(prefix.length))) return undefined;
   return {
     apiUrl: route.apiUrl,
     stage: route.stage,

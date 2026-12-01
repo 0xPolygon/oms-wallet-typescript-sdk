@@ -33,7 +33,7 @@ The SDK authenticates with a project **secret key**: `secretKey` is the key ID (
 
 - The key's prefix selects the API host and the enclave measurements, so construction makes no network call.
 - On first use the SDK exchanges the key at `POST /v0.13/auth/token` for a short-lived bearer token, shares it across every wallet a factory makes, and renews it before it expires. The token names the project; the SDK signs requests for that project.
-- Durable wallet state records its project the first time it is used and refuses a secret key for another project with `CONFIGURATION`. Give each project its own storage.
+- Wallet state records its project the first time it calls WaaS, and every later WaaS call with a secret key for another project fails with `CONFIGURATION` before it is sent. Local reads, `cancel` and `disable` do not call WaaS and are not checked, so give each project its own storage.
 - Rotating the secret key, or using another key of the same project, keeps every wallet and record.
 
 ## Quick start (single-identity wallet)
@@ -383,7 +383,7 @@ A clustered backend supplies an `ExecutorProvider` backed by a distributed lock,
 
 ## Custody: protect the OIDC signing key
 
-WaaS trusts ID tokens from your registered issuer. Whoever can mint an ID token for a subject, together with your publishable key (which is not a secret), controls that subject's wallet. Treat the issuer's signing key as the custody key for every wallet:
+WaaS trusts ID tokens from your registered issuer. Whoever can mint an ID token for a subject controls that subject's wallet: the project's publishable key, which browser apps embed, is enough to call WaaS with it, so the secret key does not protect wallets. Treat the issuer's signing key as the custody key for every wallet:
 
 - Keep it in a KMS or HSM and sign ID tokens there; never ship it in application config or images.
 - Mint tokens only inside the backend path that has already authorized the end user, and only for that user's subject.

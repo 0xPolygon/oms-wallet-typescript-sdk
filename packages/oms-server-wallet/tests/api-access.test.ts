@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { SecretKeyAccess } from '../src/apiAccess.js';
 import { environmentFromSecretKey } from '../src/environment.js';
+import { WalletError } from '../src/errors.js';
+import { IndexerClient } from '../src/indexer.js';
 import { generateCredential } from '../src/protocol.js';
 import { WaasTransport } from '../src/transport.js';
 import { createServerWallet, createServerWalletService } from '../src/wallet.js';
-import { StaticAccess, TEST_API_KEYS, sdkHarness, testIndexer } from './helpers.js';
+import { StaticAccess, TEST_API_KEYS, sdkHarness } from './helpers.js';
 
 const SECRET_KEY = 'sk_dev_sdbx_01m8rs0r5cefrsgjxavbv4ypsr';
 const API_SECRET = 'api-secret-value';
@@ -83,7 +85,7 @@ describe('secret key exchange', () => {
     await expect(source.authorize()).rejects.toMatchObject({ code: 'UPSTREAM_UNAVAILABLE' });
   });
 
-  it('maps refusals, outages and malformed answers without leaking the secret', async () => {
+  it('maps refusals, outages and unusable tokens, with no secret in the message', async () => {
     const cases: [() => Response | Promise<Response>, string][] = [
       [() => Response.json({ error: 'Unauthorized' }, { status: 401 }), 'CONFIGURATION'],
       [() => Response.json({ error: 'Bad' }, { status: 400 }), 'CONFIGURATION'],
@@ -94,10 +96,11 @@ describe('secret key exchange', () => {
         () => new Response(null, { status: 302, headers: { Location: 'https://evil.example' } }),
         'UPSTREAM_REDIRECT'
       ],
-      [() => new Response('not json'), 'INVALID_RESPONSE'],
-      [() => tokenResponse({ tokenType: 'mac' }), 'INVALID_RESPONSE'],
-      [() => tokenResponse({ projectId: 'prj_x", scope="evil' }), 'INVALID_RESPONSE'],
-      [() => tokenResponse({ expiresIn: 0 }), 'INVALID_RESPONSE'],
+      [() => new Response('not json'), 'UPSTREAM_UNAVAILABLE'],
+      [() => tokenResponse({ tokenType: 'mac' }), 'UPSTREAM_UNAVAILABLE'],
+      [() => tokenResponse({ projectId: 'prj_x", scope="evil' }), 'UPSTREAM_UNAVAILABLE'],
+      [() => tokenResponse({ accessToken: 'a b\r\nX-Injected: 1' }), 'UPSTREAM_UNAVAILABLE'],
+      [() => tokenResponse({ expiresIn: 0 }), 'UPSTREAM_UNAVAILABLE'],
       [() => tokenResponse({ projectMode: 'live' }), 'CONFIGURATION']
     ];
     for (const [answer, code] of cases) {
@@ -107,6 +110,41 @@ describe('secret key exchange', () => {
       expect(error, code).toMatchObject({ code });
       expect(String((error as Error).message)).not.toContain(API_SECRET);
     }
+  });
+
+  it('retries a failed renewal after 10 seconds, not on every request', async () => {
+    let now = 1_000_000;
+    let down = false;
+    const fetcher = vi.fn<typeof fetch>(async () => {
+      if (down) throw new TypeError('fetch failed');
+      return tokenResponse();
+    });
+    const source = access(fetcher, () => now);
+    const first = await source.authorize();
+    down = true;
+    now += 230_000;
+    expect(await source.authorize()).toEqual(first);
+    now += 5_000;
+    expect(await source.authorize()).toEqual(first);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    now += 6_000;
+    expect(await source.authorize()).toEqual(first);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it('calls fetch detached, as Workers native fetch requires', async () => {
+    function workersFetch(this: unknown, ...args: Parameters<typeof fetch>): Promise<Response> {
+      if (this !== undefined) throw new TypeError('Illegal invocation');
+      return String(args[0]).endsWith('/auth/token')
+        ? Promise.resolve(tokenResponse())
+        : Promise.resolve(Response.json({ nativeBalances: [], balances: [] }));
+    }
+    const source = access(workersFetch as typeof fetch);
+    await expect(source.authorize()).resolves.toMatchObject({ projectId: 'prj_01kqa06hyyetj' });
+    const indexer = new IndexerClient(source, environment, workersFetch as typeof fetch);
+    await expect(
+      indexer.getBalances('0x1111111111111111111111111111111111111111', { chainIds: [137] })
+    ).resolves.toMatchObject({ items: [] });
   });
 
   it('refuses a token that names a different project than the key had', async () => {
@@ -156,7 +194,8 @@ describe('bearer requests', () => {
 
   it('sends indexer calls with the bearer token and drops a refused one', async () => {
     let headers: Headers | undefined;
-    const indexer = testIndexer(async (_url, init) => {
+    const source = new StaticAccess();
+    const indexer = new IndexerClient(source, environment, async (_url, init) => {
       headers = new Headers(init?.headers);
       return new Response('', { status: 401 });
     });
@@ -165,6 +204,7 @@ describe('bearer requests', () => {
     ).rejects.toMatchObject({ code: 'INDEXER_UNAVAILABLE' });
     expect(headers?.get('Authorization')).toBe('Bearer test-token');
     expect(headers?.get('Api-Key')).toBeNull();
+    expect(source.rejected).toEqual(['test-token']);
   });
 });
 
@@ -178,6 +218,49 @@ describe('wallet state and the project', () => {
     h.remote.projectId = 'prj_other';
     await expect(h.client.rotateCredential()).rejects.toMatchObject({ code: 'CONFIGURATION' });
     expect(h.remote.calls).toHaveLength(calls);
+  });
+
+  it('does not mark a create as sent when no API token can be had', async () => {
+    const h = sdkHarness();
+    await h.client.createOrRestore({ families: ['evm'] });
+    const authorize = h.remote.authorize.bind(h.remote);
+    h.remote.authorize = async () => {
+      // The token taken right before CreateWallet is the first one after the wallet list read.
+      if (h.remote.calls.at(-1)?.method === 'ListWallets') throw new Error('auth/token down');
+      return authorize();
+    };
+    await expect(h.client.createOrRestore({ families: ['evm', 'solana'] })).rejects.toThrow(
+      'auth/token down'
+    );
+    expect(
+      h.remote.calls.some(
+        (call) => call.method === 'CreateWallet' && call.body.networkFamily === 'solana'
+      )
+    ).toBe(false);
+    expect((await h.client.inspect()).creationUncertain).toBe(false);
+  });
+
+  it('keeps a prepare resumable when the API token is refused', async () => {
+    const h = sdkHarness();
+    await h.client.createOrRestore();
+    const transfer = {
+      idempotencyKey: 'token-refused',
+      chainId: 137 as const,
+      to: '0x2222222222222222222222222222222222222222',
+      asset: 'native' as const,
+      amount: '1'
+    };
+    h.remote.failAuthorize = new WalletError(
+      'CONFIGURATION',
+      'The OMS API refused the secret key.',
+      503
+    );
+    await expect(h.client.evm.prepareTransfer(transfer)).rejects.toMatchObject({
+      code: 'CONFIGURATION'
+    });
+    expect(await h.client.evm.getOperation('token-refused')).toMatchObject({ status: 'preparing' });
+    h.remote.failAuthorize = undefined;
+    expect(await h.client.evm.prepareTransfer(transfer)).toMatchObject({ status: 'quoted' });
   });
 
   it('leaves a transaction unsent and quoted when no API token can be had', async () => {

@@ -106,6 +106,11 @@ const gatewaySchema = z.object({
   errors: z.array(z.object({ network: z.string(), reason: z.string() }))
 });
 
+const indexerUnavailable = (cause: unknown) =>
+  new WalletError('INDEXER_UNAVAILABLE', 'Balance service request did not complete.', 502, {
+    cause
+  });
+
 /**
  * Balances come from the indexer and are not attested by the wallet enclave: use them for display
  * and preflight checks only, never as proof of funds.
@@ -119,9 +124,10 @@ export class IndexerClient {
   /** POST to the indexer gateway with a bearer token; a refused token is dropped for the next call. */
   private async post(url: string, webrpc: string, body: string): Promise<Response> {
     const { token } = await this.access.authorize();
+    const fetcher = this.fetcher;
     let response: Response;
     try {
-      response = await this.fetcher(url, {
+      response = await fetcher(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -133,14 +139,7 @@ export class IndexerClient {
         signal: AbortSignal.timeout(20_000)
       });
     } catch (error) {
-      throw new WalletError(
-        'INDEXER_UNAVAILABLE',
-        'Balance service request did not complete.',
-        502,
-        {
-          cause: error
-        }
-      );
+      throw indexerUnavailable(error);
     }
     if (response.status === 401) this.access.reject(token);
     return response;
@@ -195,10 +194,6 @@ export class IndexerClient {
         `Select networks from: ${supported.join(', ')}.`
       );
     const requested = [...new Set(networks)];
-    const unavailable = (cause: unknown) =>
-      new WalletError('INDEXER_UNAVAILABLE', 'Balance service request did not complete.', 502, {
-        cause
-      });
     const response = await this.post(
       url,
       webrpc,
@@ -217,7 +212,7 @@ export class IndexerClient {
         (error.code === 'RESPONSE_TOO_LARGE' || error.code === 'INVALID_RESPONSE')
       )
         throw error;
-      throw unavailable(error);
+      throw indexerUnavailable(error);
     }
     if (!response.ok)
       throw new WalletError(
@@ -299,10 +294,6 @@ export class IndexerClient {
     for (const id of requestedChainIds) requireChain(id);
     const requestedSet = new Set<number>(requestedChainIds);
 
-    const unavailable = (cause: unknown) =>
-      new WalletError('INDEXER_UNAVAILABLE', 'Balance service request did not complete.', 502, {
-        cause
-      });
     const response = await this.post(
       this.environment.indexerUrl,
       'webrpc@v0.31.2;gen-typescript@v0.23.1;sequence-indexer@v0.4.0',
@@ -322,7 +313,7 @@ export class IndexerClient {
         (error.code === 'RESPONSE_TOO_LARGE' || error.code === 'INVALID_RESPONSE')
       )
         throw error;
-      throw unavailable(error);
+      throw indexerUnavailable(error);
     }
     if (!response.ok)
       throw new WalletError(
