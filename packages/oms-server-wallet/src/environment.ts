@@ -79,8 +79,8 @@ export function requireChain(id: number) {
 }
 
 /** The API origin, stage, mode and enclave measurements a secret key's prefix names. */
-export function environmentFromSecretKey(secretKey: unknown): ResolvedEnvironment {
-  const route = typeof secretKey === 'string' ? routeSecretKey(secretKey) : undefined;
+export function environmentFromSecretKey(apiKey: unknown): ResolvedEnvironment {
+  const route = typeof apiKey === 'string' ? routeSecretKey(apiKey) : undefined;
   if (!route)
     throw new WalletError(
       'CONFIGURATION',

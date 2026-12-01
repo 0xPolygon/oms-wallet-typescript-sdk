@@ -278,7 +278,7 @@ describe('swaps: trails(...) binding, scope isolation, and coordination marker',
     });
 
     const baseOpts = {
-      secretKey: 'sk_live_abc',
+      apiKey: 'sk_live_abc',
       apiSecret: 'secret',
       oidc: {
         issuer: 'https://issuer.example',
@@ -301,7 +301,7 @@ describe('swaps: trails(...) binding, scope isolation, and coordination marker',
     // Wrong scope (wallet -> createServerWalletService) fails closed.
     expect(() =>
       createServerWalletService({
-        secretKey: 'sk_live_abc',
+        apiKey: 'sk_live_abc',
         apiSecret: 'secret',
         oidc: {
           issuer: 'https://issuer.example',
@@ -433,7 +433,7 @@ describe('swaps: trails(...) binding, scope isolation, and coordination marker',
     await w1.createOrRestore();
     await w2.createOrRestore();
     expect(walletStorage.data.size).toBe(2);
-    const env = environmentFromSecretKey(TEST_API_KEYS.secretKey);
+    const env = environmentFromSecretKey(TEST_API_KEYS.apiKey);
     expect(
       walletStorage.data.has(
         computeIdentityNamespace({

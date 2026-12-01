@@ -159,6 +159,61 @@ describe('several processes advancing one swap', () => {
   });
 });
 
+describe('settling a step another process refused unsent', () => {
+  it('lets another store resolve its copy after the swap expired', async () => {
+    const h = await swapHarness();
+    await h.confirm();
+    await h.tick(3);
+    const { fundingId } = await h.record();
+    const otherStore = new MemoryStore();
+    const other = await h.worker(otherStore);
+    // The other process adopts the journaled funding, then this process's Execute is refused
+    // unsent because its credential expired, and the quote expires before anyone ticks again.
+    const save = h.store.save.bind(h.store);
+    let raced = false;
+    h.store.save = async (entry, options) => {
+      const result = await save(entry, options);
+      if (!raced && (await h.store.codec!.decode(entry)).funding?.status === 'submitting') {
+        raced = true;
+        await other.swaps
+          .resolveReconciliation({ swapId: entry.id, txnId: 'adopt', resolution: 'not-broadcast' })
+          .catch(() => undefined);
+        const state = JSON.parse((await h.waas.store.read('wallet'))!);
+        state.credential.expiresAt = new Date(0).toISOString();
+        await h.waas.store.write('wallet', JSON.stringify(state));
+      }
+      return result;
+    };
+    await h.tick();
+    h.store.save = save;
+    h.advance(20 * 60_000);
+    await h.tick();
+    expect((await h.record()).phase).toBe('expired');
+    const copy = () => JSON.parse(otherStore.values.get(`operation:${fundingId}`)!);
+    expect(copy().status).toBe('submitting');
+    await expect(
+      other.swaps.resolveReconciliation({
+        swapId: 'swap-test-0001',
+        txnId: copy().quote.txnId,
+        resolution: 'not-broadcast'
+      })
+    ).resolves.toMatchObject({ phase: 'expired' });
+    expect(copy().status).toBe('failed');
+  });
+
+  it('retries at once when its own quote outlived its credential', async () => {
+    const h = await swapHarness();
+    await h.confirm();
+    await h.tick(3);
+    const { fundingId } = await h.record();
+    const state = JSON.parse((await h.waas.store.read('wallet'))!);
+    state.credential.expiresAt = new Date(0).toISOString();
+    await h.waas.store.write('wallet', JSON.stringify(state));
+    await h.tick();
+    expect((await h.record()).fundingId).toBe(`${fundingId}_r1`);
+  });
+});
+
 describe('swaps on in-memory handles', () => {
   it('runs a swap from in-memory handles that share only the swap store, funding it once', async () => {
     const h = await swapHarness();
@@ -186,5 +241,12 @@ describe('swaps on in-memory handles', () => {
     expect((await h.record()).fundingConfirmed).toBe(true);
     expect(executes(h)).toHaveLength(1);
     await Promise.all([a.close(), b.close()]);
+  });
+
+  it('asks for a restore before reading swaps on a handle with no wallet bound', async () => {
+    const h = await swapHarness();
+    await h.confirm();
+    const fresh = await h.ephemeralWorker(false);
+    await expect(fresh.swaps.tick()).rejects.toMatchObject({ code: 'WALLET_NOT_INITIALIZED' });
   });
 });

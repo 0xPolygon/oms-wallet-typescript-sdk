@@ -63,7 +63,7 @@ during `tick()` or `reconcile()` records its code on the swap. Settlement codes 
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `CONFIGURATION` | Invalid factory options: secret key or API secret, OIDC, storage, executor, attestation, swaps, or cross-mode options (`executor` with `storage: 'memory'`, or `cache` with durable storage). Also thrown on first use when the OMS API refuses the secret key, issues a token for the other mode, or names a different project than the wallet's stored state; when `oidc.getIdToken` returns something other than `{ token, expiresAt }`; and when `SwapStore.save` returns something other than `'saved'`, `'conflict'` or `'intent-taken'`. | Fix the configuration; the message names the field. Give each project its own storage. |
+| `CONFIGURATION` | Invalid factory options: secret key or API secret, OIDC, storage, executor, attestation, swaps, or cross-mode options (`executor` with `storage: 'memory'`, or `cache` with durable storage). Also thrown on first use when the OMS API refuses the secret key, issues a token for the other mode, names no usable project, or names a different project than the wallet's stored state; when `oidc.getIdToken` returns something other than `{ token, expiresAt }`; and when `SwapStore.save` returns something other than `'saved'`, `'conflict'` or `'intent-taken'`. | Fix the configuration; the message names the field. Give each project its own storage. |
 | `RPC_CONFIGURATION` | A Trails chain has no valid HTTPS RPC endpoint. | Configure `chains` in `trails(...)`. |
 | `UNSUPPORTED_PROTOCOL` | The Trails endpoint does not speak the required protocol version. | Point Trails at a supported endpoint. |
 
@@ -93,7 +93,7 @@ during `tick()` or `reconcile()` records its code on the swap. Settlement codes 
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `WALLET_NOT_INITIALIZED` | The family's wallet has not been created or restored on this handle; an in-memory handle's `restore()` found none on WaaS; in-memory transactions never create one. | Call `createOrRestore` (durable) or `create()` where the user's wallets are first set up (in-memory). |
+| `WALLET_NOT_INITIALIZED` | The family's wallet has not been created or restored on this handle (including `swaps.tick()` / `swaps.list()` before the EVM wallet is restored); an in-memory handle's `restore()` found none on WaaS; in-memory transactions never create one. | Call `createOrRestore` (durable) or `create()` where the user's wallets are first set up (in-memory). |
 | `WALLET_DISABLED` | The wallet is disabled. `execute` and `send*` refuse a prepared transaction too, even if revoking the credential failed; the operation stays `quoted`. | `enable()` it, or stop using it. |
 | `WALLET_CLOSED` | The in-memory handle or in-memory wallet service was closed. | Create a new handle (or service). |
 | `WALLET_MISMATCH` | WaaS shows a different wallet than the one bound, the identity has several wallets for a family and none was selected, a selected wallet is not the identity's, or a swap belongs to another wallet. | For duplicates, list them with `listWallets()`, choose one (for example the one holding funds) and pass it as `wallets` to `createOrRestore` / `restore`. Otherwise investigate; do not retry blindly. |
@@ -158,7 +158,7 @@ during `tick()` or `reconcile()` records its code on the swap. Settlement codes 
 | `SWAP_CONFLICT` | Another worker saved this swap first (the swap store's compare-and-set refused the write), or another process prepared this step's transaction less than a minute ago. | Nothing to undo: read the swap again; the other worker owns that step. `tick()` skips it on its own. |
 | `SWAPS_DISABLED` | Swaps are disabled (`enabled: false`): new swaps, confirmation and funding are refused; observation and recovery continue. | Re-enable swaps to start or fund one. |
 | `SWAP_UNAVAILABLE` | A swap step failed with an error that is not a `WalletError` (recorded on the swap). | `reconcile` or `tick` later. |
-| `SWAP_ENVIRONMENT_CHANGED` | The swap was created with a different `trails({ environment })` value. | Restore the original `environment`. |
+| `SWAP_ENVIRONMENT_CHANGED` | The swap was created with a different `trails({ environment })` value. `swaps.list()` still lists such swaps; acting on one reports this code. | Restore the original `environment`. |
 | `INVALID_SWAP_QUOTE` | The Trails quote does not match the requested swap or funding contract. | Request a new quote. |
 | `INTENT_ALREADY_TRACKED` | Another swap already tracks this Trails intent. | Use the existing swap. |
 | `INTENT_NOT_FUNDABLE` | Trails will not accept funding for the intent. | Quote a new swap. |

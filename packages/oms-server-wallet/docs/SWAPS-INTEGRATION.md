@@ -20,7 +20,7 @@ declare const stateStore: StateStore;
 declare const swapStore: SwapStore;
 
 const wallet = createServerWallet({
-  secretKey: env.OMS_SECRET_KEY,
+  apiKey: env.OMS_API_KEY,
   apiSecret: env.OMS_API_SECRET,
   oidc: { issuer, audience, subject, getIdToken },
   storage: { adapter: stateStore, encryptionKey: env.ENCRYPTION_KEY },
@@ -57,7 +57,7 @@ declare const stateStorage: NamespacedStateStore;
 declare const swapStorage: NamespacedSwapStore;
 
 const wallets = createServerWalletService({
-  secretKey: process.env.OMS_SECRET_KEY!,
+  apiKey: process.env.OMS_API_KEY!,
   apiSecret: process.env.OMS_API_SECRET!,
   oidc: { issuer, audience, getIdToken },
   storage: { adapter: stateStorage, encryptionKey: process.env.ENCRYPTION_KEY! },
@@ -151,7 +151,7 @@ Each swap step also runs under the wallet's executor, which durable storage requ
 
 `storage.encryptionKey` is 32 base64-encoded bytes. It may be the wallet state key: swap records use a key derived separately for each wallet namespace. The SDK cannot detect a store that returns an older authentic version of an entry, so `save` must never be rolled back (restore a backup only together with the matching wallet state). It also trusts the store to list every entry: `list({ active: true })` decides which swaps hold a chain, so never delete an entry or change its `active` field outside the SDK.
 
-An active entry that fails authentication (edited, wrong key, another wallet) does not stop the others: `tick()` keeps advancing the readable swaps and reports the bad entry's ID in `unreadable`, and `list()` does the same per page. Until it is repaired or removed, every EVM debit of the wallet fails with `STORAGE_INTEGRITY`, because the chain it holds cannot be known.
+An active entry that fails authentication (edited, wrong key, another wallet) does not stop the others: `tick()` keeps advancing the readable swaps and reports the bad entry's ID in `unreadable`, and `list()` does the same per page. `list()` also lists swaps created under another `trails({ environment })`; acting on one of them reports `SWAP_ENVIRONMENT_CHANGED`. Until it is repaired or removed, every EVM debit of the wallet fails with `STORAGE_INTEGRITY`, because the chain it holds cannot be known.
 
 Always arrange a durable wake-up (`nextAt`) before committing an action that can reach an external service. On Cloudflare Workers, use one SQLite Durable Object per wallet with one alarm set to the earliest active `nextAt`, and never hold `blockConcurrencyWhile` open across network I/O.
 

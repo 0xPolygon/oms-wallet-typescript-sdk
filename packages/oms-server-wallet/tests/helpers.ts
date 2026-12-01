@@ -35,13 +35,13 @@ export const TRON_RECIPIENT = hexToTron('0x4444444444444444444444444444444444444
 const TEST_PROJECT_ID = 'prj_test';
 /** Secret-key options for a dev route; the fake transports never exchange them. */
 export const TEST_API_KEYS = {
-  secretKey: 'sk_dev_live_testkey',
+  apiKey: 'sk_dev_live_testkey',
   apiSecret: 'test-api-secret'
 } as const;
 
 /** An indexer client over `fetcher` with a fixed token, routed by a dev secret key by default. */
-export function testIndexer(fetcher: typeof fetch, secretKey: string = TEST_API_KEYS.secretKey) {
-  return new IndexerClient(new StaticAccess(), environmentFromSecretKey(secretKey), fetcher);
+export function testIndexer(fetcher: typeof fetch, apiKey: string = TEST_API_KEYS.apiKey) {
+  return new IndexerClient(new StaticAccess(), environmentFromSecretKey(apiKey), fetcher);
 }
 
 /** API access that hands out one fixed token, for clients built directly in tests. */

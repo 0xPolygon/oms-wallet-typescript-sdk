@@ -285,7 +285,7 @@ export async function swapHarness(native = false) {
       return wallet.swaps;
     },
     /** An in-memory handle (`storage: 'memory'`) for the same identity and swap store. */
-    async ephemeralWorker() {
+    async ephemeralWorker(restore = true) {
       const handle = createServerWalletInternal(
         {
           ...TEST_API_KEYS,
@@ -312,7 +312,7 @@ export async function swapHarness(native = false) {
         },
         { transport: remote, clock: () => clock }
       );
-      await handle.restore({ families: ['evm'] });
+      if (restore) await handle.restore({ families: ['evm'] });
       return handle;
     },
     /** Another process for the same identity: its own wallet state and lock, the same swap store. */

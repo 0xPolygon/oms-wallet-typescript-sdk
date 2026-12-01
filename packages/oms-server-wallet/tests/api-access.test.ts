@@ -92,7 +92,9 @@ describe('secret key exchange', () => {
         () => new Response(null, { status: 302, headers: { Location: 'https://evil.example' } }),
         'UPSTREAM_REDIRECT'
       ],
-      [() => tokenResponse({ projectId: 'prj_x", scope="evil' }), 'UPSTREAM_UNAVAILABLE'],
+      [() => tokenResponse({ projectId: 'prj_x", scope="evil' }), 'CONFIGURATION'],
+      [() => tokenResponse({ projectId: '' }), 'CONFIGURATION'],
+      [() => tokenResponse({ projectId: undefined }), 'CONFIGURATION'],
       [() => tokenResponse({ accessToken: 'a b\r\nX-Injected: 1' }), 'UPSTREAM_UNAVAILABLE'],
       [() => tokenResponse({ projectMode: 'live' }), 'CONFIGURATION']
     ];

@@ -26,8 +26,11 @@ const tokenResponseSchema = z.object({
     .max(8192)
     .regex(/^[A-Za-z0-9\-._~+/]+=*$/),
   tokenType: z.string().refine((value) => value.toLowerCase() === 'bearer'),
-  expiresIn: z.number().int().positive().max(86_400),
-  // The project ID goes into every request signature, so nothing else may reach it.
+  expiresIn: z.number().int().positive().max(86_400)
+});
+
+// The project ID goes into every request signature, so nothing else may reach it.
+const projectSchema = z.object({
   projectId: z.string().regex(/^prj_[A-Za-z0-9]+$/),
   projectMode: z.enum(['sandbox', 'live'])
 });
@@ -56,7 +59,7 @@ export class SecretKeyAccess implements ApiAccessSource {
   private pending?: Promise<ApiAccess>;
 
   constructor(
-    private readonly secretKey: string,
+    private readonly apiKey: string,
     private readonly apiSecret: string,
     private readonly environment: ResolvedEnvironment,
     private readonly fetcher: typeof fetch = fetch,
@@ -103,7 +106,7 @@ export class SecretKeyAccess implements ApiAccessSource {
       response = await fetcher(`${this.environment.origin}/v0.13/auth/token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey: this.secretKey, apiSecret: this.apiSecret }),
+        body: JSON.stringify({ apiKey: this.apiKey, apiSecret: this.apiSecret }),
         redirect: 'manual',
         signal: AbortSignal.timeout(20_000)
       });
@@ -128,18 +131,29 @@ export class SecretKeyAccess implements ApiAccessSource {
     if (response.status === 400 || response.status === 401 || response.status === 403)
       throw new WalletError(
         'CONFIGURATION',
-        'The OMS API refused the secret key. Check secretKey and apiSecret, and that the key is active.',
+        'The OMS API refused the secret key. Check apiKey and apiSecret, and that the key is active.',
         503
       );
     if (!response.ok)
       throw unavailable(`The OMS API token request failed with HTTP ${response.status}.`);
-    let parsed: z.infer<typeof tokenResponseSchema>;
+    let body: unknown;
+    let token: z.infer<typeof tokenResponseSchema>;
     try {
-      parsed = tokenResponseSchema.parse(JSON.parse(text));
+      body = JSON.parse(text);
+      token = tokenResponseSchema.parse(body);
     } catch {
       // Nothing reached WaaS, so an unusable token is an outage like any other.
       throw unavailable('The OMS API returned an unusable token.');
     }
+    // A token that names no usable project will not change on retry: that is the key's setup.
+    const project = projectSchema.safeParse(body);
+    if (!project.success)
+      throw new WalletError(
+        'CONFIGURATION',
+        'The OMS API token names no usable project or mode for this secret key.',
+        503
+      );
+    const parsed = { ...token, ...project.data };
     const expectedMode = this.environment.mode === 'sdbx' ? 'sandbox' : 'live';
     if (parsed.projectMode !== expectedMode)
       throw new WalletError(

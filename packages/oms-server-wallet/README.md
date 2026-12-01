@@ -29,7 +29,7 @@ npm install @polygonlabs/oms-server-wallet-sdk@0.3.0
 
 ## API keys
 
-The SDK authenticates with a project **secret key**: `secretKey` is the key ID (`sk_live_…` or `sk_sdbx_…`, `sk_<stage>_<mode>_…` outside production) and `apiSecret` is the secret shown once when the key was created. Keep both on the server.
+The SDK authenticates with a project **secret key**: `apiKey` is the key ID (`sk_live_…` or `sk_sdbx_…`, `sk_<stage>_<mode>_…` outside production) and `apiSecret` is the secret shown once when the key was created. Keep both on the server.
 
 - The key's prefix selects the API host and the enclave measurements, so construction makes no network call.
 - On first use the SDK exchanges the key at `POST /v0.13/auth/token` for a short-lived bearer token, shares it across every wallet a factory makes, and renews it before it expires. The token names the project; the SDK signs requests for that project.
@@ -52,7 +52,7 @@ import {
 declare const persistence: StateStore;
 
 const wallet = createServerWallet({
-  secretKey: process.env.OMS_SECRET_KEY!,
+  apiKey: process.env.OMS_API_KEY!,
   apiSecret: process.env.OMS_API_SECRET!,
   oidc: {
     issuer: process.env.OIDC_ISSUER!,
@@ -115,7 +115,7 @@ import {
 declare const storage: NamespacedStateStore;
 
 const wallets = createServerWalletService({
-  secretKey: process.env.OMS_SECRET_KEY!,
+  apiKey: process.env.OMS_API_KEY!,
   apiSecret: process.env.OMS_API_SECRET!,
   oidc: {
     issuer: process.env.OIDC_ISSUER!,
@@ -276,7 +276,7 @@ import { trails, type SwapStore } from '@polygonlabs/oms-server-wallet-sdk/trail
 declare const swapStore: SwapStore;
 
 const wallet = createServerWallet({
-  secretKey: process.env.OMS_SECRET_KEY!,
+  apiKey: process.env.OMS_API_KEY!,
   apiSecret: process.env.OMS_API_SECRET!,
   oidc: { issuer, audience, subject, getIdToken },
   storage: { adapter: persistence, encryptionKey: process.env.ENCRYPTION_KEY! },
@@ -316,7 +316,7 @@ Pass `storage: 'memory'` (and omit `executor`) to `createServerWallet` or `creat
 import { createServerWallet, parseAmount } from '@polygonlabs/oms-server-wallet-sdk';
 
 const wallet = createServerWallet({
-  secretKey,
+  apiKey,
   apiSecret,
   oidc: { issuer, audience, subject, getIdToken }, // sessionLifetimeSeconds defaults to 3600
   storage: 'memory',
@@ -347,7 +347,7 @@ For many users, `createServerWalletService({ ..., storage: 'memory' })` keeps on
 
 ```ts
 const wallets = createServerWalletService({
-  secretKey,
+  apiKey,
   apiSecret,
   oidc: { issuer, audience, getIdToken: (subject) => issueIdToken(subject) },
   storage: 'memory',

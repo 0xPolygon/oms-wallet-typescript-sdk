@@ -14,12 +14,12 @@ import { StaticAccess, testIndexer } from './helpers.js';
 /** A WaaS transport over `fetcher` with a fixed token, trusting the dev debug enclave. */
 function testTransport(
   fetcher: typeof fetch,
-  secretKey = 'sk_dev_live_testkey',
+  apiKey = 'sk_dev_live_testkey',
   access = new StaticAccess()
 ) {
   return new WaasTransport(
     access,
-    environmentFromSecretKey(secretKey),
+    environmentFromSecretKey(apiKey),
     { trustedPcr0s: ['0'.repeat(96)], allowDebugEnclave: true },
     fetcher
   );
