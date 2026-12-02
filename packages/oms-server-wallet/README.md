@@ -27,6 +27,8 @@ Both modes have the same wallet API: transfers, contract calls, signing, waits, 
 npm install @polygonlabs/oms-server-wallet-sdk@0.3.0
 ```
 
+Moving from 0.2.0? See [MIGRATION.md](./MIGRATION.md).
+
 ## API keys
 
 The SDK authenticates with a project **secret key**: `apiKey` is the key ID (`sk_live_…` or `sk_sdbx_…`, `sk_<stage>_<mode>_…` outside production) and `apiSecret` is the secret shown once when the key was created. Keep both on the server.

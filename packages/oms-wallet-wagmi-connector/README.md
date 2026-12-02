@@ -19,11 +19,12 @@ Peer dependencies:
 
 | Package | Range |
 |---|---|
-| `@polygonlabs/oms-wallet` | The same release version as this package (the two are versioned in lockstep) |
+| `@polygonlabs/oms-wallet` | A matching release (the two are released together) |
 | `@wagmi/core` | `>=3.6.5 <4` |
 | `viem` | `>=2.55.0 <3` |
 
-This package is ESM-only and requires Node.js 22 or later.
+This package is published as ES modules only. Browser apps need a modern browser; Node.js 22 or later
+applies only where it runs under Node, such as server-side rendering, tests, or your build tools.
 
 ## Basic setup
 
