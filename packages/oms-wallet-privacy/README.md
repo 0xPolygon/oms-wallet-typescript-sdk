@@ -8,7 +8,7 @@ has no on-chain link to the sender.
 pnpm add @polygonlabs/oms-wallet @polygonlabs/oms-wallet-privacy viem
 ```
 
-ESM only. Requires `@polygonlabs/oms-wallet` 0.5 or later.
+ESM only. Requires a matching `@polygonlabs/oms-wallet` release (the two are released together).
 
 ## Usage
 
