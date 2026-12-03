@@ -54,14 +54,19 @@ interface AttestationDocument {
 
 /**
  * Verifies a WaaS response's attestation document: the AWS Nitro certificate chain and COSE
- * signature, a trusted PCR0, the request nonce, its age, and that it binds this exact request and
- * response. Throws an `Error` naming the failed check.
+ * signature, a trusted PCR0, the request nonce, its age, the `user_data` format, and that it binds
+ * this exact request and response. Throws an `Error` naming the failed check.
  */
 export async function verifyAttestationDocument(
   params: AttestationBinding & {
     encodedDocument: string;
     nonce: string;
     trustedPcr0s: ReadonlySet<string>;
+    /**
+     * Oldest `user_data` format accepted. Sign-in requires `2`: only `Sequence/2` binds the signature
+     * header, so only it proves the enclave answered the credential that signed the request.
+     */
+    minimumVersion?: AttestationVersion;
     now?: Date;
   }
 ): Promise<void> {
@@ -85,10 +90,13 @@ export async function verifyAttestationDocument(
     throw new Error('WaaS attestation nonce does not match the request');
   }
 
-  const expectedUserData = await attestationUserData(
-    attestationVersionOf(document.userData),
-    params
-  );
+  const version = attestationVersionOf(document.userData);
+  if (version < (params.minimumVersion ?? 1)) {
+    throw new Error(
+      `WaaS attestation uses user data version ${version}; this request requires version ${params.minimumVersion}`
+    );
+  }
+  const expectedUserData = await attestationUserData(version, params);
   if (!equalBytes(document.userData, expectedUserData)) {
     throw new Error('WaaS attestation is not bound to the request and response');
   }

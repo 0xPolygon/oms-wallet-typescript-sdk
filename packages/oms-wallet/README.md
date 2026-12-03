@@ -428,6 +428,12 @@ The backend's Privy export request uses `encryption_type: "HPKE"` and
 `recipient_public_key: recipient.publicKey`. Privy exports an individual wallet private key; derive
 the intended child key before import when migrating from a mnemonic or HD root.
 
+Sign-in verifies enclave attestations too: the `CommitVerifier` and `CompleteAuth` requests behind
+email, OIDC ID-token, and OIDC redirect sign-in must return a `Sequence/2` attestation, which binds
+the request's signature header. WaaS ties the new session to the credential that signed the
+request, so this proves the enclave answered this client's credential and not one a relay put in
+its place.
+
 For cross-origin browser use, the WaaS deployment must include `X-Attestation-Document` in
 `Access-Control-Expose-Headers` so the SDK can read and verify it.
 
@@ -982,6 +988,10 @@ Wallet import reports an already-managed address as `OMS_WALLET_ADDRESS_ALREADY_
 missing, malformed, stale, or untrusted enclave attestation as
 `OMS_ATTESTATION_VERIFICATION_FAILED`. Do not retry or send key material after an attestation
 failure until the SDK trust policy or backend attestation has been corrected.
+
+Sign-in reports a missing, malformed, stale, untrusted, or `Sequence/1` attestation as
+`OMS_ATTESTATION_VERIFICATION_FAILED`. A failed `CompleteAuth` check ends the email attempt, since
+the code may already have been used; start sign-in again.
 
 ```typescript
 import { OMSWalletError } from '@polygonlabs/oms-wallet'

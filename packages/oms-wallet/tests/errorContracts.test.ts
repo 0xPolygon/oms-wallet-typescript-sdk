@@ -17,6 +17,9 @@ import {
 } from '../src';
 import { testWalletAccount } from './fixtures/walletAccount.js';
 import { MockSigner, jsonResponse } from './fixtures/helpers.js';
+vi.mock('../src/attestation', async (importOriginal) =>
+  (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
+);
 
 afterEach(() => {
   vi.useRealTimers();

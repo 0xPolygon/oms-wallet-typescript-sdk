@@ -7,7 +7,7 @@ export interface ParsedPublishableKey {
   indexerGatewayUrl: string;
   solanaIndexerGatewayUrl: string;
   tronIndexerGatewayUrl: string;
-  walletImportTrustedPcr0s: ReadonlyArray<string>;
+  trustedPcr0s: ReadonlyArray<string>;
 }
 
 export function parsePublishableKey(publishableKey: string): ParsedPublishableKey {
@@ -22,7 +22,7 @@ export function parsePublishableKey(publishableKey: string): ParsedPublishableKe
     indexerGatewayUrl: `${route.apiUrl}/v1/IndexerGateway/`,
     solanaIndexerGatewayUrl: `${route.apiUrl}/v1/SolanaIndexerGateway/`,
     tronIndexerGatewayUrl: `${route.apiUrl}/v1/TronIndexerGateway/`,
-    walletImportTrustedPcr0s: route.trustedPcr0s
+    trustedPcr0s: route.trustedPcr0s
   };
 }
 

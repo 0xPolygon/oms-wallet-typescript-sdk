@@ -21,6 +21,9 @@ import {
   waasErrorResponse,
   testStorageKeys
 } from './fixtures/helpers.js';
+vi.mock('../src/attestation', async (importOriginal) =>
+  (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
+);
 
 /** Fixture signer with a `clear` spy for sign-out and expiry cleanup assertions. */
 class MockSigner extends FixtureMockSigner {
@@ -1583,7 +1586,7 @@ describe('WalletClient session storage', () => {
       environment: testEnvironment(),
       storage: new MemoryStorageManager(),
       credentialSigner: new MockSigner(),
-      walletImportTrustedPcr0s: ['1'.repeat(96)]
+      trustedPcr0s: ['1'.repeat(96)]
     });
     seedEmailAuthAttempt(wallet);
     const selection = await wallet.completeEmailAuth({ code: '123456', walletSelection: 'manual' });

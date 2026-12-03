@@ -149,7 +149,7 @@ describe('WalletClient errors', () => {
       environment: testEnvironment(),
       storage,
       credentialSigner: new MockSigner(),
-      walletImportTrustedPcr0s: ['1'.repeat(96)]
+      trustedPcr0s: ['1'.repeat(96)]
     });
     const importFetch = vi.fn(async () =>
       jsonResponse(

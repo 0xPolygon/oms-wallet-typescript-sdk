@@ -21,6 +21,9 @@ import {
   testEnvironment,
   testStorageKeys
 } from './fixtures/helpers.js';
+vi.mock('../src/attestation', async (importOriginal) =>
+  (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
+);
 
 const expectedDefaultGoogleClientId =
   '913882656162-7l4ofa0ou2hqo90umlkenhdop1f5inba.apps.googleusercontent.com';
