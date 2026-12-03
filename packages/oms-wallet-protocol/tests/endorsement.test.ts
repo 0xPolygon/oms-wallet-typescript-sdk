@@ -29,8 +29,8 @@ function zeroBytes(length: number): string {
 }
 
 describe('attestation endorsement vectors', () => {
-  it('covers the 14 shared cases', () => {
-    expect(vectors.cases).toHaveLength(14);
+  it('covers the 15 shared cases', () => {
+    expect(vectors.cases).toHaveLength(15);
   });
 
   it.each(vectors.cases)('$name: accept $accept', async ({ header, attestedPcr0, accept }) => {
@@ -84,32 +84,36 @@ describe('attestation endorsement header', () => {
     ['an uppercase member name', `Release="v1.4.0", ${signatures}`],
     [
       'base64 with an invalid character',
-      `${release}, signatures=(:${'!'.repeat(86)}==: ${signatureB})`
+      `${release}, signatures=(:${'!'.repeat(128)}: ${signatureB})`
     ],
-    ['base64url', `${release}, signatures=(:${'-_'.repeat(43)}==: ${signatureB})`],
+    ['base64url', `${release}, signatures=(:${'-_'.repeat(64)}: ${signatureB})`],
     [
-      'base64 without padding',
-      `${release}, signatures=(${signatureA.replace('==', '')} ${signatureB})`
-    ],
-    [
-      'a 63-byte signature',
-      `${release}, signatures=(${zeroBytes(63)} ${signatureA} ${signatureB})`
+      'base64 with padding it does not need',
+      `${release}, signatures=(${signatureA.slice(0, -1)}=: ${signatureB})`
     ],
     [
-      'a 65-byte signature',
-      `${release}, signatures=(${zeroBytes(65)} ${signatureA} ${signatureB})`
+      'a 95-byte signature',
+      `${release}, signatures=(${zeroBytes(95)} ${signatureA} ${signatureB})`
+    ],
+    [
+      'a 97-byte signature',
+      `${release}, signatures=(${zeroBytes(97)} ${signatureA} ${signatureB})`
+    ],
+    [
+      'a 64-byte signature, the P-256 size',
+      `${release}, signatures=(${zeroBytes(64)} ${signatureA} ${signatureB})`
     ],
     ['an empty signature', `${release}, signatures=(:: ${signatureA} ${signatureB})`],
     [
       'more than 8 signatures',
-      `${release}, signatures=(${signatureA} ${signatureB}${` ${zeroBytes(64)}`.repeat(7)})`
+      `${release}, signatures=(${signatureA} ${signatureB}${` ${zeroBytes(96)}`.repeat(7)})`
     ]
   ])('rejects %s', async (_name, header) => {
     await expect(verify(header)).rejects.toThrow('WaaS attestation endorsement is malformed');
   });
 
   it('accepts 8 signatures', async () => {
-    const header = `${release}, signatures=(${`${zeroBytes(64)} `.repeat(6)}${signatureA} ${signatureB})`;
+    const header = `${release}, signatures=(${`${zeroBytes(96)} `.repeat(6)}${signatureA} ${signatureB})`;
     await expect(verify(header)).resolves.toBeUndefined();
   });
 
@@ -179,9 +183,20 @@ describe('attestation endorsement trusted third parties', () => {
 
   it.each([
     ['uppercase hex', ttps[1][0].toUpperCase()],
-    ['a compressed point', `02${ttps[1][0].slice(2, 66)}`],
+    ['a compressed point', `02${ttps[1][0].slice(2, 98)}`],
     ['a 0x prefix', `0x${ttps[1][0]}`]
   ])('rejects a key configured as %s', async (_name, key) => {
+    await expect(verify(valid, [ttps[0], [key], ttps[2]])).rejects.toThrow(
+      'WaaS attestation endorsement has invalid trusted third party keys configured'
+    );
+  });
+
+  it('rejects a P-256 key', async () => {
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
+      'sign',
+      'verify'
+    ]);
+    const key = Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex');
     await expect(verify(valid, [ttps[0], [key], ttps[2]])).rejects.toThrow(
       'WaaS attestation endorsement has invalid trusted third party keys configured'
     );

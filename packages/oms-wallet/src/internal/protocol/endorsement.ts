@@ -17,7 +17,7 @@ export const ATTESTATION_ENDORSEMENT_HEADER = 'X-Attestation-Endorsement';
 export type AttestationPolicy = 'pinned' | 'council' | 'both';
 
 /**
- * One trusted third party: its P-256 public keys as lowercase hex of the uncompressed point. It has
+ * One trusted third party: its P-384 public keys as lowercase hex of the uncompressed point. It has
  * more than one key only while it rotates.
  */
 export type EndorsementTtp = ReadonlyArray<string>;
@@ -26,8 +26,8 @@ export type EndorsementTtp = ReadonlyArray<string>;
 const threshold = 2;
 const maxSignatures = 8;
 const releasePattern = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-// A byte sequence holding exactly 64 bytes, in standard base64 with padding.
-const signaturePattern = /^:[A-Za-z0-9+/]{86}==:$/;
+// A byte sequence holding exactly 96 bytes in standard base64, which has no padding at that length.
+const signaturePattern = /^:[A-Za-z0-9+/]{128}:$/;
 
 /**
  * Verifies that at least two of `ttps` signed the release named by an `X-Attestation-Endorsement`
@@ -44,8 +44,9 @@ export async function verifyAttestationEndorsement(params: {
   if (params.ttps.length < threshold) {
     throw new Error('WaaS attestation endorsement has too few trusted third parties configured');
   }
-  // A key listed twice would let one signer count as two trusted third parties.
-  if (new Set(keys).size !== keys.length || keys.some((key) => !/^04[0-9a-f]{128}$/.test(key))) {
+  // A key listed twice would let one signer count as two trusted third parties. The length admits
+  // only a P-384 point: a key on another curve is refused, not skipped.
+  if (new Set(keys).size !== keys.length || keys.some((key) => !/^04[0-9a-f]{192}$/.test(key))) {
     throw new Error('WaaS attestation endorsement has invalid trusted third party keys configured');
   }
   if (!params.header) {
@@ -83,7 +84,7 @@ export async function verifyAttestationEndorsement(params: {
 
 /**
  * Reads `release="<text>", signatures=(:<base64>: :<base64>:)`: an RFC 9651 dictionary with exactly
- * the members `release`, a string, and `signatures`, an inner list of 64-byte byte sequences.
+ * the members `release`, a string, and `signatures`, an inner list of 96-byte byte sequences.
  * Parameters, other members, a repeated member and any other type are refused.
  */
 function parseEndorsement(header: string): {
@@ -119,19 +120,19 @@ function malformedEndorsement(): Error {
 
 function importPublicKey(hex: string): Promise<CryptoKey> {
   const point = Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
-  return crypto.subtle.importKey('raw', point, { name: 'ECDSA', namedCurve: 'P-256' }, false, [
+  return crypto.subtle.importKey('raw', point, { name: 'ECDSA', namedCurve: 'P-384' }, false, [
     'verify'
   ]);
 }
 
-/** `signature` is the raw 64-byte `r || s`, the form WebCrypto verifies. */
+/** `signature` is the raw 96-byte `r || s`, the form WebCrypto verifies. */
 async function verifiesWithAny(
   keys: ReadonlyArray<CryptoKey>,
   signature: Uint8Array<ArrayBuffer>,
   message: Uint8Array<ArrayBuffer>
 ): Promise<boolean> {
   for (const key of keys) {
-    if (await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signature, message)) {
+    if (await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-384' }, key, signature, message)) {
       return true;
     }
   }

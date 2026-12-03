@@ -329,7 +329,7 @@ async function endorseFixture(pcr0 = fixture.pcr0): Promise<{
   endorsementHeader: string;
   endorsementTtps: string[][];
 }> {
-  const algorithm = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
+  const algorithm = { name: 'ECDSA', namedCurve: 'P-384', hash: 'SHA-384' };
   const message = utf8(`waas-endorsement/1;release="v1.4.0";pcr0="${pcr0}"`);
   const parties = await Promise.all(
     [0, 1, 2].map(async () => {
