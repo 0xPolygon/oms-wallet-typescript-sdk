@@ -11,7 +11,7 @@ export interface PublishableKeyRoute {
   trustedPcr0s: ReadonlyArray<string>;
   /**
    * Trusted third parties whose signatures endorse an enclave release for this stage: one entry per
-   * party, holding its P-256 public keys as lowercase hex of the uncompressed point.
+   * party, holding its P-384 public keys as lowercase hex of the uncompressed point.
    */
   endorsementTtps: ReadonlyArray<ReadonlyArray<string>>;
 }
