@@ -60,7 +60,8 @@ describe('OMSWallet publishable key routing', () => {
       indexerGatewayUrl: `${apiUrl}/v1/IndexerGateway/`,
       solanaIndexerGatewayUrl: `${apiUrl}/v1/SolanaIndexerGateway/`,
       tronIndexerGatewayUrl: `${apiUrl}/v1/TronIndexerGateway/`,
-      walletImportTrustedPcr0s: pcr0s
+      walletImportTrustedPcr0s: pcr0s,
+      walletImportEndorsementTtps: []
     });
   });
 

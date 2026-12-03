@@ -29,6 +29,12 @@ describe('publishable keys', () => {
     }
   });
 
+  it('has no trusted third parties to endorse a release yet', () => {
+    for (const key of ['pk_local_sdbx_p_s', 'pk_dev_live_p_s', 'pk_stg_sdbx_p_s', 'pk_live_p_s']) {
+      expect(routePublishableKey(key)?.endorsementTtps).toEqual([]);
+    }
+  });
+
   it.each([
     '',
     'pk_live_',

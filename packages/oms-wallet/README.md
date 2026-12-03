@@ -355,6 +355,19 @@ environment. Development uses Nitro debug mode, whose all-zero PCR0 does not ide
 enclave image; use only disposable test keys there. Staging and Production accept only the release
 measurements shipped by the SDK.
 
+`attestationPolicy` on `OMSWallet` selects what must accept the enclave's measurement (PCR0):
+
+| `attestationPolicy` | Accepts the enclave when |
+|---|---|
+| `'pinned'` (default) | its PCR0 is one of the measurements shipped by the SDK |
+| `'council'` | at least two of the trusted third parties whose public keys ship with the SDK signed that PCR0 for a release. WaaS returns their signatures in the `X-Attestation-Endorsement` response header |
+| `'both'` | both of the above hold |
+
+This SDK version ships no trusted third party keys for any environment, so `'council'` and `'both'`
+fail every wallet import with `OMS_ATTESTATION_VERIFICATION_FAILED`. They never fall back to
+`'pinned'`; keep the default until a release ships the keys. `'pinned'` does not read the
+endorsement header.
+
 ```typescript
 import {
   OMSWallet,
@@ -429,7 +442,8 @@ The backend's Privy export request uses `encryption_type: "HPKE"` and
 the intended child key before import when migrating from a mnemonic or HD root.
 
 For cross-origin browser use, the WaaS deployment must include `X-Attestation-Document` in
-`Access-Control-Expose-Headers` so the SDK can read and verify it.
+`Access-Control-Expose-Headers` so the SDK can read and verify it, and `X-Attestation-Endorsement`
+too for the `'council'` and `'both'` policies.
 
 ### Sign and Verify EVM Messages
 
@@ -926,7 +940,7 @@ OIDC redirect auth uses separate transient storage for verifier/state data. In b
 
 Creating `OMSWallet` again for the same project and environment returns the same wallet whenever the instances already share their stored session: in a browser with the default storage and signer, or with the same `storage`, `credentialSigner` and `redirectAuthStorage` objects. Both instances then see the same active wallet, session, sign-out and expiry events, so React StrictMode, hot reloads and per-screen construction cannot leave copies that drift apart. A new publishable key for the same project and environment (a rotated key) keeps the session, and later requests send the new key.
 
-Instances whose session lives only in memory stay separate sessions: the defaults in Node, or instances given different storage objects, such as one per user on a server. Passing one `storage` object to a second instance with a different `credentialSigner` or `redirectAuthStorage` throws `OMSWalletValidationError`, because the two would overwrite each other's session. Outside a browser the default signer keeps its key in memory, so instances sharing a `storage` must also share a `credentialSigner`.
+Instances whose session lives only in memory stay separate sessions: the defaults in Node, or instances given different storage objects, such as one per user on a server. Passing one `storage` object to a second instance with a different `credentialSigner` or `redirectAuthStorage` throws `OMSWalletValidationError`, because the two would overwrite each other's session; so does a different `attestationPolicy`, because the shared wallet has only one. Outside a browser the default signer keeps its key in memory, so instances sharing a `storage` must also share a `credentialSigner`.
 
 Stored sessions are kept per project and wallet API origin, so several projects, or one project in several environments, can be used on one origin.
 
@@ -980,7 +994,8 @@ Requests signed with one credential are sent one at a time, in order, by every c
 
 Wallet import reports an already-managed address as `OMS_WALLET_ADDRESS_ALREADY_IMPORTED` and a
 missing, malformed, stale, or untrusted enclave attestation as
-`OMS_ATTESTATION_VERIFICATION_FAILED`. Do not retry or send key material after an attestation
+`OMS_ATTESTATION_VERIFICATION_FAILED`, as well as a missing, malformed, or insufficiently signed
+endorsement under the `'council'` and `'both'` policies. Do not retry or send key material after an attestation
 failure until the SDK trust policy or backend attestation has been corrected.
 
 ```typescript
