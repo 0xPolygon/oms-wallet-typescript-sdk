@@ -134,3 +134,26 @@ export function routePublishableKey(publishableKey: string): PublishableKeyRoute
     endorsementTtps: route.endorsementTtps
   };
 }
+
+export type SecretKeyRoute = Omit<PublishableKeyRoute, 'projectId'>;
+
+/**
+ * Reads the environment a secret API key belongs to, or `undefined` for a malformed key. A key is
+ * `sk_[<stage>_]<mode>_<id>`, with the same stages and modes as a publishable key. It names no
+ * project: the project comes from the `POST /v0.13/auth/token` exchange.
+ */
+export function routeSecretKey(secretKey: string): SecretKeyRoute | undefined {
+  const route = routes.find(({ prefix }) =>
+    secretKey.startsWith(`sk_${prefix.slice('pk_'.length)}`)
+  );
+  if (!route) return undefined;
+  const prefix = `sk_${route.prefix.slice('pk_'.length)}`;
+  if (!/^[A-Za-z0-9]+$/.test(secretKey.slice(prefix.length))) return undefined;
+  return {
+    apiUrl: route.apiUrl,
+    stage: route.stage,
+    mode: route.mode,
+    trustedPcr0s: route.trustedPcr0s,
+    endorsementTtps: route.endorsementTtps
+  };
+}

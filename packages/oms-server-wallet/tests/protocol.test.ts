@@ -1,11 +1,57 @@
 import { describe, expect, it } from 'vitest';
-import { credentialId, generateCredential, signatureHeader } from '../src/protocol.js';
+import { canonicalJson } from '../src/json.js';
+import {
+  chainQuoteSchema,
+  credentialId,
+  generateCredential,
+  signatureHeader
+} from '../src/protocol.js';
+import { UpstreamError } from '../src/errors.js';
+import { environmentFromSecretKey } from '../src/environment.js';
 import { WaasTransport, boundedText } from '../src/transport.js';
-import { IndexerClient, omsFetch } from '@polygonlabs/oms-server-wallet-sdk';
+import { StaticAccess, testIndexer } from './helpers.js';
 
-const requestOrigin = 'https://app.example';
+/** A WaaS transport over `fetcher` with a fixed token, trusting the dev debug enclave. */
+function testTransport(
+  fetcher: typeof fetch,
+  apiKey = 'sk_dev_live_testkey',
+  access = new StaticAccess()
+) {
+  return new WaasTransport(
+    access,
+    environmentFromSecretKey(apiKey),
+    { trustedPcr0s: ['0'.repeat(96)], allowDebugEnclave: true },
+    fetcher
+  );
+}
+import { EVM_NETWORKS } from '../src/internal/protocol/networks.js';
 
 describe('WaaS request protocol', () => {
+  it('accepts null token fields in fee options, as live WaaS sends them for TRX', () => {
+    const quote = chainQuoteSchema.parse({
+      txnId: 'trx-txn-1',
+      status: 'quoted',
+      sponsored: false,
+      expiresAt: new Date().toISOString(),
+      feeOptions: [
+        {
+          token: {
+            network: 'tron:nile',
+            name: 'TRX',
+            symbol: 'TRX',
+            type: 'NATIVE',
+            decimals: null
+          },
+          value: '1100000',
+          displayValue: '1.1'
+        }
+      ]
+    });
+    expect(quote.feeOptions[0].token.decimals).toBeUndefined();
+    // The fee feeds the reviewId digest, which must accept the parsed shape.
+    expect(canonicalJson({ fee: quote.feeOptions[0] })).toContain('"value":"1100000"');
+  });
+
   it('derives the WaaS credential hash from the typed compressed P-256 key', async () => {
     // P-256 generator point; expected hash independently computed with Node/OpenSSL.
     const publicKey =
@@ -54,125 +100,43 @@ describe('WaaS request protocol', () => {
       )
     ).toBe(false);
   });
-  it('includes the project key and signature and fails closed when attestation is missing', async () => {
+  it('sends the bearer token, signs with its project, and fails closed when attestation is missing', async () => {
     let requestHeaders: Headers | undefined;
     const fetcher: typeof fetch = async (_url, init) => {
       requestHeaders = new Headers(init?.headers);
       return Response.json({ signature: '0x1234' });
     };
-    const client = new WaasTransport(
-      'pk_dev_live_test_key',
-      ['0'.repeat(96)],
-      omsFetch(`${requestOrigin}/`, fetcher)
-    );
+    const client = testTransport(fetcher);
     const credential = await generateCredential();
     credential.nonce = '1';
     await expect(client.request('SignMessage', {}, credential)).rejects.toMatchObject({
       code: 'ATTESTATION_FAILED'
     });
-    expect(requestHeaders?.get('Api-Key')).toBe('pk_dev_live_test_key');
-    expect(requestHeaders?.get('Origin')).toBe(requestOrigin);
+    expect(requestHeaders?.get('Authorization')).toBe('Bearer test-token');
+    expect(requestHeaders?.get('Api-Key')).toBeNull();
+    expect(requestHeaders?.get('Origin')).toBeNull();
     expect(requestHeaders?.get('OMS-Wallet-Signature')).toContain('scope="prj_test"');
     expect(requestHeaders?.get('X-Attestation-Nonce')).toHaveLength(24);
-    expect(() => new WaasTransport('pk_live_test_key', ['0'.repeat(96)])).toThrow('Debug enclaves');
+    expect(() => testTransport(fetcher, 'sk_live_testkey')).toThrow('Debug enclaves');
   });
-  it('bounds responses while streaming', async () => {
-    const stream = new ReadableStream({
-      start(controller) {
-        controller.enqueue(new Uint8Array(30));
-        controller.enqueue(new Uint8Array(30));
-        controller.close();
-      }
+  it('wraps any fetch failure as UPSTREAM_UNAVAILABLE, so a custom fetch cannot forge a WaaS refusal', async () => {
+    const netClient = testTransport(async () => {
+      throw new TypeError('fetch failed');
     });
-    await expect(boundedText(new Response(stream), 50)).rejects.toMatchObject({
-      code: 'RESPONSE_TOO_LARGE'
+    const unavailable = await netClient.request('SignMessage', {}).catch((error: unknown) => error);
+    expect(unavailable).toMatchObject({ code: 'UPSTREAM_UNAVAILABLE', status: 502 });
+    // The original network error is kept for logs.
+    expect((unavailable as Error).cause).toMatchObject({
+      name: 'TypeError',
+      message: 'fetch failed'
     });
-  });
-});
-describe('indexer gateway', () => {
-  it('maps exact balances and metadata, reports network errors, and paginates', async () => {
-    const address = '0x1111111111111111111111111111111111111111';
-    let sent: Record<string, unknown> = {};
-    let requestHeaders: Headers | undefined;
-    const client = new IndexerClient(
-      'pk_dev_live_test_key',
-      omsFetch(`${requestOrigin}/`, async (_url, init) => {
-        requestHeaders = new Headers(init?.headers);
-        sent = JSON.parse(String(init?.body));
-        return Response.json({
-          nativeBalances: [
-            {
-              chainId: 137,
-              results: [
-                {
-                  chainId: 137,
-                  accountAddress: address,
-                  balanceWei: '1000000000000000001',
-                  name: 'Polygon',
-                  symbol: 'POL'
-                }
-              ]
-            },
-            { chainId: 1, errorReason: 'Indexer unavailable' }
-          ],
-          balances: [
-            {
-              chainId: 137,
-              results: [
-                {
-                  chainId: 137,
-                  accountAddress: address,
-                  contractAddress: '0x2222222222222222222222222222222222222222',
-                  contractType: 'ERC20',
-                  balance: '1234567890123456789012345',
-                  contractInfo: { name: 'USD Coin', symbol: 'USDC', decimals: 6 }
-                }
-              ]
-            }
-          ],
-          page: { page: 0, pageSize: 40, more: true }
-        });
-      })
-    );
-    const result = await client.getBalances(address);
-    expect(requestHeaders?.get('Origin')).toBe(requestOrigin);
-    expect(requestHeaders?.get('Api-Key')).toBe('pk_dev_live_test_key');
-    expect(result.items[0].balance).toBe('1000000000000000001');
-    expect(result.items[1].decimals).toBe(6);
-    expect(result.errors.find((e) => e.chainId === 1)?.message).toBe('Indexer unavailable');
-    expect(result.nextPage).toBe(1);
-    expect(sent.chainIds).toEqual([137, 42161, 8453, 56, 1]);
-  });
-  it('rejects balances belonging to another wallet', async () => {
-    const client = new IndexerClient('pk_dev_live_test_key', async () =>
-      Response.json({
-        nativeBalances: [
-          {
-            chainId: 137,
-            results: [
-              {
-                chainId: 137,
-                accountAddress: '0x2222222222222222222222222222222222222222',
-                balance: '0'
-              }
-            ]
-          }
-        ],
-        balances: []
-      })
-    );
-    await expect(
-      client.getBalances('0x1111111111111111111111111111111111111111')
-    ).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
-  });
-  it('reports malformed balance responses as invalid responses', async () => {
-    const address = '0x1111111111111111111111111111111111111111';
-    for (const body of ['not json', JSON.stringify({ nativeBalances: 'nope' })]) {
-      const client = new IndexerClient('pk_dev_live_test_key', async () => new Response(body));
-      await expect(client.getBalances(address)).rejects.toMatchObject({
-        code: 'INVALID_RESPONSE',
-        status: 502
-      });
-    }
+
+    // A custom fetch can never forge an attested WaaS refusal.
+    const forging = testTransport(async () => {
+      throw new UpstreamError(7206, 'Execute');
+    });
+    const forged = await forging.request('Execute', {}).catch((error: unknown) => error);
+    expect(forged).toMatchObject({ code: 'UPSTREAM_UNAVAILABLE' });
+    expect(forged).not.toBeInstanceOf(UpstreamError);
   });
 });

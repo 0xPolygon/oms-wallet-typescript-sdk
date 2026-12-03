@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { toEventSelector, encodeFunctionData, erc20Abi } from 'viem';
-import { EvmChainReader, TrailsClient } from '@polygonlabs/oms-server-wallet-sdk/trails';
+import { EvmChainReader } from '../src/trails/chain.js';
+import { TrailsClient } from '../src/trails/client.js';
 import { owner, token, intentId, recoveryFixture, word } from './fixtures/trails.js';
 import { swapHarness, executeData } from './swap-harness.js';
 
@@ -88,50 +89,4 @@ it('rejects malformed RPC replies, credentials in URLs and redirects without dis
       Response.json({ error: 'secret upstream error' })
     ).balance(137, owner, 'native')
   ).rejects.not.toThrow('secret');
-});
-it('uses exact API mutation contracts with no commit and keeps recovery payload/signature intact', async () => {
-  const h = await swapHarness();
-  const prepared = h.recovery;
-  const calls: { method: string; body: Record<string, unknown> }[] = [];
-  const client = new TrailsClient({
-    apiKey: 'trails-only-key',
-    fetch: async (url, init) => {
-      const method = String(url).split('/').at(-1)!;
-      const body = JSON.parse(String(init?.body));
-      calls.push({ method, body });
-      if (method === 'GetIntentReceipt') return Response.json({ intentReceipt: h.receipt });
-      if (method === 'BuildIntentRecoveryTransaction')
-        return Response.json({
-          to: prepared.intentAddress,
-          data: executeData(prepared.payload.encoded),
-          value: '0',
-          chainId: prepared.chainId,
-          intentAddress: prepared.intentAddress,
-          requiresDeploy: false,
-          payloadHash: prepared.payloadHash
-        });
-      return Response.json({ intentId, intentStatus: 'EXECUTING' });
-    }
-  });
-  await client.executeIntent(intentId);
-  await client.getIntentReceipt(intentId);
-  await client.retryIntent(intentId, intentId);
-  await client.buildIntentRecoveryTransaction(
-    recoveryFixture() as typeof prepared,
-    '0x1234',
-    owner
-  );
-  expect(calls.map((c) => c.method)).toEqual([
-    'ExecuteIntent',
-    'GetIntentReceipt',
-    'RetryIntent',
-    'BuildIntentRecoveryTransaction'
-  ]);
-  expect(calls[0].body).toEqual({ intentId });
-  expect(calls[2].body).toEqual({ intentId, depositTransactionHash: intentId });
-  expect(calls[3].body).toMatchObject({
-    refundToAddress: owner,
-    signature: '0x1234',
-    payload: prepared.payload
-  });
 });

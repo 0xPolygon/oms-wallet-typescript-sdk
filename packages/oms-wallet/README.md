@@ -475,12 +475,6 @@ const isValid = await omsWallet.wallet.isValidMessageSignature({
 })
 ```
 
-Messages that start with `OMS Wallet reserved message:` are refused with `OMSWalletValidationError`,
-as text or hex. They are reserved for extensions, which derive keys from such signatures (see
-[Extensions](#extensions)), so code that can only ask the wallet to sign, such as a dApp sending
-`personal_sign` through the wagmi connector, cannot obtain them. This is not a boundary against
-code running in the app itself.
-
 ### Sign and Verify Typed Data
 
 ```typescript

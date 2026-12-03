@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { DEBUG_PCR0, routePublishableKey } from '../src/publishableKey.js';
+import { DEBUG_PCR0, routePublishableKey, routeSecretKey } from '../src/publishableKey.js';
 
 describe('publishable keys', () => {
   it.each([
@@ -49,5 +49,46 @@ describe('publishable keys', () => {
     'pk_live_p_s/t'
   ])('rejects %j', (key) => {
     expect(routePublishableKey(key)).toBeUndefined();
+  });
+});
+
+describe('secret keys', () => {
+  it.each([
+    ['sk_local_sdbx_k1', 'https://sandbox-api.local.polygon-dev.technology', 'local', 'sdbx'],
+    ['sk_local_live_k1', 'https://api.local.polygon-dev.technology', 'local', 'live'],
+    [
+      'sk_dev_sdbx_01m8rs0r5cefrsgjxavbv4ypsr',
+      'https://sandbox-api.dev.polygon-dev.technology',
+      'dev',
+      'sdbx'
+    ],
+    ['sk_dev_live_k1', 'https://api.dev.polygon-dev.technology', 'dev', 'live'],
+    ['sk_stg_sdbx_k1', 'https://sandbox-api.stg.polygon-dev.technology', 'stg', 'sdbx'],
+    ['sk_stg_live_k1', 'https://api.stg.polygon-dev.technology', 'stg', 'live'],
+    ['sk_sdbx_k1', 'https://sandbox-api.polygon.technology', 'production', 'sdbx'],
+    ['sk_live_k1', 'https://api.polygon.technology', 'production', 'live']
+  ])('routes %s', (key, apiUrl, stage, mode) => {
+    const route = routeSecretKey(key);
+    expect(route).toMatchObject({ apiUrl, stage, mode });
+    expect(route).not.toHaveProperty('projectId');
+  });
+
+  it('uses the same enclave measurements as the publishable key of the same stage', () => {
+    for (const stage of ['local_sdbx', 'dev_live', 'stg_sdbx', 'sdbx', 'live'])
+      expect(routeSecretKey(`sk_${stage}_k`)?.trustedPcr0s).toEqual(
+        routePublishableKey(`pk_${stage}_p_s`)?.trustedPcr0s
+      );
+  });
+
+  it.each([
+    '',
+    'sk_live_',
+    'sk_live_p_s',
+    'sk_test_k',
+    'pk_live_p_s',
+    'sk_live_k-1',
+    'sk_dev_live_k"\n'
+  ])('rejects %j', (key) => {
+    expect(routeSecretKey(key)).toBeUndefined();
   });
 });
