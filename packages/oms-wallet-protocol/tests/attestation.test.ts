@@ -138,6 +138,19 @@ describe('AWS Nitro attestation verification', () => {
       );
     });
 
+    it('rejects a Sequence/1 document when version 2 is required', async () => {
+      await expect(verifyFixture({ minimumVersion: 2 })).rejects.toThrow(
+        'uses user data version 1; this request requires version 2'
+      );
+    });
+
+    it('gets a Sequence/2 document past a version 2 requirement', async () => {
+      const encodedDocument = await sequence2Document('sig');
+      await expect(
+        verifyFixture({ encodedDocument, boundHeader: 'sig', minimumVersion: 2 })
+      ).rejects.toThrow('signature is invalid');
+    });
+
     it('rejects a Sequence/1 hash relabelled as Sequence/2', async () => {
       const encodedDocument = mutateAttestationPayload((payload) => {
         const userData = new TextDecoder().decode(payload.get('user_data') as Uint8Array);

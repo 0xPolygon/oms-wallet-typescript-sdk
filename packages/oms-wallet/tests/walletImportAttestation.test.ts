@@ -34,7 +34,7 @@ function walletWithSession(credentialSigner = new MockSigner()): WalletClientImp
     environment: testEnvironment(),
     storage: new MemoryStorageManager(),
     credentialSigner,
-    walletImportTrustedPcr0s: ['1'.repeat(96)]
+    trustedPcr0s: ['1'.repeat(96)]
   });
   const expiresAt = '2099-01-01T00:00:00Z';
   (wallet as any).persistSession(testWalletAccount('wallet-id', '0x' + '11'.repeat(20)), {

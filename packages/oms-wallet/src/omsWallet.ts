@@ -115,7 +115,7 @@ export class OMSWallet {
       storage: params.storage ?? createDefaultStorage(),
       redirectAuthStorage: params.redirectAuthStorage,
       credentialSigner: params.credentialSigner,
-      walletImportTrustedPcr0s: parsedKey.walletImportTrustedPcr0s
+      trustedPcr0s: parsedKey.trustedPcr0s
     });
     const indexer = new IndexerClientImpl({
       publishableKey: params.publishableKey,

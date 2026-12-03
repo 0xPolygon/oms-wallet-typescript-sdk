@@ -15,6 +15,9 @@ import {
   testEnvironment,
   testStorageKeys
 } from './fixtures/helpers.js';
+vi.mock('../src/attestation', async (importOriginal) =>
+  (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
+);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -148,7 +151,7 @@ describe('wallet import', () => {
       environment: testEnvironment(),
       storage,
       credentialSigner: new MockSigner(),
-      walletImportTrustedPcr0s: ['1'.repeat(96)]
+      trustedPcr0s: ['1'.repeat(96)]
     });
     const importWallet = vi.fn(async () => ({
       wallet: {

@@ -33,6 +33,7 @@ import type {
   HPKEPayload,
   FeeOption as GeneratedFeeOption
 } from '../generated/waas.gen.js';
+import type { AttestationVersion } from '../internal/protocol/attestation.js';
 import type { Network, SolanaNetwork, TronNetwork } from '../networks.js';
 import type { ResolvedOidcProviderConfig } from '../oidc.js';
 import type { OMSWalletEnvironment } from '../omsEnvironment.js';
@@ -428,6 +429,8 @@ export class WalletClientImpl implements WalletClient {
   /** Reads the session credential's expiry, never overlapping another signed session request. */
   private readonly credentialClient: WaasClient;
   private readonly walletImportClient?: WaasClient;
+  /** Sends `CommitVerifier` and `CompleteAuth`, attested when the environment has trusted PCR0s. */
+  private readonly authClient: WaasClient;
   private readonly publicClient: WaasPublicClient;
   private readonly storage: StorageManager;
   private readonly storageKeys: SessionStorageKeys;
@@ -520,7 +523,7 @@ export class WalletClientImpl implements WalletClient {
     storage?: StorageManager;
     redirectAuthStorage?: StorageManager;
     credentialSigner?: CredentialSigner;
-    walletImportTrustedPcr0s?: ReadonlyArray<string>;
+    trustedPcr0s?: ReadonlyArray<string>;
   }) {
     this.environment = params.environment;
     this.storageKeys = sessionStorageKeys(params.projectId, params.environment.walletApiUrl);
@@ -571,31 +574,41 @@ export class WalletClientImpl implements WalletClient {
       params.environment.walletApiUrl,
       createDeadlineFetch(this.credentialReadFetch(signedFetch))
     );
-    // Wallet import verifies each response's attestation where the request is sent, after signing,
-    // so a `Sequence/2` attestation is checked against the signature header WaaS received.
-    this.walletImportClient = params.walletImportTrustedPcr0s
-      ? new WaasClient(
-          params.environment.walletApiUrl,
-          createDeadlineFetch(
-            this.sessionActivityFetch(
-              this.sessionRequestFetch(
-                createSerialFetch(
-                  createSignedFetch(
-                    publishableKey,
-                    this.credentialSigner,
-                    this.projectId,
-                    createAttestedFetch(
-                      (input, init) => globalThis.fetch(input, init),
-                      params.walletImportTrustedPcr0s
-                    )
-                  ),
-                  this.credentialSigner
-                )
+    // Attested requests verify each response where the request is sent, after signing, so a
+    // `Sequence/2` attestation is checked against the signature header WaaS received.
+    const attestedClient = (
+      trustedPcr0s: ReadonlyArray<string>,
+      minimumVersion: AttestationVersion
+    ): WaasClient =>
+      new WaasClient(
+        params.environment.walletApiUrl,
+        createDeadlineFetch(
+          this.sessionActivityFetch(
+            this.sessionRequestFetch(
+              createSerialFetch(
+                createSignedFetch(
+                  publishableKey,
+                  this.credentialSigner,
+                  this.projectId,
+                  createAttestedFetch(
+                    (input, init) => globalThis.fetch(input, init),
+                    trustedPcr0s,
+                    { minimumVersion }
+                  )
+                ),
+                this.credentialSigner
               )
             )
           )
         )
+      );
+    this.walletImportClient = params.trustedPcr0s
+      ? attestedClient(params.trustedPcr0s, 1)
       : undefined;
+    // Sign-in requires `Sequence/2`: WaaS binds the session to the credential that signed the
+    // request, and only version 2 proves the enclave saw this client's signature. A relay that
+    // re-signs a sign-in with its own credential fails here, before a code or token is sent.
+    this.authClient = params.trustedPcr0s ? attestedClient(params.trustedPcr0s, 2) : this.client;
     this.publicClient = new WaasPublicClient(
       params.environment.walletApiUrl,
       createApiKeyFetch(publishableKey)
@@ -954,7 +967,7 @@ export class WalletClientImpl implements WalletClient {
         metadata: {},
         handle: params.email
       };
-      const response = await this.client.commitVerifier(request);
+      const response = await this.authClient.commitVerifier(request);
       this.activeEmailAuthAttempt = {
         email: params.email,
         verifier: response.verifier,
@@ -1005,7 +1018,12 @@ export class WalletClientImpl implements WalletClient {
         this.completeEmailAuthAttempt(attempt, completionParams).catch((error) => {
           const sdkError = toOMSWalletError(error, WalletOperation.completeEmailAuth);
           if (this.activeEmailAuthAttempt === attempt && attempt.completion?.promise === promise) {
-            if (sdkError.code === 'OMS_AUTH_COMMITMENT_CONSUMED') {
+            // An unverifiable response may mean the answer was already used, so a retry must
+            // start sign-in again rather than resubmit this verifier.
+            if (
+              sdkError.code === 'OMS_AUTH_COMMITMENT_CONSUMED' ||
+              sdkError.code === 'OMS_ATTESTATION_VERIFICATION_FAILED'
+            ) {
               this.activeEmailAuthAttempt = undefined;
             } else {
               attempt.completion = undefined;
@@ -1056,7 +1074,7 @@ export class WalletClientImpl implements WalletClient {
         },
         handle: await oidcIdTokenHandleHash(params.idToken)
       };
-      const commitment = await this.client.commitVerifier(request);
+      const commitment = await this.authClient.commitVerifier(request);
       const completeRequest: CompleteAuthRequest = {
         identityType: IdentityType.OIDC,
         authMode: GeneratedAuthMode.IDToken,
@@ -1065,7 +1083,7 @@ export class WalletClientImpl implements WalletClient {
         lifetime: sessionLifetimeSeconds
       };
       const sentAt = Date.now();
-      const response = await this.client.completeAuth(completeRequest);
+      const response = await this.authClient.completeAuth(completeRequest);
       return this.completeWalletAuth(
         response,
         { sentAt, lifetimeSeconds: sessionLifetimeSeconds },
@@ -1139,7 +1157,7 @@ export class WalletClientImpl implements WalletClient {
           redirect_uri: providerRedirectUri
         }
       };
-      const response = await this.client.commitVerifier(request);
+      const response = await this.authClient.commitVerifier(request);
       const signerCredentialId = await this.credentialSigner.credentialId();
       this.requireCurrentSessionRevision(authRevision, WalletOperation.startOidcRedirectAuth);
       const nonce = generateOidcNonce();
@@ -1276,7 +1294,7 @@ export class WalletClientImpl implements WalletClient {
           lifetime: sessionLifetimeSeconds
         };
         const sentAt = Date.now();
-        const response = await this.client.completeAuth(request);
+        const response = await this.authClient.completeAuth(request);
         const result = await this.completeWalletAuth(
           response,
           { sentAt, lifetimeSeconds: sessionLifetimeSeconds },
@@ -2270,7 +2288,7 @@ export class WalletClientImpl implements WalletClient {
       lifetime: attempt.sessionLifetimeSeconds
     };
     const sentAt = Date.now();
-    const response = await this.client.completeAuth(request);
+    const response = await this.authClient.completeAuth(request);
     this.requireActiveEmailAuthAttempt(attempt, WalletOperation.completeEmailAuth);
     const result = await this.completeWalletAuth(
       response,
