@@ -360,11 +360,12 @@ measurements shipped by the SDK.
 | `attestationPolicy` | Accepts the enclave when |
 |---|---|
 | `'pinned'` (default) | its PCR0 is one of the measurements shipped by the SDK |
-| `'council'` | at least two of the trusted third parties whose public keys ship with the SDK signed that PCR0 for a release. WaaS returns their signatures in the `X-Attestation-Endorsement` response header |
+| `'council'` | enough of the trusted third parties whose public keys ship with the SDK signed that PCR0 for a release: two in Production, one in Staging. WaaS returns their signatures in the `X-Attestation-Endorsement` response header |
 | `'both'` | both of the above hold |
 
-This SDK version ships no trusted third party keys for any environment, so `'council'` and `'both'`
-fail every wallet import with `OMS_ATTESTATION_VERIFICATION_FAILED`. They never fall back to
+Development has no trusted third parties, and this SDK version ships no trusted third party keys
+for Production or Staging either, so `'council'` and `'both'` fail every wallet import with
+`OMS_ATTESTATION_VERIFICATION_FAILED`. They never fall back to
 `'pinned'`; keep the default until a release ships the keys. `'pinned'` does not read the
 endorsement header.
 

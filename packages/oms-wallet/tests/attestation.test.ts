@@ -45,7 +45,7 @@ describe('attestation with this package’s dependencies', () => {
           trustedPcr0s: normalizeTrustedPcr0s([fixture.pcr0]),
           policy,
           endorsementHeader: 'release="v1.4.0+next", signatures=(:AA==:)',
-          endorsementTtps: [],
+          endorsement: { ttps: [], threshold: 2, releaseSuffix: '' },
           now: new Date(fixture.now)
         })
       ).resolves.toBeUndefined();
@@ -53,18 +53,24 @@ describe('attestation with this package’s dependencies', () => {
   });
 
   it.each(['council', 'both'] as const)(
-    'rejects under %s while no trusted third parties are configured',
+    'rejects under %s in every environment while no trusted third parties are configured',
     async (policy) => {
-      await expect(
-        verifyAttestationDocument({
-          ...fixture,
-          trustedPcr0s: normalizeTrustedPcr0s([fixture.pcr0]),
-          policy,
-          endorsementHeader: 'release="v1.4.0", signatures=()',
-          endorsementTtps: parsePublishableKey('pk_live_project_key').walletImportEndorsementTtps,
-          now: new Date(fixture.now)
-        })
-      ).rejects.toThrow('too few trusted third parties configured');
+      for (const [publishableKey, reason] of [
+        ['pk_live_project_key', 'too few trusted third parties configured'],
+        ['pk_stg_live_project_key', 'too few trusted third parties configured'],
+        ['pk_dev_live_project_key', 'endorsement is not configured for this environment']
+      ]) {
+        await expect(
+          verifyAttestationDocument({
+            ...fixture,
+            trustedPcr0s: normalizeTrustedPcr0s([fixture.pcr0]),
+            policy,
+            endorsementHeader: 'release="v1.4.0", signatures=()',
+            endorsement: parsePublishableKey(publishableKey).walletImportEndorsement,
+            now: new Date(fixture.now)
+          })
+        ).rejects.toThrow(reason);
+      }
     }
   );
 

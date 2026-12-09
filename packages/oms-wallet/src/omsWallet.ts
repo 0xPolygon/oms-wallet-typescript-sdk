@@ -15,8 +15,9 @@ import { sessionStorageKeys } from './utils/constants.js';
  * What must accept the measurement (PCR0) of the enclave that answers wallet import:
  *
  * - `pinned`: it is one of the measurements this SDK version ships.
- * - `council`: the response carries signatures of at least two of the trusted third parties whose
- *   keys this SDK version ships, over that measurement.
+ * - `council`: the response carries signatures over that measurement by enough of the trusted third
+ *   parties whose keys this SDK version ships: two in Production, one in Staging. Development has
+ *   none, so this policy rejects there.
  * - `both`: each of the above.
  */
 export type OMSWalletAttestationPolicy = 'pinned' | 'council' | 'both';
@@ -143,7 +144,7 @@ export class OMSWallet {
       walletImportTrustedPcr0s: parsedKey.walletImportTrustedPcr0s,
       walletImportEndorsement: {
         policy: attestationPolicy,
-        ttps: parsedKey.walletImportEndorsementTtps
+        config: parsedKey.walletImportEndorsement
       }
     });
     const indexer = new IndexerClientImpl({

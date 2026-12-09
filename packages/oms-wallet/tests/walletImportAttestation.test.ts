@@ -34,7 +34,10 @@ function attestedResponse(body: unknown, status = 200, endorsement?: string): Re
 
 function walletWithSession(
   credentialSigner = new MockSigner(),
-  walletImportEndorsement?: { policy: 'council'; ttps: string[][] }
+  walletImportEndorsement?: {
+    policy: 'council';
+    config: { ttps: string[][]; threshold: number; releaseSuffix: string };
+  }
 ): WalletClientImpl {
   return withSession(
     new WalletClientImpl({
@@ -98,18 +101,22 @@ describe('wallet import attestation', () => {
       attestedResponse({ keyId: 'key-1', publicKey: 'AQID' }, 200, endorsement)
     );
     vi.stubGlobal('fetch', fetchMock);
-    const ttps = [['04' + '11'.repeat(64)], ['04' + '22'.repeat(64)]];
+    const config = {
+      ttps: [['04' + '11'.repeat(96)], ['04' + '22'.repeat(96)]],
+      threshold: 2,
+      releaseSuffix: ''
+    };
 
     await recipientKey(walletWithSession());
     // `pinned` when left out: the verifier then reads no endorsement.
     expect(verify.mock.calls[0][0].policy).toBeUndefined();
 
-    await recipientKey(walletWithSession(new MockSigner(), { policy: 'council', ttps }));
+    await recipientKey(walletWithSession(new MockSigner(), { policy: 'council', config }));
     expect(verify).toHaveBeenLastCalledWith(
       expect.objectContaining({
         policy: 'council',
         endorsementHeader: endorsement,
-        endorsementTtps: ttps
+        endorsement: config
       })
     );
   });
@@ -136,7 +143,11 @@ describe('wallet import attestation', () => {
 
       // No trusted third party keys ship yet, so `council` and `both` cannot pass verification.
       expect(verify).toHaveBeenCalledWith(
-        expect.objectContaining({ policy, endorsementHeader: null, endorsementTtps: [] })
+        expect.objectContaining({
+          policy,
+          endorsementHeader: null,
+          endorsement: { ttps: [], threshold: 2, releaseSuffix: '' }
+        })
       );
     }
   );

@@ -29,10 +29,38 @@ describe('publishable keys', () => {
     }
   });
 
-  it('has no trusted third parties to endorse a release yet', () => {
-    for (const key of ['pk_local_sdbx_p_s', 'pk_dev_live_p_s', 'pk_stg_sdbx_p_s', 'pk_live_p_s']) {
-      expect(routePublishableKey(key)?.endorsementTtps).toEqual([]);
+  // Pinned so an edit cannot loosen an environment without changing this test. No endorsement key
+  // exists yet, so the lists are empty; adding keys must leave the thresholds and suffixes alone.
+  it('fixes the endorsement threshold and release suffix', () => {
+    for (const key of ['pk_sdbx_p_s', 'pk_live_p_s']) {
+      expect(routePublishableKey(key)?.endorsement).toEqual({
+        ttps: [],
+        threshold: 2,
+        releaseSuffix: ''
+      });
     }
+    for (const key of ['pk_stg_sdbx_p_s', 'pk_stg_live_p_s']) {
+      expect(routePublishableKey(key)?.endorsement).toEqual({
+        ttps: [],
+        threshold: 1,
+        releaseSuffix: '+next'
+      });
+    }
+    for (const key of [
+      'pk_local_sdbx_p_s',
+      'pk_local_live_p_s',
+      'pk_dev_sdbx_p_s',
+      'pk_dev_live_p_s'
+    ]) {
+      expect(routePublishableKey(key)?.endorsement).toBeUndefined();
+    }
+    expect(routeSecretKey('sk_live_s')?.endorsement).toEqual(
+      routePublishableKey('pk_live_p_s')?.endorsement
+    );
+    expect(routeSecretKey('sk_stg_live_s')?.endorsement).toEqual(
+      routePublishableKey('pk_stg_live_p_s')?.endorsement
+    );
+    expect(routeSecretKey('sk_dev_live_s')?.endorsement).toBeUndefined();
   });
 
   it.each([

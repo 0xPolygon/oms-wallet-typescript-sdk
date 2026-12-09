@@ -24,6 +24,7 @@
     }
   ],
   "threshold": 2,
+  "releaseSuffix": "",
   "cases": [
     {
       "name": "all three signatures",
@@ -115,5 +116,62 @@
       "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
       "accept": false
     }
-  ]
+  ],
+  "staging": {
+    "description": "Staging config: a single key, threshold 1, release vMAJOR.MINOR.PATCH+next. Same case shape as the top level.",
+    "ttps": [
+      {
+        "name": "staging",
+        "publicKeysUncompressedHex": [
+          "04db8d08fdb4b622923a27110c82cea14a99315ad5a31ac69c2fee7aaf92e953a18b81b152466cd6a9d1d21e490aa3c9fc2afcc68e1bfb262bce86a15938f0853e6772634d27c54c67b24a5d7199295dc7d92a354c3a33f6628f22d22e60d37d18"
+        ]
+      }
+    ],
+    "threshold": 1,
+    "releaseSuffix": "+next",
+    "cases": [
+      {
+        "name": "one signature from the single key",
+        "header": "release=\"v1.4.0+next\", signatures=(:m89+gXzQaw65ECZTGkSTXlNXjthrf9ZlQDN8e9HgPf23Att5xvh7lTZ+sproF52fq4yDkwyLTA3kOqigEdULoW1Qhz1S2C55vmmQhX9HmnFfHS8zakbJhpptEamhrvLr:)",
+        "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+        "accept": true
+      },
+      {
+        "name": "valid signature plus an outsider signature",
+        "header": "release=\"v1.4.0+next\", signatures=(:ZWyIAeDYoCGQoFlhgJJA0Y617GALv3qv3m6YmF4SrA1rqKMJ9FIoDHmST3k4ENsLg9mukjwowpyF49ZNKwpl++quHveJ5FG35qLimaUYwc+cGPFzHYKQhtPkVr/WoOZW: :m89+gXzQaw65ECZTGkSTXlNXjthrf9ZlQDN8e9HgPf23Att5xvh7lTZ+sproF52fq4yDkwyLTA3kOqigEdULoW1Qhz1S2C55vmmQhX9HmnFfHS8zakbJhpptEamhrvLr:)",
+        "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+        "accept": true
+      },
+      {
+        "name": "validly signed release without the +next suffix",
+        "header": "release=\"v1.4.0\", signatures=(:J15a2OQPN9HMNN73z6eOVVuAWix/Phu2EYzw2V9iK5o0/p/JuHEV4MNAaYtak8Ld3HiArIVYpzbv543MNkgIpYP+TqH+KgCIPTJteLKyK4bGKby9CkEdBFFT2Fm2w7aQ:)",
+        "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+        "accept": false
+      },
+      {
+        "name": "validly signed release with a longer suffix",
+        "header": "release=\"v1.4.0+nextx\", signatures=(:OBcQyMfYLQSsJlEPY/7lg+DI972kkjJBcDUWcWv5ehVZkqzDV116AzyYrUf04Vl2TOM5lVAkjg1Abo46SQ1sQP/5ABRyrhN8+uTf/y3QXY9cAvbGHG9HhtZvsHVyr8nn:)",
+        "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+        "accept": false
+      },
+      {
+        "name": "signed by production TTPs, not the staging key",
+        "header": "release=\"v1.4.0+next\", signatures=(:uCKLujh2GF1IXydrodqzCzYAWV7wH27JTrMBKTfMo//cjkpffKdEJ/CYTaSfuKbK7DA8EhY0mgxIrx81Q71RWVfKeMT9AtjJJfzuMWpQi1WMeMxrR8WEXUvXsMHvLpj0: :vE/yP1ku7e4SXPOf8Nc8JEBWJhCiZ5GbeoYt3dNGjG/n+86X501AKtfniZKvLoEa67NulpitkoXwPH7Npub+AXd5bxNCGRtRUIRSeh7B+e19Imf+vL+9ISEIK17TOPzC:)",
+        "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+        "accept": false
+      },
+      {
+        "name": "valid signature but attested PCR0 differs",
+        "header": "release=\"v1.4.0+next\", signatures=(:m89+gXzQaw65ECZTGkSTXlNXjthrf9ZlQDN8e9HgPf23Att5xvh7lTZ+sproF52fq4yDkwyLTA3kOqigEdULoW1Qhz1S2C55vmmQhX9HmnFfHS8zakbJhpptEamhrvLr:)",
+        "attestedPcr0": "a952d4f8d09517e40c7aef17285768a8b06904eb84118cdb83235a65a641bbc4dd61a5773eee103e6ed9d212a513d4d4",
+        "accept": false
+      },
+      {
+        "name": "no signatures",
+        "header": "release=\"v1.4.0+next\", signatures=()",
+        "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+        "accept": false
+      }
+    ]
+  }
 }

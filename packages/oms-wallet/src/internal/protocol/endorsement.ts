@@ -22,28 +22,49 @@ export type AttestationPolicy = 'pinned' | 'council' | 'both';
  */
 export type EndorsementTtp = ReadonlyArray<string>;
 
-/** Trusted third parties that must each have signed the release. */
-const threshold = 2;
+/**
+ * How one environment's endorsements are checked. Each is a constant of the SDK: nothing in it may
+ * come from the header, the server or a caller's option.
+ */
+export interface EndorsementConfig {
+  readonly ttps: ReadonlyArray<EndorsementTtp>;
+  /** Distinct trusted third parties that must each have signed the release. Never derived from `ttps`. */
+  readonly threshold: number;
+  /**
+   * What follows `vMAJOR.MINOR.PATCH` in this environment's release names, `''` for none. It is in
+   * the signed message, so an endorsement for one environment is not one for another.
+   */
+  readonly releaseSuffix: string;
+}
+
 const maxSignatures = 8;
 const releasePattern = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 // A byte sequence holding exactly 96 bytes in standard base64, which has no padding at that length.
 const signaturePattern = /^:[A-Za-z0-9+/]{128}:$/;
 
 /**
- * Verifies that at least two of `ttps` signed the release named by an `X-Attestation-Endorsement`
- * value for `pcr0`, the lowercase hex PCR0 of an attestation document that has already been
- * verified. Throws an `Error` naming the failed check; a missing or malformed header, or fewer
- * trusted third parties than the threshold, is a failure.
+ * Verifies that at least `config.threshold` of `config.ttps` signed the release named by an
+ * `X-Attestation-Endorsement` value for `pcr0`, the lowercase hex PCR0 of an attestation document
+ * that has already been verified. Throws an `Error` naming the failed check; no config, a threshold
+ * that is not an integer from 1 to the number of trusted third parties, or a missing or malformed
+ * header is a failure.
  */
 export async function verifyAttestationEndorsement(params: {
   header: string | null | undefined;
   pcr0: string;
-  ttps: ReadonlyArray<EndorsementTtp>;
+  config: EndorsementConfig | undefined;
 }): Promise<void> {
-  const keys = params.ttps.flat();
-  if (params.ttps.length < threshold) {
+  if (!params.config) {
+    throw new Error('WaaS attestation endorsement is not configured for this environment');
+  }
+  const { ttps, threshold, releaseSuffix } = params.config;
+  if (!Number.isInteger(threshold) || threshold < 1) {
+    throw new Error('WaaS attestation endorsement has an invalid threshold configured');
+  }
+  if (ttps.length < threshold) {
     throw new Error('WaaS attestation endorsement has too few trusted third parties configured');
   }
+  const keys = ttps.flat();
   // A key listed twice would let one signer count as two trusted third parties. The length admits
   // only a P-384 point: a key on another curve is refused, not skipped.
   if (new Set(keys).size !== keys.length || keys.some((key) => !/^04[0-9a-f]{192}$/.test(key))) {
@@ -53,7 +74,11 @@ export async function verifyAttestationEndorsement(params: {
     throw new Error('WaaS response is missing its attestation endorsement');
   }
   const { release, signatures } = parseEndorsement(params.header);
-  if (!releasePattern.test(release)) {
+  // The version, then exactly the suffix: no pattern is built from the suffix.
+  if (
+    !release.endsWith(releaseSuffix) ||
+    !releasePattern.test(release.slice(0, release.length - releaseSuffix.length))
+  ) {
     throw new Error('WaaS attestation endorsement does not name a release version');
   }
   if (!/^[0-9a-f]{96}$/.test(params.pcr0)) {
@@ -62,9 +87,7 @@ export async function verifyAttestationEndorsement(params: {
 
   // The PCR0 is the attested one: the header only names the release and carries signatures.
   const message = utf8(`waas-endorsement/1;release="${release}";pcr0="${params.pcr0}"`);
-  const ttpKeys = await Promise.all(
-    params.ttps.map((ttp) => Promise.all(ttp.map(importPublicKey)))
-  );
+  const ttpKeys = await Promise.all(ttps.map((ttp) => Promise.all(ttp.map(importPublicKey))));
   // Counts trusted third parties, not signatures or keys: `(r, n - s)` verifies wherever `(r, s)`
   // does, and a rotating one has two valid keys.
   const matched = new Set<number>();

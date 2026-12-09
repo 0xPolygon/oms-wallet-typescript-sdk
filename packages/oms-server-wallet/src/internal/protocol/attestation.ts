@@ -5,7 +5,7 @@ import type * as X509 from '@peculiar/x509';
 import type { X509Certificate } from '@peculiar/x509';
 import type { Decoder, Tag as CborTag } from 'cbor-x';
 
-import type { AttestationPolicy, EndorsementTtp } from './endorsement.js';
+import type { AttestationPolicy, EndorsementConfig } from './endorsement.js';
 
 import {
   base64DecodeBytes,
@@ -64,8 +64,8 @@ interface AttestationDocument {
  * response. Throws an `Error` naming the failed check.
  *
  * `policy` decides what trusts the PCR0. `pinned`, the default, requires it in `trustedPcr0s` and
- * reads no endorsement. `council` instead requires `endorsementHeader` to carry signatures of
- * enough `endorsementTtps` over it, and `both` requires each.
+ * reads no endorsement. `council` instead requires `endorsementHeader` to carry the signatures the
+ * environment's `endorsement` config asks for over it, and `both` requires each.
  */
 export async function verifyAttestationDocument(
   params: AttestationBinding & {
@@ -75,7 +75,8 @@ export async function verifyAttestationDocument(
     policy?: AttestationPolicy;
     /** The response's `ATTESTATION_ENDORSEMENT_HEADER` value, or nothing when it had none. */
     endorsementHeader?: string | null;
-    endorsementTtps?: ReadonlyArray<EndorsementTtp>;
+    /** The environment's endorsement config; without one `council` and `both` reject. */
+    endorsement?: EndorsementConfig;
     now?: Date;
   }
 ): Promise<void> {
@@ -131,7 +132,7 @@ export async function verifyAttestationDocument(
     await verifyAttestationEndorsement({
       header: params.endorsementHeader,
       pcr0: bytesToHex(pcr0),
-      ttps: params.endorsementTtps ?? []
+      config: params.endorsement
     });
   }
 }

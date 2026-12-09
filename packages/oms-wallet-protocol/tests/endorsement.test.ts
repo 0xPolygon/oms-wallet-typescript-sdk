@@ -2,25 +2,62 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
+import type { EndorsementConfig } from '../src/endorsement.js';
+
 import { verifyAttestationEndorsement } from '../src/endorsement.js';
 
-// Shared with the other WaaS SDKs: every one must accept and reject the same cases.
+interface Vectors {
+  ttps: { name: string; publicKeysUncompressedHex: string[] }[];
+  threshold: number;
+  releaseSuffix: string;
+  cases: { name: string; header: string; attestedPcr0: string; accept: boolean }[];
+}
+
+// Shared with the other WaaS SDKs: every one must accept and reject the same cases. The top level
+// is the production config with its cases, `staging` the staging config with its own.
 const vectors = JSON.parse(
   readFileSync(new URL('./fixtures/endorsement-vectors.json', import.meta.url), 'utf8')
-) as {
-  ttps: { name: string; publicKeysUncompressedHex: string[] }[];
-  cases: { name: string; header: string; attestedPcr0: string; accept: boolean }[];
-};
+) as Vectors & { staging: Vectors };
 
-const ttps = vectors.ttps.map((ttp) => ttp.publicKeysUncompressedHex);
+function configOf(source: Vectors): EndorsementConfig {
+  return {
+    ttps: source.ttps.map((ttp) => ttp.publicKeysUncompressedHex),
+    threshold: source.threshold,
+    releaseSuffix: source.releaseSuffix
+  };
+}
+
+const production = configOf(vectors);
+const staging = configOf(vectors.staging);
+const ttps = production.ttps;
 const pcr0 = vectors.cases[0].attestedPcr0;
 // Two valid signatures, by ttp-a and ttp-b.
 const [signatureA, signatureB] = vectors.cases[1].header.match(/:[^:]+:/g)!;
 const signatures = `signatures=(${signatureA} ${signatureB})`;
 const release = 'release="v1.4.0"';
 
+/** Under the production config, with `configured` as its trusted third parties. */
 function verify(header: string | null | undefined, configured = ttps): Promise<void> {
-  return verifyAttestationEndorsement({ header, pcr0, ttps: configured });
+  return verifyAttestationEndorsement({
+    header,
+    pcr0,
+    config: { ...production, ttps: configured }
+  });
+}
+
+function expectCase(
+  config: EndorsementConfig,
+  entry: Vectors['cases'][number],
+  accept = entry.accept
+): Promise<void> {
+  const result = verifyAttestationEndorsement({
+    header: entry.header,
+    pcr0: entry.attestedPcr0,
+    config
+  });
+  return accept
+    ? expect(result).resolves.toBeUndefined()
+    : expect(result).rejects.toThrow(/^WaaS attestation endorsement /);
 }
 
 /** A byte sequence of `length` zero bytes. */
@@ -29,15 +66,31 @@ function zeroBytes(length: number): string {
 }
 
 describe('attestation endorsement vectors', () => {
-  it('covers the 15 shared cases', () => {
+  it('covers the 15 production and 7 staging cases', () => {
     expect(vectors.cases).toHaveLength(15);
+    expect(vectors.staging.cases).toHaveLength(7);
+    expect(production).toMatchObject({ threshold: 2, releaseSuffix: '' });
+    expect(production.ttps).toHaveLength(3);
+    expect(staging).toMatchObject({ threshold: 1, releaseSuffix: '+next' });
+    expect(staging.ttps).toHaveLength(1);
   });
 
-  it.each(vectors.cases)('$name: accept $accept', async ({ header, attestedPcr0, accept }) => {
-    const result = verifyAttestationEndorsement({ header, pcr0: attestedPcr0, ttps });
-    if (accept) await expect(result).resolves.toBeUndefined();
-    else await expect(result).rejects.toThrow(/^WaaS attestation endorsement /);
-  });
+  it.each(vectors.cases)('production, $name: accept $accept', (entry) =>
+    expectCase(production, entry)
+  );
+
+  it.each(vectors.staging.cases)('staging, $name: accept $accept', (entry) =>
+    expectCase(staging, entry)
+  );
+
+  // Whoever signed it: the release suffix and the keys keep the two environments apart.
+  it.each(vectors.staging.cases)('production rejects the staging header of: $name', (entry) =>
+    expectCase(production, entry, false)
+  );
+
+  it.each(vectors.cases)('staging rejects the production header of: $name', (entry) =>
+    expectCase(staging, entry, false)
+  );
 });
 
 describe('attestation endorsement header', () => {
@@ -138,6 +191,27 @@ describe('attestation endorsement header', () => {
     );
   });
 
+  it.each([
+    'v1.4.0',
+    'v1.4.0+nextx',
+    'v1.4.0+nex',
+    'v1.4.0+NEXT',
+    'v1.4.0+next+next',
+    'v1.4.0-next',
+    'v1.4.0 +next',
+    'v1.4+next',
+    'v01.4.0+next',
+    '+next'
+  ])('rejects the release %j where releases end in +next', async (name) => {
+    await expect(
+      verifyAttestationEndorsement({
+        header: `release="${name}", ${signatures}`,
+        pcr0,
+        config: staging
+      })
+    ).rejects.toThrow('WaaS attestation endorsement does not name a release version');
+  });
+
   it('never reads a PCR0 from the header', async () => {
     await expect(verify(`${release}, ${signatures}, pcr0="${pcr0}"`)).rejects.toThrow('malformed');
   });
@@ -148,7 +222,7 @@ describe('attestation endorsement header', () => {
         verifyAttestationEndorsement({
           header: `${release}, ${signatures}`,
           pcr0: measurement,
-          ttps
+          config: production
         })
       ).rejects.toThrow('WaaS attestation PCR0 is not a 48-byte measurement');
     }
@@ -165,6 +239,43 @@ describe('attestation endorsement trusted third parties', () => {
     await expect(verify(valid, configured)).rejects.toThrow(
       'WaaS attestation endorsement has too few trusted third parties configured'
     );
+  });
+
+  it('rejects without a config', async () => {
+    await expect(
+      verifyAttestationEndorsement({ header: valid, pcr0, config: undefined })
+    ).rejects.toThrow('WaaS attestation endorsement is not configured for this environment');
+  });
+
+  it.each([0, -1, 1.5, NaN, Infinity, '2' as unknown as number])(
+    'rejects the threshold %j',
+    async (threshold) => {
+      await expect(
+        verifyAttestationEndorsement({
+          header: valid,
+          pcr0,
+          config: { ...production, threshold }
+        })
+      ).rejects.toThrow('WaaS attestation endorsement has an invalid threshold configured');
+    }
+  );
+
+  it('rejects a threshold above the number of trusted third parties', async () => {
+    await expect(
+      verifyAttestationEndorsement({
+        header: valid,
+        pcr0,
+        config: { ...production, threshold: 4 }
+      })
+    ).rejects.toThrow('WaaS attestation endorsement has too few trusted third parties configured');
+  });
+
+  it('needs as many distinct trusted third parties as the threshold, not two', async () => {
+    const [three, two] = vectors.cases;
+    const one = vectors.cases.find((entry) => entry.name === 'one signature')!;
+    await expectCase({ ...production, threshold: 3 }, three, true);
+    await expectCase({ ...production, threshold: 3 }, two, false);
+    await expectCase({ ...production, threshold: 1 }, one, true);
   });
 
   it('rejects when the signers are not among the configured ones', async () => {

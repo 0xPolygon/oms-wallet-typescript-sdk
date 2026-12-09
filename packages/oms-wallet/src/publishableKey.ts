@@ -1,3 +1,5 @@
+import type { EndorsementConfig } from './internal/protocol/endorsement.js';
+
 import { OMSWalletValidationError } from './errors.js';
 import { routePublishableKey } from './internal/protocol/publishableKey.js';
 
@@ -8,7 +10,7 @@ export interface ParsedPublishableKey {
   solanaIndexerGatewayUrl: string;
   tronIndexerGatewayUrl: string;
   walletImportTrustedPcr0s: ReadonlyArray<string>;
-  walletImportEndorsementTtps: ReadonlyArray<ReadonlyArray<string>>;
+  walletImportEndorsement: EndorsementConfig | undefined;
 }
 
 export function parsePublishableKey(publishableKey: string): ParsedPublishableKey {
@@ -24,7 +26,7 @@ export function parsePublishableKey(publishableKey: string): ParsedPublishableKe
     solanaIndexerGatewayUrl: `${route.apiUrl}/v1/SolanaIndexerGateway/`,
     tronIndexerGatewayUrl: `${route.apiUrl}/v1/TronIndexerGateway/`,
     walletImportTrustedPcr0s: route.trustedPcr0s,
-    walletImportEndorsementTtps: route.endorsementTtps
+    walletImportEndorsement: route.endorsement
   };
 }
 

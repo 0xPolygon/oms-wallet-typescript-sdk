@@ -1,4 +1,4 @@
-import type { AttestationPolicy, EndorsementTtp } from './internal/protocol/endorsement.js';
+import type { AttestationPolicy, EndorsementConfig } from './internal/protocol/endorsement.js';
 
 import { attestationVerificationErrorPrefix } from './errors.js';
 import {
@@ -33,7 +33,7 @@ class AttestationVerificationError extends Error {
 export function createAttestedFetch(
   fetch: Fetch,
   trustedPcr0s: ReadonlyArray<string>,
-  endorsement?: { policy: AttestationPolicy; ttps: ReadonlyArray<EndorsementTtp> }
+  endorsement?: { policy: AttestationPolicy; config: EndorsementConfig | undefined }
 ): Fetch {
   const trustedMeasurements = normalizeTrustedPcr0s(trustedPcr0s);
 
@@ -69,7 +69,7 @@ export function createAttestedFetch(
           trustedPcr0s: trustedMeasurements,
           policy: endorsement?.policy,
           endorsementHeader: response.headers.get(ATTESTATION_ENDORSEMENT_HEADER),
-          endorsementTtps: endorsement?.ttps
+          endorsement: endorsement?.config
         }),
         signal
       );
