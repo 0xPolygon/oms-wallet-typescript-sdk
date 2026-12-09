@@ -60,7 +60,12 @@ describe('OMSWallet publishable key routing', () => {
       indexerGatewayUrl: `${apiUrl}/v1/IndexerGateway/`,
       solanaIndexerGatewayUrl: `${apiUrl}/v1/SolanaIndexerGateway/`,
       tronIndexerGatewayUrl: `${apiUrl}/v1/TronIndexerGateway/`,
-      walletImportTrustedPcr0s: pcr0s
+      walletImportTrustedPcr0s: pcr0s,
+      walletImportEndorsement: publishableKey.startsWith('pk_stg_')
+        ? { ttps: [], threshold: 1, releaseSuffix: '+next' }
+        : /^pk_(sdbx|live)_/.test(publishableKey)
+          ? { ttps: [], threshold: 2, releaseSuffix: '' }
+          : undefined
     });
   });
 

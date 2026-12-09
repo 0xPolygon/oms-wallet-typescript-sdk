@@ -6,6 +6,7 @@ import {
   normalizeTrustedPcr0s,
   verifyAttestationDocument
 } from '../src/internal/protocol/attestation';
+import { parsePublishableKey } from '../src/publishableKey';
 
 // Runs the protocol copy against this package's own @peculiar/x509 and cbor-x, which the protocol
 // package's tests do not use.
@@ -35,6 +36,43 @@ describe('attestation with this package’s dependencies', () => {
       })
     ).resolves.toBeUndefined();
   });
+
+  it('ignores the endorsement header under the pinned policy', async () => {
+    for (const policy of [undefined, 'pinned'] as const) {
+      await expect(
+        verifyAttestationDocument({
+          ...fixture,
+          trustedPcr0s: normalizeTrustedPcr0s([fixture.pcr0]),
+          policy,
+          endorsementHeader: 'release="v1.4.0+next", signatures=(:AA==:)',
+          endorsement: { ttps: [], threshold: 2, releaseSuffix: '' },
+          now: new Date(fixture.now)
+        })
+      ).resolves.toBeUndefined();
+    }
+  });
+
+  it.each(['council', 'both'] as const)(
+    'rejects under %s in every environment while no trusted third parties are configured',
+    async (policy) => {
+      for (const [publishableKey, reason] of [
+        ['pk_live_project_key', 'too few trusted third parties configured'],
+        ['pk_stg_live_project_key', 'too few trusted third parties configured'],
+        ['pk_dev_live_project_key', 'endorsement is not configured for this environment']
+      ]) {
+        await expect(
+          verifyAttestationDocument({
+            ...fixture,
+            trustedPcr0s: normalizeTrustedPcr0s([fixture.pcr0]),
+            policy,
+            endorsementHeader: 'release="v1.4.0", signatures=()',
+            endorsement: parsePublishableKey(publishableKey).walletImportEndorsement,
+            now: new Date(fixture.now)
+          })
+        ).rejects.toThrow(reason);
+      }
+    }
+  );
 
   it('rejects a response it does not bind', async () => {
     await expect(

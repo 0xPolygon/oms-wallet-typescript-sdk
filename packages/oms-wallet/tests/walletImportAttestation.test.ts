@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
+import { OMSWallet } from '../src/omsWallet';
 import { verifyAttestationDocument } from '../src/internal/protocol/attestation';
 import { MemoryStorageManager } from '../src/storageManager';
 import { WalletImportCipherSuite } from '../src/types/waas';
@@ -20,22 +21,38 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function attestedResponse(body: unknown, status = 200): Response {
+function attestedResponse(body: unknown, status = 200, endorsement?: string): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json', 'X-Attestation-Document': 'document' }
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Attestation-Document': 'document',
+      ...(endorsement === undefined ? {} : { 'X-Attestation-Endorsement': endorsement })
+    }
   });
 }
 
-function walletWithSession(credentialSigner = new MockSigner()): WalletClientImpl {
-  const wallet = new WalletClientImpl({
-    publishableKey: 'publishable-key',
-    projectId: 'project-id',
-    environment: testEnvironment(),
-    storage: new MemoryStorageManager(),
-    credentialSigner,
-    walletImportTrustedPcr0s: ['1'.repeat(96)]
-  });
+function walletWithSession(
+  credentialSigner = new MockSigner(),
+  walletImportEndorsement?: {
+    policy: 'council';
+    config: { ttps: string[][]; threshold: number; releaseSuffix: string };
+  }
+): WalletClientImpl {
+  return withSession(
+    new WalletClientImpl({
+      publishableKey: 'publishable-key',
+      projectId: 'project-id',
+      environment: testEnvironment(),
+      storage: new MemoryStorageManager(),
+      credentialSigner,
+      walletImportTrustedPcr0s: ['1'.repeat(96)],
+      walletImportEndorsement
+    })
+  );
+}
+
+function withSession<W>(wallet: W): W {
   const expiresAt = '2099-01-01T00:00:00Z';
   (wallet as any).persistSession(testWalletAccount('wallet-id', '0x' + '11'.repeat(20)), {
     expiresAt,
@@ -47,7 +64,7 @@ function walletWithSession(credentialSigner = new MockSigner()): WalletClientImp
   return wallet;
 }
 
-function recipientKey(wallet: WalletClientImpl) {
+function recipientKey(wallet: Pick<WalletClientImpl, 'getWalletImportRecipientKey'>) {
   return wallet.getWalletImportRecipientKey({
     cipherSuite: WalletImportCipherSuite.P256Sha256Aes256Gcm
   });
@@ -77,6 +94,63 @@ describe('wallet import attestation', () => {
       })
     );
   });
+
+  it('verifies under the pinned policy unless another is configured', async () => {
+    const endorsement = 'release="v1.4.0", signatures=()';
+    const fetchMock = vi.fn(async () =>
+      attestedResponse({ keyId: 'key-1', publicKey: 'AQID' }, 200, endorsement)
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const config = {
+      ttps: [['04' + '11'.repeat(96)], ['04' + '22'.repeat(96)]],
+      threshold: 2,
+      releaseSuffix: ''
+    };
+
+    await recipientKey(walletWithSession());
+    // `pinned` when left out: the verifier then reads no endorsement.
+    expect(verify.mock.calls[0][0].policy).toBeUndefined();
+
+    await recipientKey(walletWithSession(new MockSigner(), { policy: 'council', config }));
+    expect(verify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        policy: 'council',
+        endorsementHeader: endorsement,
+        endorsement: config
+      })
+    );
+  });
+
+  it.each([
+    { attestationPolicy: undefined, policy: 'pinned' },
+    { attestationPolicy: 'council', policy: 'council' },
+    { attestationPolicy: 'both', policy: 'both' }
+  ] as const)(
+    'OMSWallet verifies under $policy for attestationPolicy $attestationPolicy',
+    async ({ attestationPolicy, policy }) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => attestedResponse({ keyId: 'key-1', publicKey: 'AQID' }))
+      );
+      const oms = new OMSWallet({
+        publishableKey: 'pk_live_project_key',
+        storage: new MemoryStorageManager(),
+        credentialSigner: new MockSigner(),
+        attestationPolicy
+      });
+
+      await recipientKey(withSession(oms.wallet));
+
+      // No trusted third party keys ship yet, so `council` and `both` cannot pass verification.
+      expect(verify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          policy,
+          endorsementHeader: null,
+          endorsement: { ttps: [], threshold: 2, releaseSuffix: '' }
+        })
+      );
+    }
+  );
 
   it('resends an attested nonce rejection with a fresh signature and attestation nonce', async () => {
     const fetchMock = vi

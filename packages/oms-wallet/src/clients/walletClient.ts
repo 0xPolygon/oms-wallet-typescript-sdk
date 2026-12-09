@@ -521,6 +521,8 @@ export class WalletClientImpl implements WalletClient {
     redirectAuthStorage?: StorageManager;
     credentialSigner?: CredentialSigner;
     walletImportTrustedPcr0s?: ReadonlyArray<string>;
+    /** What trusts the wallet-import enclave's PCR0; `pinned` when omitted. */
+    walletImportEndorsement?: Parameters<typeof createAttestedFetch>[2];
   }) {
     this.environment = params.environment;
     this.storageKeys = sessionStorageKeys(params.projectId, params.environment.walletApiUrl);
@@ -586,7 +588,8 @@ export class WalletClientImpl implements WalletClient {
                     this.projectId,
                     createAttestedFetch(
                       (input, init) => globalThis.fetch(input, init),
-                      params.walletImportTrustedPcr0s
+                      params.walletImportTrustedPcr0s,
+                      params.walletImportEndorsement
                     )
                   ),
                   this.credentialSigner

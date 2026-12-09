@@ -5,6 +5,8 @@ import type * as X509 from '@peculiar/x509';
 import type { X509Certificate } from '@peculiar/x509';
 import type { Decoder, Tag as CborTag } from 'cbor-x';
 
+import type { AttestationPolicy, EndorsementConfig } from './endorsement.js';
+
 import {
   base64DecodeBytes,
   base64EncodeBytes,
@@ -13,6 +15,7 @@ import {
   toArrayBuffer,
   utf8
 } from './encoding.js';
+import { verifyAttestationEndorsement } from './endorsement.js';
 import { DEBUG_PCR0 } from './publishableKey.js';
 import { WALLET_SIGNATURE_HEADER } from './requestSigning.js';
 
@@ -59,12 +62,21 @@ interface AttestationDocument {
  * Verifies a WaaS response's attestation document: the AWS Nitro certificate chain and COSE
  * signature, a trusted PCR0, the request nonce, its age, and that it binds this exact request and
  * response. Throws an `Error` naming the failed check.
+ *
+ * `policy` decides what trusts the PCR0. `pinned`, the default, requires it in `trustedPcr0s` and
+ * reads no endorsement. `council` instead requires `endorsementHeader` to carry the signatures the
+ * environment's `endorsement` config asks for over it, and `both` requires each.
  */
 export async function verifyAttestationDocument(
   params: AttestationBinding & {
     encodedDocument: string;
     nonce: string;
     trustedPcr0s: ReadonlySet<string>;
+    policy?: AttestationPolicy;
+    /** The response's `ATTESTATION_ENDORSEMENT_HEADER` value, or nothing when it had none. */
+    endorsementHeader?: string | null;
+    /** The environment's endorsement config; without one `council` and `both` reject. */
+    endorsement?: EndorsementConfig;
     now?: Date;
   }
 ): Promise<void> {
@@ -79,8 +91,9 @@ export async function verifyAttestationDocument(
     throw new Error('WaaS attestation timestamp is outside the accepted freshness window');
   }
 
+  const policy = params.policy ?? 'pinned';
   const pcr0 = document.pcrs.get(0);
-  if (!pcr0 || !params.trustedPcr0s.has(bytesToHex(pcr0))) {
+  if (!pcr0 || (policy !== 'council' && !params.trustedPcr0s.has(bytesToHex(pcr0)))) {
     throw new Error('WaaS attestation PCR0 is not trusted');
   }
 
@@ -113,6 +126,15 @@ export async function verifyAttestationDocument(
     toArrayBuffer(signatureInput)
   );
   if (!validSignature) throw new Error('WaaS attestation signature is invalid');
+
+  // Last, so the PCR0 an endorsement is checked against comes from a document that verified.
+  if (policy !== 'pinned') {
+    await verifyAttestationEndorsement({
+      header: params.endorsementHeader,
+      pcr0: bytesToHex(pcr0),
+      config: params.endorsement
+    });
+  }
 }
 
 function decodeCoseSign1(
