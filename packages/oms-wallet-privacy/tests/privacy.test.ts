@@ -258,7 +258,7 @@ describe('wallet changes', () => {
     };
     backend.deliveryStatus = async () => {
       await gate;
-      return { status: 'delivered' };
+      return { status: 'delivered', txnHash: `0x${'ef'.repeat(32)}` };
     };
 
     const balances = rejection(privacy.getRecoverableBalances());
@@ -508,7 +508,9 @@ describe('privateSend', () => {
 
     const result = await privacy.privateSend(quote, {
       waitForDelivery: true,
-      onProgress: (e) => events.push(e)
+      onProgress: (e) => {
+        events.push(e);
+      }
     });
 
     expect(result.deliveryId).toBe('delivery-1');

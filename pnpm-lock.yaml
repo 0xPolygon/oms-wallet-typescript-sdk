@@ -483,6 +483,9 @@ importers:
         specifier: ^2.55.0
         version: 2.57.3(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
     devDependencies:
+      '@types/node':
+        specifier: 26.4.1
+        version: 26.4.1
       dotenv:
         specifier: ^17.4.2
         version: 17.4.2
@@ -511,6 +514,9 @@ importers:
       '@polygonlabs/oms-wallet':
         specifier: workspace:*
         version: link:../oms-wallet
+      '@types/node':
+        specifier: 26.4.1
+        version: 26.4.1
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -526,6 +532,9 @@ importers:
       '@peculiar/x509':
         specifier: 2.0.0
         version: 2.0.0
+      '@types/node':
+        specifier: 26.4.1
+        version: 26.4.1
       cbor-x:
         specifier: 1.6.6
         version: 1.6.6
@@ -550,6 +559,9 @@ importers:
       '@polygonlabs/oms-wallet':
         specifier: workspace:*
         version: link:../oms-wallet
+      '@types/node':
+        specifier: 26.4.1
+        version: 26.4.1
       '@wagmi/core':
         specifier: ^3.6.5
         version: 3.6.5(@tanstack/query-core@5.101.4)(@types/react@19.3.0)(react@19.3.1)(typescript@5.9.3)(use-sync-external-store@1.4.0(react@19.3.1))(viem@2.57.3(bufferutil@4.1.0)(typescript@5.9.3)(zod@4.6.7))

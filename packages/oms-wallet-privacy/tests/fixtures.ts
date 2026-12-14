@@ -168,7 +168,9 @@ export class FakeBackend implements PrivacyBackend {
     this.check('readAllowance');
     return this.allowance;
   }
-  async quoteFee(): Promise<{ fee: bigint; data: unknown }> {
+  async quoteFee(
+    _params: Parameters<PrivacyBackend['quoteFee']>[0]
+  ): Promise<{ fee: bigint; data: unknown }> {
     this.check('quoteFee');
     return { fee: this.fee, data: { feeTerms: true } };
   }

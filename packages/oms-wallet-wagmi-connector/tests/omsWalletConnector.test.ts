@@ -13,7 +13,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { http, type Chain, type Hex } from 'viem';
 
-import { OMSWalletTransactionError } from '@polygonlabs/oms-wallet';
+import { Networks, OMSWalletTransactionError, TransactionStatus } from '@polygonlabs/oms-wallet';
 import { omsWalletConnector, stringToPersonalSignHex, type OMSWalletLike } from '../src/index.js';
 
 const polygon = {
@@ -40,22 +40,7 @@ const optimism = {
 const firstAddress = '0x9999999999999999999999999999999999999999';
 const secondAddress = '0x8888888888888888888888888888888888888888';
 
-const networks = [
-  {
-    id: 137,
-    name: 'polygon',
-    nativeTokenSymbol: 'POL',
-    explorerUrl: 'https://polygonscan.com',
-    displayName: 'Polygon'
-  },
-  {
-    id: 1,
-    name: 'mainnet',
-    nativeTokenSymbol: 'ETH',
-    explorerUrl: 'https://etherscan.io',
-    displayName: 'Ethereum'
-  }
-] as const;
+const networks = [Networks.polygon, Networks.mainnet] as const;
 
 describe('omsWalletConnector', () => {
   it('rejects wagmi connect and eth_requestAccounts when there is no active OMS Wallet session', async () => {
@@ -468,7 +453,8 @@ describe('omsWalletConnector', () => {
     });
     omsWallet.wallet.sendTransaction = vi.fn(async () => ({
       txnId: 'txn-without-hash',
-      status: 'pending'
+      status: TransactionStatus.Pending,
+      statusResolution: 'timed-out' as const
     }));
     const config = createWagmiConfig(omsWallet);
 
@@ -1116,8 +1102,9 @@ function createOmsWallet(
     signTypedData: vi.fn(async () => '0xsigned-typed-data'),
     sendTransaction: vi.fn(async () => ({
       txnId: 'txn-1',
-      status: 'executed',
-      txnHash: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as Hex
+      status: TransactionStatus.Executed,
+      txnHash: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as Hex,
+      statusResolution: 'resolved' as const
     })),
     onSessionChange(listener: SessionListener) {
       sessionListeners.add(listener);
