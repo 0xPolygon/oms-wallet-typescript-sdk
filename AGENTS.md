@@ -54,7 +54,7 @@ Repo-local agent skills live under `.agents/skills/` (agent-neutral); `.claude/s
 - `packages/oms-wallet-wagmi-connector/`: ESM-only `@polygonlabs/oms-wallet-wagmi-connector` package for using an
   active OMS Wallet SDK instance as a wagmi connector.
 - `packages/oms-wallet-privacy/`: ESM-only `@polygonlabs/oms-wallet-privacy` package. An `OMSWallet.extend`
-  extension that adds `oms.privacy` (shield, unshield, private send, recover) over a third-party privacy
+  extension that adds `oms.privacy` (private send, recover) over a third-party privacy
   provider. Only `src/internal/hinkal/` may import the provider or ethers (ESLint `no-restricted-imports`);
   everything else uses the internal `PrivacyBackend` interface, and `scripts/check-public-api.mjs` (run by its
   build) fails if the public declarations name the provider or import anything but the SDK and viem.
@@ -77,7 +77,7 @@ Repo-local agent skills live under `.agents/skills/` (agent-neutral); `.claude/s
 - `examples/custom-google-redirect/`: Local-only Vite React demo for Google as a custom OIDC provider with a localhost redirect URI.
 - `examples/custom-auth0-id-token/`: Local-only Vite React demo that passes an Auth0-issued ID token to OMS Wallet.
 - `examples/wagmi/`: Vite React wagmi demo using the OMS Wallet connector and MetaMask connector.
-- `examples/privacy/`: Vite React demo of `@polygonlabs/oms-wallet-privacy` (shield, private send, unshield, recover). Mainnets only; actions move real funds.
+- `examples/privacy/`: Vite React demo of `@polygonlabs/oms-wallet-privacy` (private send, recover). Mainnets only; actions move real funds.
 - `examples/trails-actions/`: Vite React demo for Trails swap, Earn deposit, and Earn withdrawal flows.
 - `examples/node/`: Interactive Node OTP/signing example.
 - `examples/node-contract-deploy-example/`: Interactive Node ERC-20 deployment example.

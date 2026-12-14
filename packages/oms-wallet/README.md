@@ -1316,11 +1316,11 @@ that start with `OMS Wallet reserved message:`, which `signMessage` refuses. It 
 code that calls `extend`, so it keeps those signatures from code that can only ask the wallet to
 sign, such as a connected dApp, not from the app itself.
 
-## Private balances
+## Private send
 
 [`@polygonlabs/oms-wallet-privacy`](https://www.npmjs.com/package/@polygonlabs/oms-wallet-privacy)
-adds `oms.privacy`: shield tokens into a private balance, unshield them, and send privately. See its
-README.
+adds `oms.privacy`: send tokens so that the recipient's transfer has no on-chain link to the sender.
+See its README.
 
 ## Wagmi connector
 
