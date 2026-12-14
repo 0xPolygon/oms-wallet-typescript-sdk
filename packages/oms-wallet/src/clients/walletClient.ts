@@ -1440,7 +1440,7 @@ export class WalletClientImpl implements WalletClient {
       return this.runWalletImportActivation(context, WalletOperation.importWallet, async () => {
         const privateKey = walletImportPlaintext(params);
         const recipientKey = await this.getWalletImportRecipientKeyUnchecked(
-          WalletImportCipherSuiteValues.P256Sha256Aes256Gcm,
+          WalletImportCipherSuiteValues.MlKem768X25519Sha256Aes256Gcm,
           WalletOperation.importWallet
         );
         let encryptedKey: Awaited<ReturnType<typeof sealWalletImportPrivateKey>>;

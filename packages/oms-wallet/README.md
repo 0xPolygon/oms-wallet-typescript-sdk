@@ -392,7 +392,9 @@ console.log(wallet.keyOrigin === WalletKeyOrigin.Imported)
 
 The high-level method validates the key locally, fetches an attested recipient key, verifies the
 Nitro certificate chain, PCR0, freshness, nonce, signature, and request/response binding, and HPKE
-encrypts the private key before sending it. EVM and Tron keys (both secp256k1) can be 32 raw bytes
+encrypts the private key before sending it, with the post-quantum hybrid X-Wing KEM (ML-KEM-768 with
+X25519) and AES-256-GCM (`mlkem768-x25519-sha256-aes256gcm`). If WaaS refuses that suite, the import
+fails; it does not fall back to a classical suite. EVM and Tron keys (both secp256k1) can be 32 raw bytes
 or hexadecimal text; Solana keys can be a 32-byte seed, 64-byte keypair, or unambiguous base58 text. Pass raw bytes when
 a valid base58 encoding is itself exactly 32 or 64 characters, because those string lengths are
 rejected as ambiguous. Imported keys are never stored by the SDK. Import also works while a manual
@@ -400,7 +402,8 @@ wallet selection is pending, provided its wallet type matches the pending select
 
 Custody systems that perform HPKE themselves can call `getWalletImportRecipientKey` followed by
 `importEncryptedWallet`. These advanced methods expose base64 key material and all WaaS-supported
-`WalletImportCipherSuite` values; the SDK still verifies attestation on both requests.
+`WalletImportCipherSuite` values; the SDK still verifies attestation on both requests. For the X-Wing
+suites, `publicKey` is the raw 1,216-byte X-Wing key (base64), not SPKI DER.
 
 For a Privy server-wallet migration, request Privy's supported suite and send the returned public
 key to an application-backend endpoint that calls Privy's wallet export API. Never call Privy with

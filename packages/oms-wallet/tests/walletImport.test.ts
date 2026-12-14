@@ -1,4 +1,5 @@
-import { Aes256Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 } from '@hpke/core';
+import { Aes256Gcm, CipherSuite, HkdfSha256 } from '@hpke/core';
+import { XWing } from '@hpke/hybridkem-x-wing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
@@ -15,9 +16,14 @@ import {
   testEnvironment,
   testStorageKeys
 } from './fixtures/helpers.js';
+import { xWingVectors } from './fixtures/xWingVectors.js';
 vi.mock('../src/attestation', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
+
+function hexBytes(hex: string): Uint8Array {
+  return Uint8Array.from(hex.match(/../g)!, (byte) => Number.parseInt(byte, 16));
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -25,12 +31,11 @@ afterEach(() => {
 });
 
 describe('wallet import', () => {
-  it('seals an Ethereum private key with the supported browser HPKE suite', async () => {
-    const keyPair = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, [
-      'deriveBits'
-    ])) as CryptoKeyPair;
+  it('seals with X-Wing and AES-256-GCM', async () => {
+    const kem = new XWing();
+    const keyPair = await kem.generateKeyPair();
     const publicKey = base64EncodeBytes(
-      new Uint8Array(await crypto.subtle.exportKey('spki', keyPair.publicKey))
+      new Uint8Array(await kem.serializePublicKey(keyPair.publicKey))
     );
     const plaintext = walletImportPlaintext({
       type: 'ethereum',
@@ -38,11 +43,7 @@ describe('wallet import', () => {
     });
 
     const sealed = await sealWalletImportPrivateKey(publicKey, plaintext);
-    const suite = new CipherSuite({
-      kem: new DhkemP256HkdfSha256(),
-      kdf: new HkdfSha256(),
-      aead: new Aes256Gcm()
-    });
+    const suite = new CipherSuite({ kem, kdf: new HkdfSha256(), aead: new Aes256Gcm() });
     const opened = await suite.open(
       {
         recipientKey: keyPair.privateKey,
@@ -51,7 +52,77 @@ describe('wallet import', () => {
       base64DecodeBytes(sealed.ciphertext)
     );
 
+    expect(base64DecodeBytes(sealed.encapsulatedKey)).toHaveLength(1120);
     expect(new Uint8Array(opened)).toEqual(plaintext);
+  });
+
+  it.each(xWingVectors.map((vector, index) => [index, vector] as const))(
+    'encapsulates Go X-Wing vector %i',
+    async (_, vector) => {
+      const kem = new XWing();
+      const { enc, sharedSecret } = await kem.encap({
+        recipientPublicKey: await kem.deserializePublicKey(hexBytes(vector.pkRm)),
+        ekm: hexBytes(vector.ikmE)
+      });
+      expect(new Uint8Array(enc)).toEqual(hexBytes(vector.enc));
+      expect(new Uint8Array(sharedSecret)).toEqual(hexBytes(vector.sharedSecret));
+    }
+  );
+
+  it('refuses a recipient key that is not an X-Wing public key', async () => {
+    await expect(
+      sealWalletImportPrivateKey(base64EncodeBytes(new Uint8Array(91)), new Uint8Array(32))
+    ).rejects.toThrow('recipient publicKey is not an X-Wing public key');
+  });
+
+  it('imports a private key sealed to an X-Wing recipient key', async () => {
+    const kem = new XWing();
+    const keyPair = await kem.generateKeyPair();
+    const wallet = createWalletWithSession();
+    const getRecipientKey = vi.fn(async (request: GetRecipientKeyRequest) => {
+      expect(request).toEqual({
+        purpose: 'wallet-import',
+        suite: 'mlkem768-x25519-sha256-aes256gcm'
+      });
+      return {
+        keyId: 'key-1',
+        publicKey: base64EncodeBytes(
+          new Uint8Array(await kem.serializePublicKey(keyPair.publicKey))
+        )
+      };
+    });
+    const importWallet = vi.fn(async (request: ImportWalletRequest) => {
+      const suite = new CipherSuite({ kem, kdf: new HkdfSha256(), aead: new Aes256Gcm() });
+      const opened = await suite.open(
+        {
+          recipientKey: keyPair.privateKey,
+          enc: base64DecodeBytes(request.keyMaterial.encapsulatedKey)
+        },
+        base64DecodeBytes(request.keyMaterial.ciphertext)
+      );
+      expect(new TextDecoder().decode(opened)).toBe(`0x${'01'.repeat(32)}`);
+      expect(request.keyMaterial).toMatchObject({
+        keyId: 'key-1',
+        suite: 'mlkem768-x25519-sha256-aes256gcm'
+      });
+      return {
+        wallet: {
+          id: 'wallet-imported',
+          networkFamily: 'evm',
+          keyOrigin: 'imported',
+          address: '0x2222222222222222222222222222222222222222'
+        }
+      };
+    });
+    (wallet as any).walletImportClient = { getRecipientKey, importWallet };
+
+    const result = await wallet.importWallet({
+      type: 'ethereum',
+      privateKey: `0x${'01'.repeat(32)}`
+    });
+
+    expect(result.wallet).toMatchObject({ id: 'wallet-imported', keyOrigin: 'imported' });
+    expect(importWallet).toHaveBeenCalledOnce();
   });
 
   it('accepts secp256k1 hex keys for Tron imports and rejects invalid ones', () => {
