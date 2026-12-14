@@ -673,6 +673,11 @@ so prepared Tron transactions are often `sponsored` even without a relayer. When
 spent, WaaS quotes the TRX to burn as a single native fee option, which a fee selector receives like
 any other fee option.
 
+Pass `maxBurn` (sun, `bigint`) to `sendTronTransaction` or `callTronContract` to cap what the sealed
+transaction can burn, sponsored or not: bandwidth, any account activation and its whole `fee_limit`.
+WaaS fits the transaction under the cap and reports the bound it applied. The SDK refuses a quote
+that reports no bound or one above the cap before Execute, so nothing is sent.
+
 Use `getTronBalances` for TRX and TRC-20 balances. Omit `networks` to query both Tron Mainnet and
 Nile, or pass either network explicitly. Results have the same structure as `getSolanaBalances`
 (`status`, `balances`, and per-network `errors`) with precision-safe raw and formatted balance

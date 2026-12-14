@@ -122,6 +122,7 @@ export function projectTronOperation(op: StoredChainOperation): TronOperation {
         }
       : {}),
     ...(op.maxQuotedFee ? { maxQuotedFee: op.maxQuotedFee } : {}),
+    ...(op.maxBurn ? { maxBurn: op.maxBurn } : {}),
     ...(op.quote ? { quote: structuredClone(op.quote) } : {}),
     ...(op.fee ? { fee: structuredClone(op.fee) } : {}),
     ...(op.signature ? { signature: op.signature } : {}),

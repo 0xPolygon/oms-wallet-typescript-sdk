@@ -79,7 +79,7 @@ during `tick()` or `reconcile()` records its code on the swap. Settlement codes 
 | `INVALID_AMOUNT` | An amount is not a base-unit integer in range, or exceeds the token's precision. | Pass base units (see `parseAmount`). |
 | `INVALID_TRANSFER` | A transfer is missing a chain, recipient, asset or positive amount. | Complete the transfer input. |
 | `INVALID_CALL` | A contract call is malformed, targets the wallet itself, or its ABI arguments do not encode. | Fix the call. |
-| `INVALID_FEE` | `maxQuotedFee` is not a positive amount of sun. | Fix `maxQuotedFee`. |
+| `INVALID_FEE` | `maxQuotedFee` or `maxBurn` is not a positive amount of sun. | Fix the value. |
 | `INVALID_MESSAGE` | A message is empty, larger than 16,384 UTF-8 bytes, or (on Solana and Tron) contains a lone UTF-16 surrogate. | Fix the message. |
 | `INVALID_TYPED_DATA` | Typed data is malformed, bound to another chain, a Sequence wallet `Calls` authorization, or names the wallet as `verifyingContract`. | Fix the typed data; the last two are refused by design. |
 | `INVALID_PAGE` | Pagination options are invalid: `listOperations` `status` other than `open`/`all` or `limit` outside 1–200, `swaps.list` `limit` outside 1–100, a balance `page` outside 0–1000, or a malformed `cursor`. | Fix `status`, `limit`, `page` or `cursor`. |
@@ -117,7 +117,7 @@ during `tick()` or `reconcile()` records its code on the swap. Settlement codes 
 | `OPERATION_CANCELLED` | `execute` was called on an operation cancelled with `cancel`; nothing was sent. | Prepare a replacement under a new key if still wanted. |
 | `QUOTE_EXPIRED` | The quote expired before submission, so nothing was sent (`provenUnsent`), or an operator resolved the operation as not broadcast (`operatorResolved`). Also thrown by `swaps.confirm` within 30 seconds of the quote's expiry. | Prepare again under a new key. |
 | `SPONSORSHIP_REQUIRED` | The transaction is not sponsored (and, on Tron, no `maxQuotedFee` allows paying). | Enable sponsorship, or set `maxQuotedFee` on Tron. |
-| `FEE_LIMIT_EXCEEDED` | The quoted Tron fee exceeds `maxQuotedFee`. | Raise `maxQuotedFee` or retry later. |
+| `FEE_LIMIT_EXCEEDED` | The quoted Tron fee exceeds `maxQuotedFee`, or the quote's `maxBurn` exceeds the `maxBurn` cap. Nothing was sent. | Raise the limit or retry later. |
 
 ### Execution and settlement
 

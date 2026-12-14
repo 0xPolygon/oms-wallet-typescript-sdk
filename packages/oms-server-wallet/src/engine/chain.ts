@@ -55,6 +55,15 @@ import {
 } from './signing.js';
 
 /** Solana and Tron operations: transfers, transactions, contract calls and signatures. */
+interface TronLimits {
+  readonly maxQuotedFee: string | undefined;
+  readonly maxBurn: string | undefined;
+}
+
+function storedTronLimits({ maxQuotedFee, maxBurn }: TronLimits): Partial<StoredChainOperation> {
+  return { ...(maxQuotedFee ? { maxQuotedFee } : {}), ...(maxBurn ? { maxBurn } : {}) };
+}
+
 export class ChainEngine {
   constructor(private readonly core: EngineCore) {}
 
@@ -151,10 +160,15 @@ export class ChainEngine {
   }
 
   async prepareTronTransfer(input: TronTransferInput): Promise<TronOperation> {
-    const { idempotencyKey, transfer, maxQuotedFee } = normalizeTronTransfer(input);
+    const { idempotencyKey, transfer, maxQuotedFee, maxBurn } = normalizeTronTransfer(input);
     return this.core.config.executor.run(async () =>
       projectTronOperation(
-        await this.prepareTronTransferInternal(idempotencyKey, transfer, maxQuotedFee, 'review')
+        await this.prepareTronTransferInternal(
+          idempotencyKey,
+          transfer,
+          { maxQuotedFee, maxBurn },
+          'review'
+        )
       )
     );
   }
@@ -163,9 +177,14 @@ export class ChainEngine {
     input: TronTransferInput,
     onPrepared?: PreparedHook
   ): Promise<TronOperation> {
-    const { idempotencyKey, transfer, maxQuotedFee } = normalizeTronTransfer(input);
+    const { idempotencyKey, transfer, maxQuotedFee, maxBurn } = normalizeTronTransfer(input);
     return this.core.config.executor.run(async () => {
-      await this.prepareTronTransferInternal(idempotencyKey, transfer, maxQuotedFee, 'immediate');
+      await this.prepareTronTransferInternal(
+        idempotencyKey,
+        transfer,
+        { maxQuotedFee, maxBurn },
+        'immediate'
+      );
       return projectTronOperation(
         await this.executeChainInternal('tron', idempotencyKey, ['transfer'], { onPrepared })
       );
@@ -173,22 +192,28 @@ export class ChainEngine {
   }
 
   async prepareTronCall(input: TronCallInput): Promise<TronOperation> {
-    const { idempotencyKey, network, target, maxQuotedFee } = normalizeTronCall(input);
+    const { idempotencyKey, network, target, maxQuotedFee, maxBurn } = normalizeTronCall(input);
     return this.core.config.executor.run(async () =>
       projectTronOperation(
-        await this.prepareTronCallInternal(idempotencyKey, network, target, maxQuotedFee, 'review')
+        await this.prepareTronCallInternal(
+          idempotencyKey,
+          network,
+          target,
+          { maxQuotedFee, maxBurn },
+          'review'
+        )
       )
     );
   }
 
   async sendTronCall(input: TronCallInput, onPrepared?: PreparedHook): Promise<TronOperation> {
-    const { idempotencyKey, network, target, maxQuotedFee } = normalizeTronCall(input);
+    const { idempotencyKey, network, target, maxQuotedFee, maxBurn } = normalizeTronCall(input);
     return this.core.config.executor.run(async () => {
       await this.prepareTronCallInternal(
         idempotencyKey,
         network,
         target,
-        maxQuotedFee,
+        { maxQuotedFee, maxBurn },
         'immediate'
       );
       return projectTronOperation(
@@ -360,15 +385,16 @@ export class ChainEngine {
   private prepareTronTransferInternal(
     id: string,
     transfer: TronTransfer,
-    maxQuotedFee: string | undefined,
+    limits: TronLimits,
     submissionMode: SubmissionMode
   ): Promise<StoredChainOperation> {
+    const { maxQuotedFee, maxBurn } = limits;
     return this.prepareChainLocked(
       id,
       'tron',
       'transfer',
-      { ...transfer, maxQuotedFee },
-      { network: transfer.network, transfer, ...(maxQuotedFee ? { maxQuotedFee } : {}) },
+      { ...transfer, maxQuotedFee, maxBurn },
+      { network: transfer.network, transfer, ...storedTronLimits(limits) },
       submissionMode,
       (wallet) => {
         if (transfer.to === wallet.address)
@@ -381,7 +407,8 @@ export class ChainEngine {
               walletId: wallet.id,
               to: transfer.to,
               value: transfer.amount,
-              mode: 'native'
+              mode: 'native',
+              ...(maxBurn ? { maxBurn } : {})
             }
           };
         if (transfer.asset === wallet.address)
@@ -397,7 +424,8 @@ export class ChainEngine {
               { type: 'address', value: transfer.to },
               { type: 'uint256', value: transfer.amount }
             ],
-            mode: 'native'
+            mode: 'native',
+            ...(maxBurn ? { maxBurn } : {})
           }
         };
       },
@@ -409,16 +437,17 @@ export class ChainEngine {
     id: string,
     network: TronNetwork,
     target: NormalizedTronCall,
-    maxQuotedFee: string | undefined,
+    limits: TronLimits,
     submissionMode: SubmissionMode
   ): Promise<StoredChainOperation> {
+    const { maxQuotedFee, maxBurn } = limits;
     const to = target.call ? target.call.to : target.transaction.to;
     return this.prepareChainLocked(
       id,
       'tron',
       'call',
-      { network, ...(target.call ?? target.transaction), maxQuotedFee },
-      { network, ...target, ...(maxQuotedFee ? { maxQuotedFee } : {}) },
+      { network, ...(target.call ?? target.transaction), maxQuotedFee, maxBurn },
+      { network, ...target, ...storedTronLimits(limits) },
       submissionMode,
       (wallet) => {
         if (to === wallet.address)
@@ -432,12 +461,19 @@ export class ChainEngine {
                 contract: target.call.to,
                 method: target.call.method,
                 args: target.call.args,
-                mode: 'native'
+                mode: 'native',
+                ...(maxBurn ? { maxBurn } : {})
               }
             }
           : {
               method: 'PrepareTronTransaction',
-              params: { network, walletId: wallet.id, ...target.transaction, mode: 'native' }
+              params: {
+                network,
+                walletId: wallet.id,
+                ...target.transaction,
+                mode: 'native',
+                ...(maxBurn ? { maxBurn } : {})
+              }
             };
       },
       (op) => this.selectTronFee(op)
@@ -446,6 +482,20 @@ export class ChainEngine {
 
   private selectTronFee(op: StoredChainOperation): FeeOption | undefined {
     const quote = op.quote!;
+    if (op.maxBurn) {
+      if (quote.maxBurn === undefined)
+        throw new WalletError(
+          'INVALID_RESPONSE',
+          'WaaS did not confirm the maxBurn cap; nothing was sent.',
+          502
+        );
+      if (BigInt(quote.maxBurn) > BigInt(op.maxBurn))
+        throw new WalletError(
+          'FEE_LIMIT_EXCEEDED',
+          `The transaction can burn up to ${quote.maxBurn} sun, more than maxBurn.`,
+          409
+        );
+    }
     if (quote.sponsored) return undefined;
     if (!op.maxQuotedFee)
       throw new WalletError(
@@ -524,6 +574,7 @@ export class ChainEngine {
         txnId: op.quote.txnId,
         sponsored: op.quote.sponsored,
         fee: op.fee ?? null,
+        ...(op.quote.maxBurn === undefined ? {} : { maxBurn: op.quote.maxBurn }),
         expiresAt: op.quote.expiresAt
       });
       op.status = 'quoted';

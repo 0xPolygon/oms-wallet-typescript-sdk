@@ -404,6 +404,15 @@ export interface SolanaSignMessageInput {
  */
 export type TronMaxQuotedFee = string;
 
+/**
+ * Most TRX, in sun, the transaction may burn: its bandwidth, any account activation and its whole
+ * `fee_limit`. WaaS lowers a call's `fee_limit` to fit, refuses a cap that cannot fit, and refuses
+ * Execute if current prices no longer fit it. The SDK accepts only a quote whose `maxBurn` is at
+ * most this (`FEE_LIMIT_EXCEEDED` otherwise). Unlike `maxQuotedFee`, it also bounds what a
+ * sponsored transaction burns from the wallet's own TRX.
+ */
+export type TronMaxBurn = string;
+
 /** Input to `wallet.tron.prepareTransfer` and `wallet.tron.sendTransfer`. */
 export interface TronTransferInput {
   readonly idempotencyKey: string;
@@ -416,6 +425,8 @@ export interface TronTransferInput {
   readonly amount: string;
   /** See `TronMaxQuotedFee`. */
   readonly maxQuotedFee?: TronMaxQuotedFee;
+  /** See `TronMaxBurn`. */
+  readonly maxBurn?: TronMaxBurn;
 }
 
 /** Normalized Tron transfer stored on a `TronOperation`. */
@@ -443,6 +454,8 @@ export type TronCallInput = {
   readonly to: string;
   /** See `TronMaxQuotedFee`. */
   readonly maxQuotedFee?: TronMaxQuotedFee;
+  /** See `TronMaxBurn`. */
+  readonly maxBurn?: TronMaxBurn;
 } & (
   | {
       /** Function name alone (such as `'approve'`). */
@@ -577,6 +590,7 @@ export type TronOperation = OperationBase & {
     readonly args: readonly TronAbiArg[];
   };
   readonly maxQuotedFee?: TronMaxQuotedFee;
+  readonly maxBurn?: TronMaxBurn;
   /** The TRX fee option paid at Execute, when the quote was not sponsored. */
   readonly fee?: FeeOption;
 } & OperationState<ChainQuote>;

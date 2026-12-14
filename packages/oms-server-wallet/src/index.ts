@@ -83,6 +83,7 @@ export type {
   TronOperation,
   TronSignMessageInput,
   TronSignTypedDataInput,
+  TronMaxBurn,
   TronMaxQuotedFee,
   TronTransfer,
   TronTransferInput,

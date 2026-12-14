@@ -237,6 +237,8 @@ Never build `to`, `data`, `abi`, `functionName`, `args`, or `typedData` from unt
 
 `maxQuotedFee` bounds the **quoted** fee, not energy burned on chain. The SDK refuses a quote whose TRX fee option is above it (`FEE_LIMIT_EXCEEDED`) and pays that option at `execute`; WaaS refuses `Execute` if the transaction was re-priced above the quote (`FEE_ABOVE_QUOTE`, nothing sent). The fee actually burned is what the chain charges for the sealed transaction, and the SDK does not verify any energy limit WaaS sets.
 
+Set `maxBurn` in sun to bound what the sealed transaction can burn, sponsored or not: bandwidth, any account activation and its whole `fee_limit`. WaaS fits the transaction under the cap and reports the bound it applied; the SDK refuses a quote that reports none or one above the cap (`INVALID_RESPONSE` or `FEE_LIMIT_EXCEEDED`, nothing sent), and WaaS refuses `Execute` if current prices no longer fit it.
+
 Tron mirrors EVM: `prepareTransfer` moves TRX (`asset: 'native'`, amount in sun) or a TRC-20 token (`asset` is the token contract, amount in its base units), and the SDK builds the token's `transfer(address,uint256)` call:
 
 ```ts

@@ -159,6 +159,63 @@ describe('WalletClient Tron', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['sends when the quoted worst case fits the cap', '900', true],
+    ['sends when the quoted worst case equals the cap', '1000', true],
+    ['refuses a quote above the cap', '1001', false],
+    ['refuses a quote that does not confirm the cap', undefined, false]
+  ] as const)('maxBurn: %s', async (_name, quotedMaxBurn, sent) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      const body = JSON.parse(init?.body as string);
+      if (url.endsWith('/PrepareTronContractCall')) {
+        expect(body.maxBurn).toBe('1000');
+        return jsonResponse({
+          ...sponsoredPrepareResponse('txn-cap'),
+          ...(quotedMaxBurn === undefined ? {} : { maxBurn: quotedMaxBurn })
+        });
+      }
+      if (url.endsWith('/Execute')) return jsonResponse({ status: 'pending' });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = createTronWalletWithSession().callTronContract({
+      network: TronNetworks.nile,
+      contractAddress: tronUsdt,
+      method: 'transfer',
+      args: [
+        { type: 'address', value: tronRecipient },
+        { type: 'uint256', value: '1' }
+      ],
+      maxBurn: 1000n,
+      waitForStatus: false
+    });
+    if (sent) {
+      await expect(result).resolves.toMatchObject({ txnId: 'txn-cap' });
+    } else {
+      await expect(result).rejects.toMatchObject({
+        code: 'OMS_INVALID_RESPONSE',
+        operation: 'wallet.callTronContract'
+      });
+    }
+    expect(requestCount(fetchMock, '/Execute')).toBe(sent ? 1 : 0);
+  });
+
+  it('rejects a maxBurn that is not a positive bigint before any request', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(
+      createTronWalletWithSession().sendTronTransaction({
+        network: TronNetworks.nile,
+        to: tronRecipient,
+        value: 1n,
+        maxBurn: 0n
+      })
+    ).rejects.toMatchObject({ code: 'OMS_VALIDATION_ERROR' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('acknowledges a sponsored Tron transaction with an empty fee option list', async () => {
     const selectFeeOption = vi.fn(() => undefined);
     vi.stubGlobal(

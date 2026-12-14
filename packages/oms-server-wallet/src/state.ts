@@ -203,6 +203,7 @@ const storedChainOperationSchema = z
       })
       .optional(),
     maxQuotedFee: z.string().optional(),
+    maxBurn: z.string().optional(),
     signature: z.string().optional(),
     verified: z.boolean().optional(),
     txnHash: z.string().optional(),

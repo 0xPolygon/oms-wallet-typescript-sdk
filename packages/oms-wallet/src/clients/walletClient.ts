@@ -173,6 +173,7 @@ import {
 } from '../utils/accessGrant.js';
 import { sessionStorageKeys } from '../utils/constants.js';
 import { executeWithResends } from '../utils/executeResend.js';
+import { invalidResponseError } from '../utils/invalidResponse.js';
 import { oidcIdTokenExpiresAtEpochSeconds, oidcIdTokenHandleHash } from '../utils/oidcIdToken.js';
 import {
   buildOidcAuthorizationUrl,
@@ -1911,10 +1912,12 @@ export class WalletClientImpl implements WalletClient {
         to: params.to,
         value: (params.value ?? 0n).toString(),
         ...(params.data === undefined ? {} : { data: params.data }),
-        mode: toGeneratedTransactionMode(TransactionMode.Native)
+        mode: toGeneratedTransactionMode(TransactionMode.Native),
+        maxBurn: tronMaxBurnRequest(params.maxBurn)
       };
 
       const prepared = await this.client.prepareTronTransaction(request);
+      requireTronMaxBurnFits(prepared, params.maxBurn);
       return this.executePreparedTransaction({
         prepared,
         network: params.network,
@@ -1935,10 +1938,12 @@ export class WalletClientImpl implements WalletClient {
         contract: params.contractAddress,
         method: params.method,
         args: params.args,
-        mode: toGeneratedTransactionMode(TransactionMode.Native)
+        mode: toGeneratedTransactionMode(TransactionMode.Native),
+        maxBurn: tronMaxBurnRequest(params.maxBurn)
       };
 
       const prepared = await this.client.prepareTronContractCall(request);
+      requireTronMaxBurnFits(prepared, params.maxBurn);
       return this.executePreparedTransaction({
         prepared,
         network: params.network,
@@ -4375,6 +4380,34 @@ function builtInOidcProviderLabelForIssuer(issuer: string): string | undefined {
       return 'Apple';
     default:
       return undefined;
+  }
+}
+
+function tronMaxBurnRequest(maxBurn: bigint | undefined): string | undefined {
+  if (maxBurn === undefined) return undefined;
+  if (typeof maxBurn !== 'bigint' || maxBurn <= 0n) {
+    throw new OMSWalletValidationError({ message: 'maxBurn must be a positive bigint, in sun' });
+  }
+  return maxBurn.toString();
+}
+
+/**
+ * WaaS applied the cap only if the quote carries `maxBurn`; an enclave without the feature ignores
+ * the request field. Nothing has been sent yet, so a quote that does not prove the cap stops here.
+ */
+function requireTronMaxBurnFits(prepared: PrepareResponse, maxBurn: bigint | undefined): void {
+  if (maxBurn === undefined) return;
+  const quoted =
+    typeof prepared.maxBurn === 'string' && /^(0|[1-9]\d*)$/.test(prepared.maxBurn)
+      ? BigInt(prepared.maxBurn)
+      : undefined;
+  if (quoted === undefined) {
+    throw invalidResponseError('WaaS did not confirm the maxBurn cap; nothing was sent');
+  }
+  if (quoted > maxBurn) {
+    throw invalidResponseError(
+      `WaaS quoted a worst-case burn of ${quoted} sun, above the maxBurn cap of ${maxBurn}; nothing was sent`
+    );
   }
 }
 
