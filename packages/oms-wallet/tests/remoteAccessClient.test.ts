@@ -245,7 +245,7 @@ describe('RemoteAccessClient', () => {
       grants: [
         {
           kind: 'nativeTransfer',
-          to: '0x2222222222222222222222222222222222222222',
+          to: ['0x2222222222222222222222222222222222222222'],
           limit: 100n
         }
       ],
@@ -258,7 +258,7 @@ describe('RemoteAccessClient', () => {
       {
         grant: {
           kind: 'nativeTransfer',
-          to: '0x2222222222222222222222222222222222222222',
+          to: ['0x2222222222222222222222222222222222222222'],
           limit: 100n
         },
         used: 25n
@@ -315,7 +315,7 @@ function testSession(sessionId: string) {
         {
           kind: 'nativeTransfer',
           nativeTransfer: {
-            to: '0x2222222222222222222222222222222222222222',
+            to: ['0x2222222222222222222222222222222222222222'],
             limit: '100'
           }
         }

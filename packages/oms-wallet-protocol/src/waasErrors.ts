@@ -8,6 +8,7 @@ export const WaasErrorCode = Object.freeze({
   UsageLimitExceeded: 7205,
   PreconditionFailed: 7206,
   Unauthorized: 7207,
+  StepUpRequired: 7209,
   UnsupportedNetwork: 7304,
   UnsupportedTransactionMode: 7305,
   TransactionFailed: 7306,
@@ -15,7 +16,11 @@ export const WaasErrorCode = Object.freeze({
   TransactionNotFound: 7308,
   TransactionExpired: 7309,
   InvalidFeeOption: 7310,
-  AddressAlreadyImported: 7313
+  TransactionBroadcastFailed: 7311,
+  AddressAlreadyImported: 7313,
+  TransactionSimulationFailed: 7314,
+  GuardRejected: 7315,
+  GuardUnavailable: 7316
 } as const);
 
 /** Whether WaaS rejected the calling credential as gone: `KeyNotFound` or `KeyExpired`. */

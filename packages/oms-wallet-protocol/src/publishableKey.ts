@@ -25,13 +25,15 @@ export const DEBUG_PCR0 = '0'.repeat(96);
 // WaaS GitHub releases; Staging can advance between releases. During rotation, publish an SDK that
 // trusts both measurements before deploying the replacement, then remove the retired measurement.
 const debugPcr0s: ReadonlyArray<string> = [DEBUG_PCR0];
+// v1.3.0 is the first release whose attestations are `Sequence/2`, which sign-in requires, so no
+// earlier measurement is trusted.
 const stagingPcr0s: ReadonlyArray<string> = [
-  '3d21c70519a0ea3d5e6af43c5323234d90755d1ca08431064bd9687ddde4a4788a0a4736701513eee6008f1ec17e0d23',
-  '67fe2a7e9254ad246dc504510279b7bfdc15b1e20ad0fc2ae0634059e60cf03db6d09415fb40a6cab5404ddecdf1b521'
+  // v1.3.0+next
+  '982d091f57a360e79219dfdd5fcb469318766702127cc546eee8bd7b5e275c99ab12ebc3dba91d01e8de6bc862761485'
 ];
 const productionPcr0s: ReadonlyArray<string> = [
-  '66d0d20073ec8549b6eb1cd3cd53311495225ec79d68f168ab734b24a69a8ed0f890f85ff31d5f0a79486a4e3a303b3c',
-  '3b5bd9130a7f27fa7ad17aecfe9d622cfc4e853c2488adaabb6ee9f31bcab218d25337d7d269b00967465bd5cae97f9e'
+  // v1.3.0
+  'c2f51e0dfe9032b98e6d8ce242aeafde599bb10b3814a1b399c50c30700cd09632da5f9f097f2c4626f8a1a2f66905a9'
 ];
 
 // Trusted third parties sign the PCR0 of each release, and the `council` and `both` attestation

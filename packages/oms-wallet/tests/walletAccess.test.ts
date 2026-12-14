@@ -144,7 +144,7 @@ describe('WalletClient access management', () => {
                   {
                     kind: 'nativeTransfer',
                     nativeTransfer: {
-                      to: '0x1111111111111111111111111111111111111111',
+                      to: ['0x1111111111111111111111111111111111111111'],
                       limit: '1000000000000000000'
                     }
                   },
@@ -186,7 +186,7 @@ describe('WalletClient access management', () => {
         grants: [
           {
             kind: 'nativeTransfer',
-            to: '0x1111111111111111111111111111111111111111',
+            to: ['0x1111111111111111111111111111111111111111'],
             limit: 1000000000000000000n
           },
           {
@@ -376,7 +376,7 @@ describe('WalletClient access management', () => {
               grant: {
                 kind: 'nativeTransfer',
                 nativeTransfer: {
-                  to: '0x2222222222222222222222222222222222222222',
+                  to: ['0x2222222222222222222222222222222222222222'],
                   limit: '100'
                 }
               },
@@ -414,11 +414,170 @@ describe('WalletClient access management', () => {
       {
         grant: {
           kind: 'nativeTransfer',
-          to: '0x2222222222222222222222222222222222222222',
+          to: ['0x2222222222222222222222222222222222222222'],
           limit: 100n
         },
         used: 25n
       }
+    ]);
+  });
+
+  it('sends every grant kind in its v1.3.0 wire shape', async () => {
+    let body: any;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!input.toString().endsWith('/AuthorizeRemoteAccess')) throw new Error('unexpected');
+        body = JSON.parse(init?.body as string);
+        return jsonResponse({ sessionId: 'sess_01', expiry: '2099-01-01T00:00:00Z' });
+      })
+    );
+    const types = { Order: [{ name: 'amount', type: 'uint256' }] };
+
+    await createWalletWithSession().authorizeRemoteAccess({
+      credentialId: 'credential-id',
+      network: Networks.polygon,
+      grants: [
+        { kind: 'nativeTransfer', to: '0x1111111111111111111111111111111111111111', limit: 1n },
+        {
+          kind: 'nativeTransfer',
+          to: [
+            '0x1111111111111111111111111111111111111111',
+            '0x2222222222222222222222222222222222222222'
+          ],
+          limit: 2n
+        },
+        { kind: 'nativeTransfer', limit: 3n },
+        {
+          kind: 'contractCall',
+          to: '0x3333333333333333333333333333333333333333',
+          signature: 'transfer(address to,uint256 amount)',
+          params: [
+            { name: 'amount', type: 'uint256', operation: 'lte', value: '10', cumulative: true }
+          ]
+        },
+        {
+          kind: 'typedDataSign',
+          domain: {
+            name: 'Example',
+            chainId: 137,
+            verifyingContract: '0x4444444444444444444444444444444444444444'
+          },
+          types,
+          primaryType: 'Order',
+          fields: [{ path: 'amount', operation: 'lte', value: '5' }],
+          maxUses: 3,
+          window: { start: '2099-01-01T00:00:00Z', duration: 3600, maxUses: 1 }
+        }
+      ],
+      expiresAt: '2099-01-01T00:00:00Z'
+    });
+
+    expect(body.grants.entries).toEqual([
+      {
+        kind: 'nativeTransfer',
+        nativeTransfer: { to: ['0x1111111111111111111111111111111111111111'], limit: '1' }
+      },
+      {
+        kind: 'nativeTransfer',
+        nativeTransfer: {
+          to: [
+            '0x1111111111111111111111111111111111111111',
+            '0x2222222222222222222222222222222222222222'
+          ],
+          limit: '2'
+        }
+      },
+      { kind: 'nativeTransfer', nativeTransfer: { limit: '3' } },
+      {
+        kind: 'contractCall',
+        contractCall: {
+          to: '0x3333333333333333333333333333333333333333',
+          signature: 'transfer(address to,uint256 amount)',
+          params: [
+            { name: 'amount', type: 'uint256', operation: 'lte', value: '10', cumulative: true }
+          ]
+        }
+      },
+      {
+        kind: 'typedDataSign',
+        typedDataSign: {
+          domain: {
+            name: 'Example',
+            chainId: '137',
+            verifyingContract: '0x4444444444444444444444444444444444444444'
+          },
+          types,
+          primaryType: 'Order',
+          fields: [{ path: 'amount', operation: 'lte', value: '5' }],
+          maxUses: 3,
+          window: { start: '2099-01-01T00:00:00Z', duration: 3600, maxUses: 1 }
+        }
+      }
+    ]);
+  });
+
+  it('refuses to authorize a grant kind it read back as unknown', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      createWalletWithSession().authorizeRemoteAccess({
+        credentialId: 'credential-id',
+        network: Networks.polygon,
+        grants: [{ kind: 'unknown', wireKind: 'futureKind' }],
+        expiresAt: '2099-01-01T00:00:00Z'
+      })
+    ).rejects.toMatchObject({ code: 'OMS_VALIDATION_ERROR' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('reads new grant kinds, unknown kinds, and typed-data usage', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (!input.toString().endsWith('/GetSessionUsage')) throw new Error('unexpected');
+        return jsonResponse({
+          entries: [
+            { grant: { kind: 'nativeTransfer', nativeTransfer: { limit: '100' } }, used: '1' },
+            {
+              grant: {
+                kind: 'typedDataSign',
+                typedDataSign: {
+                  domain: { name: 'Example', chainId: '137' },
+                  types: { Login: [{ name: 'nonce', type: 'uint256' }] },
+                  primaryType: 'Login',
+                  window: { start: '2099-01-01T00:00:00Z', duration: 60, maxUses: 2 }
+                }
+              },
+              uses: 4,
+              window: { index: 1, uses: 2 }
+            },
+            { grant: { kind: 'futureKind', futureKind: { anything: true } } }
+          ]
+        });
+      })
+    );
+
+    await expect(
+      createWalletWithSession().getRemoteAccessSessionUsage({
+        sessionId: 'session-1',
+        network: Networks.amoy
+      })
+    ).resolves.toEqual([
+      { grant: { kind: 'nativeTransfer', limit: 100n }, used: 1n },
+      {
+        grant: {
+          kind: 'typedDataSign',
+          domain: { name: 'Example', chainId: 137 },
+          types: { Login: [{ name: 'nonce', type: 'uint256' }] },
+          primaryType: 'Login',
+          window: { start: '2099-01-01T00:00:00Z', duration: 60, maxUses: 2 }
+        },
+        uses: 4,
+        window: { index: 1, uses: 2 }
+      },
+      { grant: { kind: 'unknown', wireKind: 'futureKind' } }
     ]);
   });
 

@@ -167,6 +167,7 @@ export type {
   AccessGrantPage,
   AuthorizeRemoteAccessParams,
   AuthorizedRemoteAccess,
+  ContractCallParamConstraint,
   DirectAccessGrant,
   ListAccessPageParams,
   ListAccessParams,
@@ -176,6 +177,10 @@ export type {
   RevokeAccessParams,
   SmartSessionGrant,
   SmartSessionGrantUsage,
+  SmartSessionRuleOperation,
+  SmartSessionUsageWindow,
+  TypedDataDomainPin,
+  TypedDataFieldConstraint,
   WalletCredential
 } from './types/accessGrant.js';
 export type {
