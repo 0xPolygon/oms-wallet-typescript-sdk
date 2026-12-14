@@ -489,8 +489,6 @@ export declare function isCredentialEndedError(error: unknown): boolean;
  * also returns errors named `Unauthorized` (code 1000).
  */
 export declare function isUnauthorizedError(error: unknown): boolean;
-/** Whether WaaS does not serve the called method (`WebrpcBadRoute`, code -2). */
-export declare function isBadRouteError(error: unknown): boolean;
 export declare function errorMessage(error: unknown): string;
 export {};
 

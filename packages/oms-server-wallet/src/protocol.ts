@@ -135,7 +135,7 @@ export interface ChainQuote extends Quote {
   readonly maxBurn?: string;
 }
 
-/** v1.2.0 adds fee options to every quote. Older servers send `null`, read as none. */
+/** WaaS sends `null` fee options when it has none, read as an empty list. */
 export const chainQuoteSchema = quoteSchema.extend({
   feeOptions: z
     .array(feeOptionSchema)

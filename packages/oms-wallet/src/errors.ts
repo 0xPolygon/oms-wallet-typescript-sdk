@@ -373,14 +373,6 @@ export function isUnauthorizedError(error: unknown): boolean {
   return !isOMSWalletError(error) && generatedCodeFromError(error) === 7207;
 }
 
-/** Whether WaaS does not serve the called method (`WebrpcBadRoute`, code -2). */
-export function isBadRouteError(error: unknown): boolean {
-  const name = error instanceof Error ? error.name : undefined;
-  return (
-    name === 'WebrpcBadRoute' || (!isOMSWalletError(error) && generatedCodeFromError(error) === -2)
-  );
-}
-
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }

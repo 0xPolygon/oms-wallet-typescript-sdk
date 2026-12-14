@@ -134,7 +134,6 @@ import {
   deleteStoredWebCryptoCredential
 } from '../credentialSigner.js';
 import {
-  isBadRouteError,
   isCredentialEndedError,
   isUnauthorizedError,
   OMSWalletResponseError,
@@ -343,7 +342,7 @@ interface LoadedSessionRecord {
  * without a request.
  */
 type CredentialRefreshResult =
-  | { outcome: 'refreshed' | 'unsupported' | 'stale' | 'signerMismatch' }
+  | { outcome: 'refreshed' | 'stale' | 'signerMismatch' }
   | { outcome: 'ended' | 'unavailable'; error: unknown };
 
 interface PolledTransactionStatus {
@@ -547,11 +546,6 @@ export class WalletClientImpl implements WalletClient {
   private rejectedSessionCredentialRevision: number | undefined;
   private credentialRefresh:
     { revision: number; promise: Promise<CredentialRefreshResult> } | undefined;
-  /**
-   * Until when, in epoch ms, the expiry is not read after WaaS answered `GetCredential` with
-   * `WebrpcBadRoute` (a server without it, or a misrouted request); it is asked again after that.
-   */
-  private credentialRefreshUnsupportedUntil: number | undefined;
   /**
    * When the session expiry was last read from WaaS in this client, in epoch ms: the send time of
    * the sign-in `CompleteAuth`, or the completion of the last successful `GetCredential`. Unset
@@ -891,7 +885,7 @@ export class WalletClientImpl implements WalletClient {
     }
     this.sessionReadPending = false;
     this.sessionReadRetryDelayMs = CREDENTIAL_REFRESH_RETRY_MIN_MS;
-    // WaaS did not extend it, or has no `GetCredential`, which makes the local expiry final.
+    // WaaS did not extend it, which makes the local expiry final.
     if (this.isSessionExpired(current)) await this.expireSession(current);
   }
 
@@ -4415,8 +4409,8 @@ export class WalletClientImpl implements WalletClient {
   }
 
   /**
-   * At the local expiry, a session at its lifetime cap, a pending wallet selection, or a session on a
-   * server without `GetCredential` ends; any other is read from WaaS, which may have extended it.
+   * At the local expiry, a session at its lifetime cap or a pending wallet selection ends; any other
+   * is read from WaaS, which may have extended it.
    */
   private async expireSessionFromTimer(session: SessionSnapshot): Promise<void> {
     if (!this.isCurrentSessionSnapshot(session)) return;
@@ -4424,7 +4418,7 @@ export class WalletClientImpl implements WalletClient {
       this.scheduleSessionExpiry(session);
       return;
     }
-    if (!session.wallet || this.hasPassedLifetimeCap() || this.isCredentialRefreshUnsupported()) {
+    if (!session.wallet || this.hasPassedLifetimeCap()) {
       await this.expireSession(session);
       return;
     }
@@ -4438,7 +4432,7 @@ export class WalletClientImpl implements WalletClient {
 
   /**
    * Refreshes a session found expired before an operation. Returns when WaaS extended it; throws
-   * `OMS_SESSION_EXPIRED` when it ended (or the server cannot extend it), or the request error when
+   * `OMS_SESSION_EXPIRED` when it ended, or the request error when
    * WaaS was unreachable, leaving the session in place.
    */
   private async refreshLocallyExpiredSession(operation: WalletOperation): Promise<void> {
@@ -4482,7 +4476,6 @@ export class WalletClientImpl implements WalletClient {
    */
   private refreshSessionCredential(): Promise<CredentialRefreshResult> {
     if (!this.activeWalletAccount) return Promise.resolve({ outcome: 'stale' });
-    if (this.isCredentialRefreshUnsupported()) return Promise.resolve({ outcome: 'unsupported' });
     const revision = this.sessionRevision;
     if (this.credentialRefresh?.revision === revision) return this.credentialRefresh.promise;
 
@@ -4527,11 +4520,6 @@ export class WalletClientImpl implements WalletClient {
       const response = await this.credentialClient.getCredential();
       expiresAt = response.credential?.expiresAt;
     } catch (error) {
-      if (isBadRouteError(error)) {
-        this.credentialRefreshUnsupportedUntil =
-          Date.now() + CREDENTIAL_REFRESH_UNSUPPORTED_RETRY_MS;
-        return { outcome: isCurrent() ? 'unsupported' : 'stale' };
-      }
       if (!isCurrent()) return { outcome: 'stale' };
       // GetCredential involves no wallet, so `Unauthorized` (7207) means the credential was revoked.
       if (isCredentialEndedError(error) || isUnauthorizedError(error)) {
@@ -4691,13 +4679,8 @@ export class WalletClientImpl implements WalletClient {
     };
   }
 
-  private isCredentialRefreshUnsupported(): boolean {
-    const until = this.credentialRefreshUnsupportedUntil;
-    return until !== undefined && Date.now() < until;
-  }
-
   private refreshSessionCredentialIfDue(): void {
-    if (!this.activeWalletAccount || this.isCredentialRefreshUnsupported()) return;
+    if (!this.activeWalletAccount) return;
     const lastRefreshAt = this.lastCredentialRefreshAt;
     if (
       lastRefreshAt !== undefined &&
@@ -5101,8 +5084,6 @@ function requireTronMaxBurnFits(prepared: PrepareResponse, maxBurn: bigint | und
   }
 }
 
-/** After WaaS answers GetCredential with WebrpcBadRoute, how long until it is asked again. */
-const CREDENTIAL_REFRESH_UNSUPPORTED_RETRY_MS = 15 * 60_000;
 const MAX_SESSION_EXPIRY_TIMER_MS = 2_147_483_647;
 /** Refresh the expiry after a successful wallet call once the last read is this old (6 hours). */
 const CREDENTIAL_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
