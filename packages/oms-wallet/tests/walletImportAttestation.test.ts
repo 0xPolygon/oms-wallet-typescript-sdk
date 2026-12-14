@@ -5,6 +5,7 @@ import { OMSWallet } from '../src/omsWallet';
 import { verifyAttestationDocument } from '../src/internal/protocol/attestation';
 import { MemoryStorageManager } from '../src/storageManager';
 import { WalletImportCipherSuite } from '../src/types/waas';
+import { FakeWaas } from './fixtures/fakeWaas';
 import { MockSigner, testEnvironment, testExpiryBounds } from './fixtures/helpers';
 import { testWalletAccount } from './fixtures/walletAccount';
 
@@ -70,14 +71,22 @@ function recipientKey(wallet: Pick<WalletClientImpl, 'getWalletImportRecipientKe
   });
 }
 
+const recipientKeyBody = { keyId: 'key-1', publicKey: 'AQID' };
+
+function installWaas(respond: () => Response = () => attestedResponse(recipientKeyBody)) {
+  const waas = new FakeWaas();
+  const fetchMock = waas.install();
+  waas.on('GetRecipientKey', respond);
+  return { waas, fetchMock };
+}
+
 function sentHeaders(fetchMock: ReturnType<typeof vi.fn>, call: number): Headers {
   return new Headers((fetchMock.mock.calls[call] as unknown as [string, RequestInit])[1].headers);
 }
 
 describe('wallet import attestation', () => {
   it('verifies each response against the signature header and nonce that were sent', async () => {
-    const fetchMock = vi.fn(async () => attestedResponse({ keyId: 'key-1', publicKey: 'AQID' }));
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = installWaas();
 
     await recipientKey(walletWithSession());
 
@@ -97,10 +106,7 @@ describe('wallet import attestation', () => {
 
   it('verifies under the pinned policy unless another is configured', async () => {
     const endorsement = 'release="v1.4.0", signatures=()';
-    const fetchMock = vi.fn(async () =>
-      attestedResponse({ keyId: 'key-1', publicKey: 'AQID' }, 200, endorsement)
-    );
-    vi.stubGlobal('fetch', fetchMock);
+    installWaas(() => attestedResponse(recipientKeyBody, 200, endorsement));
     const config = {
       ttps: [['04' + '11'.repeat(96)], ['04' + '22'.repeat(96)]],
       threshold: 2,
@@ -122,10 +128,7 @@ describe('wallet import attestation', () => {
   });
 
   it('OMSWallet verifies under pinned by default', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => attestedResponse({ keyId: 'key-1', publicKey: 'AQID' }))
-    );
+    installWaas();
     const oms = new OMSWallet({
       publishableKey: 'pk_live_project_key',
       storage: new MemoryStorageManager(),
@@ -166,11 +169,12 @@ describe('wallet import attestation', () => {
   );
 
   it('resends an attested nonce rejection with a fresh signature and attestation nonce', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(attestedResponse({ code: 7206, error: 'PreconditionFailed' }, 412))
-      .mockResolvedValueOnce(attestedResponse({ keyId: 'key-1', publicKey: 'AQID' }));
-    vi.stubGlobal('fetch', fetchMock);
+    let calls = 0;
+    const { fetchMock } = installWaas(() =>
+      (calls += 1) === 1
+        ? attestedResponse({ code: 7206, error: 'PreconditionFailed' }, 412)
+        : attestedResponse(recipientKeyBody)
+    );
 
     const signer = new MockSigner();
     let nonce = 0;
@@ -187,10 +191,9 @@ describe('wallet import attestation', () => {
   });
 
   it('fails closed on a nonce rejection that is not attested', async () => {
-    const fetchMock = vi.fn(async () =>
+    const { fetchMock } = installWaas(() =>
       attestedResponse({ code: 7206, error: 'PreconditionFailed' }, 412)
     );
-    vi.stubGlobal('fetch', fetchMock);
     verify.mockRejectedValueOnce(new Error('WaaS attestation signature is invalid'));
 
     await expect(recipientKey(walletWithSession())).rejects.toMatchObject({
@@ -201,8 +204,7 @@ describe('wallet import attestation', () => {
 
   it('releases the signed-request queue when verification stalls past the deadline', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const fetchMock = vi.fn(async () => attestedResponse({ keyId: 'key-1', publicKey: 'AQID' }));
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = installWaas();
     verify.mockImplementationOnce(() => new Promise<void>(() => {}));
     const wallet = walletWithSession();
 

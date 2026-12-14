@@ -182,7 +182,8 @@ describe('a session that ends on its own', () => {
       projectId: 'project-id',
       environment: testEnvironment(),
       storage,
-      redirectAuthStorage
+      redirectAuthStorage,
+      trustedPcr0s: null
     });
     const credentialId = await (wallet as any).credentialSigner.credentialId();
     (wallet as any).persistSession(testWalletAccount('wallet-a', walletAddress), {
@@ -282,7 +283,8 @@ describe('a session that ends on its own', () => {
       projectId: 'project-id',
       environment: testEnvironment(),
       storage,
-      redirectAuthStorage
+      redirectAuthStorage,
+      trustedPcr0s: null
     });
     const onSessionChange = vi.fn();
     reloaded.onSessionChange(onSessionChange);

@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WalletClientImpl } from '../src/clients/walletClient';
 import { verifyAttestationDocument } from '../src/internal/protocol/attestation';
 import { MemoryStorageManager } from '../src/storageManager';
-import { MockSigner, requestCount, testCredential, testEnvironment } from './fixtures/helpers';
+import { FakeWaas } from './fixtures/fakeWaas.js';
+import { MockSigner, testEnvironment } from './fixtures/helpers.js';
 
 vi.mock('../src/internal/protocol/attestation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/internal/protocol/attestation')>()),
@@ -17,19 +18,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function attestedResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json', 'X-Attestation-Document': 'document' }
+/** A fake WaaS whose responses carry an attestation document, except for `unattested` methods. */
+function attestedWaas(unattested: string[] = []) {
+  const waas = new FakeWaas();
+  const fake = waas.install() as unknown as typeof fetch;
+  const sentHeaders: Record<string, Headers> = {};
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = input.toString().split('/').pop()!;
+    sentHeaders[method] = new Headers(init?.headers as HeadersInit);
+    const response = await fake(input, init);
+    if (unattested.includes(method)) return response;
+    const headers = new Headers(response.headers);
+    headers.set('X-Attestation-Document', 'document');
+    return new Response(response.body, { status: response.status, headers });
   });
+  waas.addWallet(waas.emailIdentity('user@example.com'));
+  return { waas, sentHeaders };
 }
-
-const completeAuthBody = {
-  identity: { type: 'email', sub: 'user-1' },
-  email: 'user@example.com',
-  wallets: [],
-  credential: testCredential()
-};
 
 function createWallet(): WalletClientImpl {
   return new WalletClientImpl({
@@ -42,51 +47,59 @@ function createWallet(): WalletClientImpl {
   });
 }
 
-function sentHeaders(fetchMock: ReturnType<typeof vi.fn>, call: number): Headers {
-  return new Headers((fetchMock.mock.calls[call] as unknown as [string, RequestInit])[1].headers);
+function fakeJwt(payload: Record<string, unknown>): string {
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${encode({ alg: 'none' })}.${encode(payload)}.sig`;
 }
 
+const signInCalls = () =>
+  verify.mock.calls.filter(([call]) => /\/(CommitVerifier|CompleteAuth)$/.test(call.path));
+
 describe('sign-in attestation', () => {
-  it('requires Sequence/2 bound to the signature header on CommitVerifier and CompleteAuth', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
-      input.toString().endsWith('/CommitVerifier')
-        ? attestedResponse({ verifier: 'verifier-1', challenge: 'challenge-1' })
-        : attestedResponse(completeAuthBody)
-    );
-    vi.stubGlobal('fetch', fetchMock);
-    const wallet = createWallet();
+  it.each([
+    [
+      'email',
+      async (wallet: WalletClientImpl, waas: FakeWaas) => {
+        await wallet.startEmailAuth({ email: 'user@example.com' });
+        await wallet.completeEmailAuth({ code: waas.sentCodes.get('user@example.com')! });
+      }
+    ],
+    [
+      'OIDC ID token',
+      async (wallet: WalletClientImpl) => {
+        await wallet.signInWithOidcIdToken({
+          idToken: fakeJwt({
+            iss: 'https://issuer.example.com',
+            sub: 'user-1',
+            exp: 4_102_444_800
+          }),
+          issuer: 'https://issuer.example.com',
+          audience: 'client-id'
+        });
+      }
+    ]
+  ])('requires Sequence/2 bound to the request on %s sign-in', async (_label, signIn) => {
+    const { waas, sentHeaders } = attestedWaas();
 
-    await wallet.startEmailAuth({ email: 'user@example.com' });
-    // The sign-in attestation is what is under test; wallet creation after it is not.
-    vi.spyOn(wallet as any, 'completeWalletAuth').mockResolvedValue({});
-    await wallet.completeEmailAuth({ code: '123456' });
+    await signIn(createWallet(), waas);
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    for (const [call, method] of [
-      [0, 'CommitVerifier'],
-      [1, 'CompleteAuth']
-    ] as const) {
-      const sent = sentHeaders(fetchMock, call);
-      expect(sent.get('OMS-Wallet-Signature')).toMatch(/^alg="/);
-      expect(verify).toHaveBeenNthCalledWith(
-        call + 1,
-        expect.objectContaining({
-          path: expect.stringMatching(new RegExp(`/${method}$`)),
-          boundHeader: sent.get('OMS-Wallet-Signature'),
-          nonce: sent.get('X-Attestation-Nonce'),
-          minimumVersion: 2
-        })
-      );
+    const calls = signInCalls();
+    expect(calls.map(([call]) => call.path.split('/').pop())).toEqual([
+      'CommitVerifier',
+      'CompleteAuth'
+    ]);
+    for (const [call] of calls) {
+      const sent = sentHeaders[call.path.split('/').pop()!];
+      expect(call).toMatchObject({
+        boundHeader: sent.get('OMS-Wallet-Signature'),
+        nonce: sent.get('X-Attestation-Nonce'),
+        minimumVersion: 2
+      });
     }
   });
 
   it('sends no code when the CommitVerifier response is not attested', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        Response.json({ verifier: 'verifier-1', challenge: 'challenge-1' }, { status: 200 })
-      )
-    );
+    const { waas } = attestedWaas(['CommitVerifier']);
     const wallet = createWallet();
 
     await expect(wallet.startEmailAuth({ email: 'user@example.com' })).rejects.toMatchObject({
@@ -96,75 +109,38 @@ describe('sign-in attestation', () => {
     await expect(wallet.completeEmailAuth({ code: '123456' })).rejects.toMatchObject({
       message: 'No pending email auth attempt'
     });
+    expect(waas.requestsOf('CompleteAuth')).toHaveLength(0);
   });
 
   it('ends the email attempt when the CompleteAuth attestation fails', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
-      input.toString().endsWith('/CommitVerifier')
-        ? attestedResponse({ verifier: 'verifier-1', challenge: 'challenge-1' })
-        : attestedResponse(completeAuthBody)
-    );
-    vi.stubGlobal('fetch', fetchMock);
+    const { waas } = attestedWaas();
     const wallet = createWallet();
     await wallet.startEmailAuth({ email: 'user@example.com' });
+    const code = waas.sentCodes.get('user@example.com')!;
     verify.mockRejectedValueOnce(new Error('WaaS attestation is not bound to the request'));
 
-    await expect(wallet.completeEmailAuth({ code: '123456' })).rejects.toMatchObject({
+    await expect(wallet.completeEmailAuth({ code })).rejects.toMatchObject({
       code: 'OMS_ATTESTATION_VERIFICATION_FAILED',
       operation: 'wallet.completeEmailAuth'
     });
     // The answer may already be used, so a retry must restart sign-in instead of resending it.
-    await expect(wallet.completeEmailAuth({ code: '123456' })).rejects.toMatchObject({
+    await expect(wallet.completeEmailAuth({ code })).rejects.toMatchObject({
       message: 'No pending email auth attempt'
     });
-    expect(requestCount(fetchMock, '/CompleteAuth')).toBe(1);
+    expect(waas.requestsOf('CompleteAuth')).toHaveLength(1);
   });
 
   it('keeps the email attempt after an attested error such as a wrong code', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
-      input.toString().endsWith('/CommitVerifier')
-        ? attestedResponse({ verifier: 'verifier-1', challenge: 'challenge-1' })
-        : attestedResponse(
-            { code: 7200, name: 'InvalidRequest', message: 'InvalidRequest', status: 400 },
-            400
-          )
-    );
-    vi.stubGlobal('fetch', fetchMock);
+    const { waas } = attestedWaas();
     const wallet = createWallet();
     await wallet.startEmailAuth({ email: 'user@example.com' });
+    const code = waas.sentCodes.get('user@example.com')!;
 
-    await expect(wallet.completeEmailAuth({ code: '000000' })).rejects.toMatchObject({
-      code: 'OMS_REQUEST_FAILED'
-    });
-    await expect(wallet.completeEmailAuth({ code: '123456' })).rejects.toMatchObject({
-      code: 'OMS_REQUEST_FAILED'
-    });
-    expect(requestCount(fetchMock, '/CompleteAuth')).toBe(2);
-  });
+    await expect(
+      wallet.completeEmailAuth({ code: code === '000000' ? '111111' : '000000' })
+    ).rejects.toMatchObject({ code: 'OMS_REQUEST_FAILED' });
 
-  it('requires Sequence/2 for OIDC ID-token sign-in', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
-      input.toString().endsWith('/CommitVerifier')
-        ? attestedResponse({ verifier: 'verifier-1' })
-        : attestedResponse({ ...completeAuthBody, identity: { type: 'oidc', sub: 'user-1' } })
-    );
-    vi.stubGlobal('fetch', fetchMock);
-    const wallet = createWallet();
-    vi.spyOn(wallet as any, 'completeWalletAuth').mockResolvedValue({});
-    const payload = btoa(JSON.stringify({ exp: 4_102_444_800 }))
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '');
-
-    await wallet.signInWithOidcIdToken({
-      idToken: `e30.${payload}.sig`,
-      issuer: 'https://issuer.example.com',
-      audience: 'client-id'
-    });
-
-    expect(verify).toHaveBeenCalledTimes(2);
-    for (const [call] of verify.mock.calls.entries()) {
-      expect(verify.mock.calls[call][0]).toMatchObject({ minimumVersion: 2 });
-    }
+    await expect(wallet.completeEmailAuth({ code })).resolves.toBeDefined();
+    expect(waas.requestsOf('CompleteAuth')).toHaveLength(2);
   });
 });

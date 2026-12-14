@@ -128,7 +128,8 @@ export function createWalletWithSession(
     projectId: 'project-id',
     environment: testEnvironment(),
     storage: options.storage ?? new MemoryStorageManager(),
-    credentialSigner: options.signer ?? new MockSigner()
+    credentialSigner: options.signer ?? new MockSigner(),
+    trustedPcr0s: null
   });
   const expiresAt = options.expiresAt ?? '2099-01-01T00:00:00Z';
   (wallet as any).persistSession(testWalletAccount('wallet-id', walletAddress, walletType), {
