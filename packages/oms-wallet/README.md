@@ -1105,7 +1105,9 @@ or `startOidcRedirectLink`/`completeOidcRedirectLink`. For a guest the link adds
 every guest wallet, replaces the guest on them, and switches the session to that account:
 `session.auth` becomes its email, OIDC or X sign-in, and the user signs in with it from then on. A
 guest cannot unlink accounts and cannot use extensions that sign reserved messages, such as private
-balances.
+send. `revokeAccess` without a `sessionId` refuses a guest with `OMSWalletValidationError`: the guest
+key's own binding is the only thing that reaches the guest wallet, so revoking it would lose the
+wallet. Revoking a guest's remote sessions works as usual.
 
 `deleteGuestAccount()` signs a guest out and deletes the guest key and the guest's wallet IDs from
 this device. After an upgrade it only deletes what is left of the guest. With a custom

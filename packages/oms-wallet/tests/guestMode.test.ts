@@ -287,6 +287,26 @@ describe('guest mode', () => {
     expect(storage.get(testStorageKeys.guest)).toBeNull();
   });
 
+  it('refuses to revoke the guest key binding, which would lose the wallet', async () => {
+    const requests = stubWaas((method) =>
+      method === 'RevokeAccess' ? jsonResponse({ ok: true }) : undefined
+    );
+    const { wallet } = createWallet();
+    await wallet.signInAsGuest();
+    requests.length = 0;
+
+    await expect(
+      wallet.revokeAccess({ credentialId: testCredential().credentialId })
+    ).rejects.toMatchObject({
+      code: 'OMS_VALIDATION_ERROR',
+      operation: 'wallet.revokeAccess'
+    });
+    expect(requests).toEqual([]);
+
+    await wallet.revokeAccess({ credentialId: '0x' + '22'.repeat(32), sessionId: 'session-1' });
+    expect(requests.map((request) => request.method)).toEqual(['RevokeAccess']);
+  });
+
   it('refuses reserved messages in a guest session', async () => {
     stubWaas();
     const { wallet } = createWallet();

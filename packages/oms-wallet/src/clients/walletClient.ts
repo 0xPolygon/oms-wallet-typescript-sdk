@@ -2517,6 +2517,14 @@ export class WalletClientImpl implements WalletClient {
   async revokeAccess(params: RevokeAccessParams): Promise<void> {
     return this.runOperation(WalletOperation.revokeAccess, async () => {
       await this.requireActiveSession(WalletOperation.revokeAccess);
+      // A guest wallet's only direct binding is the guest key's own; revoking it loses the wallet.
+      if (this.sessionAuth?.type === 'guest' && params.sessionId === undefined) {
+        throw new OMSWalletValidationError({
+          operation: WalletOperation.revokeAccess,
+          message:
+            'A guest cannot revoke its own access: the guest wallet would be lost. Use signOut to keep it or deleteGuestAccount to discard it.'
+        });
+      }
       const request: RevokeAccessRequest = {
         targetCredentialId: params.credentialId,
         walletId: this.walletId,
