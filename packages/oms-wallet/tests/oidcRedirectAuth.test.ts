@@ -4,7 +4,7 @@ import { WalletClientImpl } from '../src/clients/walletClient';
 import type { CredentialSigner } from '../src/credentialSigner';
 import { OMSWallet } from '../src/omsWallet';
 import type { OMSWalletEnvironment } from '../src/omsEnvironment';
-import { OmsRelayOidcProviders, type CustomOidcProviderConfig } from '../src/oidc';
+import { OmsRelayOidcProviders, xOAuthProvider, type CustomOidcProviderConfig } from '../src/oidc';
 import { MemoryStorageManager, type StorageManager } from '../src/storageManager';
 import { AuthMode, WalletType } from '../src/types/waas';
 import {
@@ -727,6 +727,87 @@ describe('WalletClient OIDC redirect auth', () => {
     });
     expect(redirectAuthStorage.get(testStorageKeys.redirectAuth)).toBeNull();
     expect(replaceUrl).toHaveBeenCalledWith('https://app.example/auth/callback');
+  });
+
+  it('signs in with X as an oauth2 identity, without an email', async () => {
+    const redirectAuthStorage = new MemoryStorageManager();
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = input.toString();
+        requests.push({ url, body: JSON.parse(init?.body as string) });
+        if (url.endsWith('/CommitVerifier')) {
+          return jsonResponse({ verifier: 'verifier-x', challenge: 'challenge-x' });
+        }
+        if (url.endsWith('/CompleteAuth')) {
+          return jsonResponse({
+            identity: { type: 'oauth2', iss: 'https://x.com', sub: '1234567' },
+            wallets: [
+              {
+                id: 'wallet-id',
+                networkFamily: 'evm',
+                keyOrigin: 'enclave',
+                address: '0x1111111111111111111111111111111111111111'
+              }
+            ],
+            credential: testCredential()
+          });
+        }
+        if (url.endsWith('/UseWallet')) {
+          return jsonResponse({
+            wallet: {
+              id: 'wallet-id',
+              networkFamily: 'evm',
+              keyOrigin: 'enclave',
+              address: '0x1111111111111111111111111111111111111111'
+            }
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      })
+    );
+
+    const wallet = createWalletClient({ redirectAuthStorage });
+    const started = await wallet.startOidcRedirectAuth({
+      provider: xOAuthProvider({
+        clientId: 'x-client',
+        providerRedirectUri: 'https://app.example/auth/x'
+      }),
+      loginHint: 'user@example.com'
+    });
+    const authorizeUrl = new URL(started.authorizationUrl);
+    expect(authorizeUrl.origin + authorizeUrl.pathname).toBe('https://x.com/i/oauth2/authorize');
+    expect(authorizeUrl.searchParams.get('scope')).toBe('users.read tweet.read users.email');
+    expect(authorizeUrl.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(authorizeUrl.searchParams.get('login_hint')).toBeNull();
+
+    await wallet.completeOidcRedirectAuth({
+      callbackUrl: `https://app.example/auth/x?code=x-code&state=${authorizationState(started)}`
+    });
+
+    expect(requests[0].body).toEqual({
+      identityType: 'oauth2',
+      authMode: 'auth-code-pkce',
+      metadata: {
+        iss: 'https://x.com',
+        aud: 'x-client',
+        redirect_uri: 'https://app.example/auth/x'
+      }
+    });
+    expect(requests[1].body).toMatchObject({
+      identityType: 'oauth2',
+      authMode: 'auth-code-pkce',
+      verifier: 'verifier-x',
+      answer: 'x-code'
+    });
+    expect(wallet.session?.auth).toEqual({
+      type: 'oauth2',
+      issuer: 'https://x.com',
+      provider: 'x',
+      providerLabel: 'X',
+      email: undefined
+    });
   });
 
   it('defaults callbackUrl from the current browser URL and cleans callback params', async () => {

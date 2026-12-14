@@ -211,7 +211,18 @@ export interface OMSWalletOidcSessionAuth {
   readonly email: string | undefined;
 }
 
-export type OMSWalletSessionAuth = OMSWalletEmailSessionAuth | OMSWalletOidcSessionAuth;
+/** Signed in through an OAuth 2.0 provider that issues no ID token, such as X. */
+export interface OMSWalletOAuth2SessionAuth {
+  readonly type: 'oauth2';
+  readonly issuer: string;
+  readonly provider: string | undefined;
+  readonly providerLabel: string | undefined;
+  /** The provider's confirmed email; X has none for phone-only accounts. */
+  readonly email: string | undefined;
+}
+
+export type OMSWalletSessionAuth =
+  OMSWalletEmailSessionAuth | OMSWalletOidcSessionAuth | OMSWalletOAuth2SessionAuth;
 
 export interface OMSWalletSession {
   /**

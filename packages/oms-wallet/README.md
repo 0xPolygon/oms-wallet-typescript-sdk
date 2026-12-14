@@ -936,6 +936,30 @@ await omsWallet.wallet.signInWithOidcRedirect({ provider: acmeProvider })
 
 Provider configs are the source of truth for OIDC scopes. If `scopes` is omitted or empty, the SDK does not send a `scope` authorization parameter. OIDC auth mode defaults to PKCE; pass `authMode` when a provider needs a different authorization-code mode.
 
+### Sign In with X
+
+X is an OAuth 2.0 provider without ID tokens, so WaaS reads the account from X's user endpoint
+(identity type `oauth2`). Use your own X app: register the redirect URI as its callback URL and
+configure the app's client ID and secret for the project. `xOAuthProvider` returns a custom
+provider config:
+
+```typescript
+import { xOAuthProvider } from '@polygonlabs/oms-wallet'
+
+await omsWallet.wallet.signInWithOidcRedirect({
+  provider: xOAuthProvider({
+    clientId: 'x-client-id',
+    providerRedirectUri: 'https://app.example/auth/x',
+  }),
+})
+```
+
+X expires the authorization code 30 seconds after the redirect, so call `completeOidcRedirectAuth`
+as soon as the callback page loads. The session's `auth` is `{ type: 'oauth2', issuer:
+'https://x.com', provider: 'x', ... }`; its `email` is `undefined` for accounts without a confirmed
+email. Set `identityType: 'oauth2'` on a `CustomOidcProviderConfig` for another provider WaaS
+supports this way.
+
 ### Custom Storage and Signing
 
 The default storage backend is browser `localStorage` when available, otherwise in-memory storage for wallet metadata only. The default browser signer stores its non-extractable key reference separately through WebCrypto-compatible browser storage. Provide a custom `StorageManager` when Node.js, tests, or another custom runtime needs persistence:

@@ -91,6 +91,7 @@ import type {
   ManualWalletSelectionParams,
   WalletClient,
   OMSWalletEmailSessionAuth,
+  OMSWalletOAuth2SessionAuth,
   OMSWalletOidcSessionAuth,
   OMSWalletOidcSessionAuthFlow,
   OMSWalletSessionAuth,
@@ -215,6 +216,8 @@ interface PendingOidcRedirectAuth {
   verifier: string;
   nonce: string;
   authMode: OidcAuthMode;
+  /** Absent for `oidc`. */
+  identityType?: 'oauth2';
   provider?: string;
   providerLabel?: string;
   walletType: WalletType;
@@ -1153,8 +1156,9 @@ export class WalletClientImpl implements WalletClient {
       await this.clearSession({ operation: WalletOperation.startOidcRedirectAuth });
       const authRevision = this.sessionRevision;
 
+      const isOAuth2 = provider.identityType === 'oauth2';
       const request: CommitVerifierRequest = {
-        identityType: IdentityType.OIDC,
+        identityType: isOAuth2 ? IdentityType.OAuth2 : IdentityType.OIDC,
         authMode: toGeneratedAuthMode(authMode),
         metadata: {
           iss: provider.issuer,
@@ -1176,6 +1180,7 @@ export class WalletClientImpl implements WalletClient {
         verifier: response.verifier,
         nonce,
         authMode,
+        ...(isOAuth2 ? { identityType: 'oauth2' as const } : {}),
         provider: this.sessionProviderFromOidcProvider(provider),
         providerLabel: this.sessionProviderLabelFromOidcProvider(provider),
         walletType: params.walletType ?? WalletType.Ethereum,
@@ -1292,7 +1297,7 @@ export class WalletClientImpl implements WalletClient {
         const authRevision = this.sessionRevision;
 
         const request: CompleteAuthRequest = {
-          identityType: IdentityType.OIDC,
+          identityType: pending.identityType === 'oauth2' ? IdentityType.OAuth2 : IdentityType.OIDC,
           authMode: toGeneratedAuthMode(pending.authMode),
           verifier: pending.verifier,
           answer: callback.code,
@@ -2889,8 +2894,17 @@ export class WalletClientImpl implements WalletClient {
   private oidcRedirectSessionAuthFromPending(
     pending: PendingOidcRedirectAuth,
     response: CompleteAuthResponse
-  ): OMSWalletOidcSessionAuth {
+  ): OMSWalletOidcSessionAuth | OMSWalletOAuth2SessionAuth {
     const issuer = response.identity.iss || pending.issuer;
+    if (pending.identityType === 'oauth2') {
+      return {
+        type: 'oauth2',
+        issuer,
+        provider: pending.provider,
+        providerLabel: pending.providerLabel,
+        email: response.email
+      };
+    }
     return {
       type: 'oidc',
       flow: 'redirect',
@@ -2966,7 +2980,8 @@ export class WalletClientImpl implements WalletClient {
         typeof parsed.expectedCallbackUri !== 'string' ||
         typeof parsed.issuer !== 'string' ||
         typeof parsed.projectId !== 'string' ||
-        (parsed.consumed !== undefined && typeof parsed.consumed !== 'boolean')
+        (parsed.consumed !== undefined && typeof parsed.consumed !== 'boolean') ||
+        (parsed.identityType !== undefined && parsed.identityType !== 'oauth2')
       ) {
         throw new Error('Pending OIDC redirect auth is invalid');
       }
@@ -2975,6 +2990,7 @@ export class WalletClientImpl implements WalletClient {
         verifier: parsed.verifier,
         nonce: parsed.nonce,
         authMode: parsed.authMode,
+        ...(parsed.identityType === 'oauth2' ? { identityType: 'oauth2' as const } : {}),
         provider: typeof parsed.provider === 'string' ? parsed.provider : undefined,
         providerLabel: typeof parsed.providerLabel === 'string' ? parsed.providerLabel : undefined,
         walletType: parsed.walletType,
@@ -4348,6 +4364,16 @@ function normalizeSessionAuth(value: unknown): OMSWalletSessionAuth | undefined 
     return {
       type: 'oidc',
       flow: auth.flow,
+      issuer: auth.issuer,
+      provider: typeof auth.provider === 'string' ? auth.provider : undefined,
+      providerLabel: typeof auth.providerLabel === 'string' ? auth.providerLabel : undefined,
+      email: typeof auth.email === 'string' ? auth.email : undefined
+    };
+  }
+
+  if (auth.type === 'oauth2' && typeof auth.issuer === 'string') {
+    return {
+      type: 'oauth2',
       issuer: auth.issuer,
       provider: typeof auth.provider === 'string' ? auth.provider : undefined,
       providerLabel: typeof auth.providerLabel === 'string' ? auth.providerLabel : undefined,

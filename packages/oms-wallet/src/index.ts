@@ -12,7 +12,10 @@ export { RemoteAccessClient } from './clients/remoteAccessClient.js';
 export type { RemoteAccessClientParams } from './clients/remoteAccessClient.js';
 export {
   OmsRelayOidcProviders,
+  X_ISSUER,
+  xOAuthProvider,
   type CustomOidcProviderConfig,
+  type OAuthIdentityType,
   type OmsRelayOidcProvider
 } from './oidc.js';
 export {
@@ -99,6 +102,7 @@ export type {
   IsValidTronMessageSignatureParams,
   IsValidTronTypedDataSignatureParams,
   OMSWalletEmailSessionAuth,
+  OMSWalletOAuth2SessionAuth,
   OMSWalletOidcSessionAuth,
   OMSWalletOidcSessionAuthFlow,
   OMSWalletSessionAuth,
