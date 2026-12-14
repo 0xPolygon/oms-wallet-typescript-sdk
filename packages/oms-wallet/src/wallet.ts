@@ -16,6 +16,15 @@ import type {
   WalletCredential
 } from './types/accessGrant.js';
 import type {
+  CompleteEmailLinkParams,
+  CompleteOidcRedirectLinkParams,
+  LinkedAccount,
+  LinkOidcIdTokenParams,
+  StartEmailLinkParams,
+  StartOidcRedirectLinkParams,
+  UnlinkAccountParams
+} from './types/accounts.js';
+import type {
   FeeOptionSelector,
   SendContractTransactionParams,
   SendDataTransactionParams,
@@ -442,6 +451,19 @@ export interface WalletClient {
   }): Promise<WalletImportRecipientKey>;
   importEncryptedWallet(params: ImportEncryptedWalletParams): Promise<WalletActivationResult>;
   getIdToken(params?: GetIdTokenParams): Promise<string>;
+  /** The identities linked to the active wallet. */
+  listAccounts(): Promise<LinkedAccount[]>;
+  /**
+   * Links an email to the active wallet: sends it a code to pass to `completeEmailLink`. Linking
+   * and unlinking need a sign-in less than 10 minutes old (`OMS_STEP_UP_REQUIRED` otherwise).
+   */
+  startEmailLink(params: StartEmailLinkParams): Promise<void>;
+  completeEmailLink(params: CompleteEmailLinkParams): Promise<void>;
+  linkOidcIdToken(params: LinkOidcIdTokenParams): Promise<void>;
+  startOidcRedirectLink(params: StartOidcRedirectLinkParams): Promise<StartOidcRedirectAuthResult>;
+  /** Resolves `false` when the URL is not the callback of a redirect `startOidcRedirectLink` began. */
+  completeOidcRedirectLink(params?: CompleteOidcRedirectLinkParams): Promise<boolean>;
+  unlinkAccount(params: UnlinkAccountParams): Promise<void>;
   signMessage(params: SignMessageParams): Promise<string>;
   signSolanaMessage(params: SignSolanaMessageParams): Promise<string>;
   signTypedData(params: SignTypedDataParams): Promise<string>;

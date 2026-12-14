@@ -1,6 +1,7 @@
 import type { Address } from 'viem';
 
 import type { Network } from '../networks.js';
+import type { OMSWalletIdentity } from './accounts.js';
 
 export interface WalletCredential {
   credentialId: string;
@@ -11,6 +12,11 @@ export interface WalletCredential {
    */
   expiresAt: string;
   isCaller: boolean;
+  /**
+   * The identity accountable for the entry: for a direct credential the identity that obtained
+   * the binding, for a session the owner that authorized it. Absent on older entries.
+   */
+  identity?: OMSWalletIdentity;
 }
 
 export interface RemoteCredentialMetadata {

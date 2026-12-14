@@ -1053,6 +1053,39 @@ try {
 }
 ```
 
+### Linked Accounts
+
+A wallet can have several linked identities: emails, OIDC accounts, X accounts. Each has full
+owner rights and can sign in on any device and reach the wallet. Linking and unlinking act on the
+active wallet and need a sign-in less than 10 minutes old; otherwise they fail with
+`OMS_STEP_UP_REQUIRED` and the user signs in again first.
+
+```typescript
+const accounts = await omsWallet.wallet.listAccounts()
+
+// Email: a code goes to the address being linked.
+await omsWallet.wallet.startEmailLink({ email: 'second@example.com' })
+await omsWallet.wallet.completeEmailLink({ code: '123456' })
+
+// An ID token the app obtained.
+await omsWallet.wallet.linkOidcIdToken({ idToken, issuer, audience })
+
+// A redirect provider. On the callback page, `completeOidcRedirectLink` resolves `true` once it
+// linked the account; `completeOidcRedirectAuth` ignores the callback.
+const { authorizationUrl } = await omsWallet.wallet.startOidcRedirectLink({
+  provider: xOAuthProvider({ clientId, providerRedirectUri }),
+})
+window.location.assign(authorizationUrl)
+await omsWallet.wallet.completeOidcRedirectLink()
+
+await omsWallet.wallet.unlinkAccount({ identity: accounts[1].identity })
+```
+
+The signed-in identity stays signed in after linking. It cannot unlink itself. Unlinking stops an
+identity from signing in to the wallet again, but a sign-in of it already under way keeps working
+until it ends: to cut it off, unlink first, then revoke each `listAccess()` entry whose `identity`
+is the unlinked one.
+
 ### Manage Access
 
 `listAccess` returns a discriminated `AccessGrant` union. Narrow on `type` before using remote-only

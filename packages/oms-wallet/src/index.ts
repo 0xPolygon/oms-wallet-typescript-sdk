@@ -189,6 +189,16 @@ export type {
   WalletCredential
 } from './types/accessGrant.js';
 export type {
+  CompleteEmailLinkParams,
+  CompleteOidcRedirectLinkParams,
+  LinkedAccount,
+  LinkOidcIdTokenParams,
+  OMSWalletIdentity,
+  StartEmailLinkParams,
+  StartOidcRedirectLinkParams,
+  UnlinkAccountParams
+} from './types/accounts.js';
+export type {
   FeeOptionWithBalance,
   SendContractTransactionParams,
   SendDataTransactionParams,

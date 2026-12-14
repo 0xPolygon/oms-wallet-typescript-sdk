@@ -51,6 +51,15 @@ import type {
   WalletCredential
 } from '../types/accessGrant.js';
 import type {
+  CompleteEmailLinkParams,
+  CompleteOidcRedirectLinkParams,
+  LinkedAccount,
+  LinkOidcIdTokenParams,
+  StartEmailLinkParams,
+  StartOidcRedirectLinkParams,
+  UnlinkAccountParams
+} from '../types/accounts.js';
+import type {
   FeeOptionSelector,
   FeeOptionWithBalance,
   SendContractTransactionParams,
@@ -140,6 +149,7 @@ import {
   WaasPublic as WaasPublicClient,
   IdentityType,
   AuthMode as GeneratedAuthMode,
+  AuthPurpose as GeneratedAuthPurpose,
   NetworkFamily as GeneratedNetworkFamily,
   CredentialType,
   KeyFormat as GeneratedKeyFormat,
@@ -172,6 +182,7 @@ import {
   fromGeneratedSmartSessionGrantUsages,
   toGeneratedSmartSessionGrant
 } from '../utils/accessGrant.js';
+import { fromGeneratedAccount, toGeneratedIdentity } from '../utils/accounts.js';
 import { sessionStorageKeys } from '../utils/constants.js';
 import { executeWithResends } from '../utils/executeResend.js';
 import { invalidResponseError } from '../utils/invalidResponse.js';
@@ -218,6 +229,8 @@ interface PendingOidcRedirectAuth {
   authMode: OidcAuthMode;
   /** Absent for `oidc`. */
   identityType?: 'oauth2';
+  /** Set when the redirect links an account to these wallets instead of signing in. */
+  linkWalletIds?: string[];
   provider?: string;
   providerLabel?: string;
   walletType: WalletType;
@@ -229,6 +242,15 @@ interface PendingOidcRedirectAuth {
   issuer: string;
   projectId: string;
   consumed?: boolean;
+}
+
+interface ResolvedOidcRedirect {
+  redirectAuthStorage: StorageManager;
+  provider: ResolvedOidcProviderConfig;
+  authMode: OidcAuthMode;
+  providerRedirectUri: string;
+  omsRelayReturnUri: string | undefined;
+  authorizeParams: Readonly<Record<string, string>> | undefined;
 }
 
 /**
@@ -464,6 +486,8 @@ export class WalletClientImpl implements WalletClient {
   private sessionExpiryBounds: SessionExpiryBounds | undefined;
   private activePendingWalletSelection: ActivePendingWalletSelection | undefined;
   private activeEmailAuthAttempt: ActiveEmailAuthAttempt | undefined;
+  private activeEmailLinkAttempt:
+    { verifier: string; walletId: string; revision: number } | undefined;
   private nextPendingWalletSelectionId = 1;
   private sessionExpiryTimer: ReturnType<typeof setTimeout> | undefined;
   /** Cancels an expiry read waiting for the foreground, or its retry. */
@@ -1118,14 +1142,7 @@ export class WalletClientImpl implements WalletClient {
   ): Promise<StartOidcRedirectAuthResult> {
     return this.runOperation(WalletOperation.startOidcRedirectAuth, async () => {
       const previousSession = this.session;
-      const redirectAuthStorage = this.requireRedirectAuthStorage();
-      const providerValue = params.provider;
-      const provider = resolveOidcProviderConfig(providerValue);
-      const isOmsRelayProvider = isOmsRelayOidcProvider(providerValue);
-      if (isOmsRelayProvider && params.authorizeParams !== undefined) {
-        throw new Error('OMS relay OIDC authorization parameters are fixed by the SDK');
-      }
-      const authMode = this.resolveOidcAuthMode(provider);
+      const redirect = this.resolveOidcRedirect(params, 'startOidcRedirectAuth');
       const sessionLifetimeSeconds =
         params.sessionLifetimeSeconds === undefined
           ? undefined
@@ -1133,93 +1150,125 @@ export class WalletClientImpl implements WalletClient {
               params.sessionLifetimeSeconds,
               WalletOperation.startOidcRedirectAuth
             );
-      const providerRedirectUri = isOmsRelayProvider
-        ? this.derivedOmsRelayRedirectUri(providerValue.provider)
-        : providerValue.providerRedirectUri;
-      if (!providerRedirectUri) {
-        throw new Error('OIDC provider requires providerRedirectUri');
-      }
-      if (!isOmsRelayProvider && params.omsRelayReturnUri !== undefined) {
-        throw new Error(
-          'omsRelayReturnUri is only supported for SDK built-in Google and Apple OIDC providers'
-        );
-      }
-      const omsRelayReturnUri =
-        params.omsRelayReturnUri ??
-        (isOmsRelayProvider
-          ? redirectUriFromCurrentUrl(
-              this.browserCurrentUrl('startOidcRedirectAuth', 'omsRelayReturnUri')
-            )
-          : undefined);
-      const expectedCallbackUri = omsRelayReturnUri ?? providerRedirectUri;
-
       await this.clearSession({ operation: WalletOperation.startOidcRedirectAuth });
-      const authRevision = this.sessionRevision;
-
-      const isOAuth2 = provider.identityType === 'oauth2';
-      const request: CommitVerifierRequest = {
-        identityType: isOAuth2 ? IdentityType.OAuth2 : IdentityType.OIDC,
-        authMode: toGeneratedAuthMode(authMode),
-        metadata: {
-          iss: provider.issuer,
-          aud: provider.clientId,
-          redirect_uri: providerRedirectUri
-        }
-      };
-      const response = await this.authClient.commitVerifier(request);
-      const signerCredentialId = await this.credentialSigner.credentialId();
-      this.requireCurrentSessionRevision(authRevision, WalletOperation.startOidcRedirectAuth);
-      const nonce = generateOidcNonce();
-      const state = encodeOidcState({
-        nonce,
-        scope: this.projectId,
-        ...(omsRelayReturnUri ? { redirect_uri: omsRelayReturnUri } : {})
-      });
-
-      const pending: PendingOidcRedirectAuth = {
-        verifier: response.verifier,
-        nonce,
-        authMode,
-        ...(isOAuth2 ? { identityType: 'oauth2' as const } : {}),
-        provider: this.sessionProviderFromOidcProvider(provider),
-        providerLabel: this.sessionProviderLabelFromOidcProvider(provider),
+      return this.beginOidcRedirect(redirect, WalletOperation.startOidcRedirectAuth, {
         walletType: params.walletType ?? WalletType.Ethereum,
         walletSelection: params.walletSelection,
         sessionLifetimeSeconds,
-        signerCredentialId,
-        signerKeyType: this.credentialSigner.signingAlgorithm,
-        expectedCallbackUri,
-        issuer: provider.issuer,
-        projectId: this.projectId
-      };
-      this.savePendingOidcRedirectAuth(redirectAuthStorage, pending);
-
-      const authorizeParams = isOmsRelayProvider
-        ? provider.authorizeParams
-        : {
-            ...provider.authorizeParams,
-            ...params.authorizeParams
-          };
-      const url = buildOidcAuthorizationUrl({
-        authorizationUrl: provider.authorizationUrl,
-        clientId: provider.clientId,
-        redirectUri: providerRedirectUri,
-        scopes: this.resolveOidcScopes(provider),
-        state,
-        challenge: response.challenge,
-        usePkce: authMode === AuthMode.AuthCodePKCE,
-        authorizeParams,
-        loginHint: this.loginHintForProvider(
-          provider,
-          params.loginHint ?? previousSession?.auth.email
-        )
+        loginHint: params.loginHint ?? previousSession?.auth.email
       });
-      this.requireCurrentSessionRevision(authRevision, WalletOperation.startOidcRedirectAuth);
-
-      return {
-        authorizationUrl: url
-      };
     });
+  }
+
+  private resolveOidcRedirect(
+    params: StartOidcRedirectLinkParams,
+    method: string
+  ): ResolvedOidcRedirect {
+    const redirectAuthStorage = this.requireRedirectAuthStorage();
+    const providerValue = params.provider;
+    const provider = resolveOidcProviderConfig(providerValue);
+    const isOmsRelayProvider = isOmsRelayOidcProvider(providerValue);
+    if (isOmsRelayProvider && params.authorizeParams !== undefined) {
+      throw new Error('OMS relay OIDC authorization parameters are fixed by the SDK');
+    }
+    const providerRedirectUri = isOmsRelayProvider
+      ? this.derivedOmsRelayRedirectUri(providerValue.provider)
+      : providerValue.providerRedirectUri;
+    if (!providerRedirectUri) {
+      throw new Error('OIDC provider requires providerRedirectUri');
+    }
+    if (!isOmsRelayProvider && params.omsRelayReturnUri !== undefined) {
+      throw new Error(
+        'omsRelayReturnUri is only supported for SDK built-in Google and Apple OIDC providers'
+      );
+    }
+    const omsRelayReturnUri =
+      params.omsRelayReturnUri ??
+      (isOmsRelayProvider
+        ? redirectUriFromCurrentUrl(this.browserCurrentUrl(method, 'omsRelayReturnUri'))
+        : undefined);
+    return {
+      redirectAuthStorage,
+      provider,
+      authMode: this.resolveOidcAuthMode(provider),
+      providerRedirectUri,
+      omsRelayReturnUri,
+      authorizeParams: isOmsRelayProvider
+        ? provider.authorizeParams
+        : { ...provider.authorizeParams, ...params.authorizeParams }
+    };
+  }
+
+  /** Commits the verifier, saves the pending redirect and returns the provider URL. */
+  private async beginOidcRedirect(
+    redirect: ResolvedOidcRedirect,
+    operation: WalletOperation,
+    options: {
+      walletType: WalletType;
+      walletSelection?: WalletSelectionBehavior;
+      sessionLifetimeSeconds?: number;
+      loginHint: string | undefined;
+      linkWalletIds?: string[];
+    }
+  ): Promise<StartOidcRedirectAuthResult> {
+    const { provider, authMode, providerRedirectUri, omsRelayReturnUri } = redirect;
+    const authRevision = this.sessionRevision;
+    const isOAuth2 = provider.identityType === 'oauth2';
+    const request: CommitVerifierRequest = {
+      identityType: isOAuth2 ? IdentityType.OAuth2 : IdentityType.OIDC,
+      authMode: toGeneratedAuthMode(authMode),
+      metadata: {
+        iss: provider.issuer,
+        aud: provider.clientId,
+        redirect_uri: providerRedirectUri
+      },
+      ...(options.linkWalletIds ? { purpose: GeneratedAuthPurpose.Link } : {})
+    };
+    const response = await this.authClient.commitVerifier(request);
+    const signerCredentialId = await this.credentialSigner.credentialId();
+    this.requireCurrentSessionRevision(authRevision, operation);
+    const nonce = generateOidcNonce();
+    const state = encodeOidcState({
+      nonce,
+      scope: this.projectId,
+      ...(omsRelayReturnUri ? { redirect_uri: omsRelayReturnUri } : {})
+    });
+
+    const pending: PendingOidcRedirectAuth = {
+      verifier: response.verifier,
+      nonce,
+      authMode,
+      ...(isOAuth2 ? { identityType: 'oauth2' as const } : {}),
+      ...(options.linkWalletIds ? { linkWalletIds: options.linkWalletIds } : {}),
+      provider: this.sessionProviderFromOidcProvider(provider),
+      providerLabel: this.sessionProviderLabelFromOidcProvider(provider),
+      walletType: options.walletType,
+      walletSelection: options.walletSelection,
+      sessionLifetimeSeconds: options.sessionLifetimeSeconds,
+      signerCredentialId,
+      signerKeyType: this.credentialSigner.signingAlgorithm,
+      expectedCallbackUri: omsRelayReturnUri ?? providerRedirectUri,
+      issuer: provider.issuer,
+      projectId: this.projectId
+    };
+    this.savePendingOidcRedirectAuth(redirect.redirectAuthStorage, pending);
+
+    const url = buildOidcAuthorizationUrl({
+      authorizationUrl: provider.authorizationUrl,
+      clientId: provider.clientId,
+      redirectUri: providerRedirectUri,
+      scopes: this.resolveOidcScopes(provider),
+      state,
+      challenge: response.challenge,
+      usePkce: authMode === AuthMode.AuthCodePKCE,
+      authorizeParams: redirect.authorizeParams,
+      loginHint: this.loginHintForProvider(provider, options.loginHint)
+    });
+    this.requireCurrentSessionRevision(authRevision, operation);
+
+    return {
+      authorizationUrl: url
+    };
   }
 
   /**
@@ -1244,51 +1293,20 @@ export class WalletClientImpl implements WalletClient {
     params: CompleteOidcRedirectAuthParams = {}
   ): Promise<CompleteOidcRedirectAuthResult | PendingWalletSelection | void> {
     return this.runOperation(WalletOperation.completeOidcRedirectAuth, async () => {
-      const callbackUrl =
-        params.callbackUrl ?? this.browserCurrentUrl('completeOidcRedirectAuth', 'callbackUrl');
-      const callback = parseOidcCallbackUrl(callbackUrl);
-      const hasCallbackParams = !!(callback.code || callback.state || callback.error);
-
-      if (!hasCallbackParams && params.callbackUrl === undefined) {
-        return undefined;
-      }
-
-      const redirectAuthStorage = this.requireRedirectAuthStorage();
       let shouldClearPendingRedirectAuth = false;
 
       try {
-        if (!callback.state || (!callback.code && !callback.error)) {
-          throw new Error('OIDC callback URL is missing code or state');
-        }
-
-        const pending = this.loadPendingOidcRedirectAuth(redirectAuthStorage);
-        this.validateOidcState(callback.state, pending);
-        if (!matchesRedirectUri(callbackUrl, pending.expectedCallbackUri)) {
-          return undefined;
-        }
-        if (pending.consumed) {
-          throw new Error('No pending OIDC redirect auth found');
-        }
-        this.markPendingOidcRedirectAuthConsumed(redirectAuthStorage, pending);
-        shouldClearPendingRedirectAuth = true;
-
-        if (params.cleanUrl ?? params.callbackUrl === undefined) {
-          this.replaceOidcCallbackUrl(callbackUrl, params.replaceUrl);
-        }
-
-        if (callback.error) {
-          throw new Error(
-            callback.errorDescription || `OIDC provider returned error: ${callback.error}`
-          );
-        }
-        if (!callback.code) {
-          throw new Error('OIDC callback URL is missing code or state');
-        }
-
-        await this.validatePendingOidcRedirectSigner(
-          pending,
-          WalletOperation.completeOidcRedirectAuth
+        const taken = await this.takeOidcRedirectCallback(
+          params,
+          WalletOperation.completeOidcRedirectAuth,
+          'completeOidcRedirectAuth',
+          false,
+          () => {
+            shouldClearPendingRedirectAuth = true;
+          }
         );
+        if (!taken) return undefined;
+        const { pending, code } = taken;
         const walletSelection = params.walletSelection ?? pending.walletSelection ?? 'automatic';
         const sessionLifetimeSeconds = this.sessionLifetimeSeconds(
           params.sessionLifetimeSeconds ?? pending.sessionLifetimeSeconds,
@@ -1300,7 +1318,7 @@ export class WalletClientImpl implements WalletClient {
           identityType: pending.identityType === 'oauth2' ? IdentityType.OAuth2 : IdentityType.OIDC,
           authMode: toGeneratedAuthMode(pending.authMode),
           verifier: pending.verifier,
-          answer: callback.code,
+          answer: code,
           lifetime: sessionLifetimeSeconds
         };
         const sentAt = Date.now();
@@ -1335,6 +1353,238 @@ export class WalletClientImpl implements WalletClient {
           }
         }
       }
+    });
+  }
+
+  /**
+   * Reads the provider callback for the pending redirect: undefined when the URL is not its
+   * callback, or the redirect is of the other purpose. Marks the pending redirect consumed
+   * (`onConsumed`) before anything that can fail, so it is never redeemed twice.
+   */
+  private async takeOidcRedirectCallback(
+    params: CompleteOidcRedirectLinkParams,
+    operation: WalletOperation,
+    method: string,
+    link: boolean,
+    onConsumed: () => void
+  ): Promise<{ pending: PendingOidcRedirectAuth; code: string } | undefined> {
+    const callbackUrl = params.callbackUrl ?? this.browserCurrentUrl(method, 'callbackUrl');
+    const callback = parseOidcCallbackUrl(callbackUrl);
+    const hasCallbackParams = !!(callback.code || callback.state || callback.error);
+    if (!hasCallbackParams && params.callbackUrl === undefined) return undefined;
+
+    const redirectAuthStorage = this.requireRedirectAuthStorage();
+    if (!callback.state || (!callback.code && !callback.error)) {
+      throw new Error('OIDC callback URL is missing code or state');
+    }
+    const pending = this.loadPendingOidcRedirectAuth(redirectAuthStorage);
+    this.validateOidcState(callback.state, pending);
+    if (!matchesRedirectUri(callbackUrl, pending.expectedCallbackUri)) return undefined;
+    if ((pending.linkWalletIds !== undefined) !== link) return undefined;
+    if (pending.consumed) {
+      throw new Error('No pending OIDC redirect auth found');
+    }
+    this.markPendingOidcRedirectAuthConsumed(redirectAuthStorage, pending);
+    onConsumed();
+
+    if (params.cleanUrl ?? params.callbackUrl === undefined) {
+      this.replaceOidcCallbackUrl(callbackUrl, params.replaceUrl);
+    }
+    if (callback.error) {
+      throw new Error(
+        callback.errorDescription || `OIDC provider returned error: ${callback.error}`
+      );
+    }
+    if (!callback.code) {
+      throw new Error('OIDC callback URL is missing code or state');
+    }
+    await this.validatePendingOidcRedirectSigner(pending, operation);
+    return { pending, code: callback.code };
+  }
+
+  /** The identities linked to the active wallet. */
+  async listAccounts(): Promise<LinkedAccount[]> {
+    return this.runOperation(WalletOperation.listAccounts, async () => {
+      await this.requireActiveSession(WalletOperation.listAccounts);
+      const walletId = this.walletId;
+      const accounts: LinkedAccount[] = [];
+      let cursor: string | undefined;
+      do {
+        const response = await this.client.listAccounts({
+          walletId,
+          ...(cursor ? { page: { cursor } } : {})
+        });
+        await this.requireSameActiveWalletSession(walletId, WalletOperation.listAccounts);
+        if (!Array.isArray(response.accounts)) {
+          throw invalidResponseError('ListAccounts response is missing accounts');
+        }
+        accounts.push(...response.accounts.map(fromGeneratedAccount));
+        cursor = response.page?.cursor || undefined;
+      } while (cursor);
+      return accounts;
+    });
+  }
+
+  /**
+   * Sends a one-time code to `email` to link it to the active wallet. Pass the code to
+   * `completeEmailLink`. Linking needs a sign-in less than 10 minutes old
+   * (`OMS_STEP_UP_REQUIRED` otherwise).
+   */
+  async startEmailLink(params: StartEmailLinkParams): Promise<void> {
+    return this.runOperation(WalletOperation.startEmailLink, async () => {
+      await this.requireActiveSession(WalletOperation.startEmailLink);
+      const walletId = this.walletId;
+      const revision = this.sessionRevision;
+      this.activeEmailLinkAttempt = undefined;
+      const response = await this.authClient.commitVerifier({
+        identityType: IdentityType.Email,
+        authMode: GeneratedAuthMode.OTP,
+        metadata: {},
+        handle: params.email,
+        purpose: GeneratedAuthPurpose.Link
+      });
+      this.requireCurrentSessionRevision(revision, WalletOperation.startEmailLink);
+      this.activeEmailLinkAttempt = { verifier: response.verifier, walletId, revision };
+    });
+  }
+
+  /** Links the email `startEmailLink` sent the code to. The signed-in identity stays signed in. */
+  async completeEmailLink(params: CompleteEmailLinkParams): Promise<void> {
+    return this.runOperation(WalletOperation.completeEmailLink, async () => {
+      const attempt = this.activeEmailLinkAttempt;
+      if (!attempt || attempt.revision !== this.sessionRevision) {
+        throw new OMSWalletSessionError({
+          operation: WalletOperation.completeEmailLink,
+          message: 'No email link in progress'
+        });
+      }
+      await this.requireActiveSession(WalletOperation.completeEmailLink);
+      try {
+        await this.authClient.linkAccount({
+          walletIds: [attempt.walletId],
+          identityType: IdentityType.Email,
+          authMode: GeneratedAuthMode.OTP,
+          verifier: attempt.verifier,
+          answer: params.code
+        });
+      } catch (error) {
+        const code = toOMSWalletError(error, WalletOperation.completeEmailLink).code;
+        if (
+          code === 'OMS_AUTH_COMMITMENT_CONSUMED' ||
+          code === 'OMS_ATTESTATION_VERIFICATION_FAILED'
+        ) {
+          this.activeEmailLinkAttempt = undefined;
+        }
+        throw error;
+      }
+      if (this.activeEmailLinkAttempt === attempt) this.activeEmailLinkAttempt = undefined;
+    });
+  }
+
+  /** Links the identity of an app-provided OIDC ID token to the active wallet. */
+  async linkOidcIdToken(params: LinkOidcIdTokenParams): Promise<void> {
+    return this.runOperation(WalletOperation.linkOidcIdToken, async () => {
+      await this.requireActiveSession(WalletOperation.linkOidcIdToken);
+      const walletId = this.walletId;
+      const revision = this.sessionRevision;
+      const commitment = await this.authClient.commitVerifier({
+        identityType: IdentityType.OIDC,
+        authMode: GeneratedAuthMode.IDToken,
+        metadata: {
+          iss: params.issuer,
+          aud: params.audience,
+          exp: oidcIdTokenExpiresAtEpochSeconds(params.idToken).toString()
+        },
+        handle: await oidcIdTokenHandleHash(params.idToken),
+        purpose: GeneratedAuthPurpose.Link
+      });
+      this.requireCurrentSessionRevision(revision, WalletOperation.linkOidcIdToken);
+      await this.authClient.linkAccount({
+        walletIds: [walletId],
+        identityType: IdentityType.OIDC,
+        authMode: GeneratedAuthMode.IDToken,
+        verifier: commitment.verifier,
+        answer: params.idToken
+      });
+    });
+  }
+
+  /**
+   * Starts a redirect that links the provider account to the active wallet; finish it on the
+   * callback page with `completeOidcRedirectLink`. `completeOidcRedirectAuth` ignores it.
+   */
+  async startOidcRedirectLink(
+    params: StartOidcRedirectLinkParams
+  ): Promise<StartOidcRedirectAuthResult> {
+    return this.runOperation(WalletOperation.startOidcRedirectLink, async () => {
+      const redirect = this.resolveOidcRedirect(params, 'startOidcRedirectLink');
+      await this.requireActiveSession(WalletOperation.startOidcRedirectLink);
+      const wallet = this.activeWalletAccount!;
+      return this.beginOidcRedirect(redirect, WalletOperation.startOidcRedirectLink, {
+        walletType: wallet.type,
+        loginHint: params.loginHint,
+        linkWalletIds: [wallet.id]
+      });
+    });
+  }
+
+  /**
+   * Completes a redirect `startOidcRedirectLink` started. Resolves `false` when the URL is not
+   * that redirect's callback.
+   */
+  async completeOidcRedirectLink(params: CompleteOidcRedirectLinkParams = {}): Promise<boolean> {
+    return this.runOperation(WalletOperation.completeOidcRedirectLink, async () => {
+      let shouldClearPendingRedirectAuth = false;
+      try {
+        const taken = await this.takeOidcRedirectCallback(
+          params,
+          WalletOperation.completeOidcRedirectLink,
+          'completeOidcRedirectLink',
+          true,
+          () => {
+            shouldClearPendingRedirectAuth = true;
+          }
+        );
+        if (!taken) return false;
+        const { pending, code } = taken;
+        await this.requireActiveSession(WalletOperation.completeOidcRedirectLink);
+        const walletIds = pending.linkWalletIds!;
+        if (!walletIds.includes(this.walletId)) {
+          throw new OMSWalletSessionError({
+            operation: WalletOperation.completeOidcRedirectLink,
+            message: 'The active wallet changed since the link started'
+          });
+        }
+        await this.authClient.linkAccount({
+          walletIds,
+          identityType: pending.identityType === 'oauth2' ? IdentityType.OAuth2 : IdentityType.OIDC,
+          authMode: toGeneratedAuthMode(pending.authMode),
+          verifier: pending.verifier,
+          answer: code
+        });
+        return true;
+      } finally {
+        if (shouldClearPendingRedirectAuth) {
+          try {
+            this.clearPendingOidcRedirectAuth();
+          } catch {
+            // The link result and primary failure take precedence over best-effort cleanup.
+          }
+        }
+      }
+    });
+  }
+
+  /**
+   * Removes an identity's access to the active wallet. The signed-in identity cannot unlink
+   * itself, and a guest cannot unlink anyone. Sign-ins of that identity already under way keep
+   * their access until they end; revoke them with `listAccess` and `revokeAccess`.
+   */
+  async unlinkAccount(params: UnlinkAccountParams): Promise<void> {
+    return this.runOperation(WalletOperation.unlinkAccount, async () => {
+      const identity = toGeneratedIdentity(params.identity);
+      await this.requireActiveSession(WalletOperation.unlinkAccount);
+      await this.client.unlinkAccount({ walletId: this.walletId, identity });
     });
   }
 
@@ -2981,7 +3231,11 @@ export class WalletClientImpl implements WalletClient {
         typeof parsed.issuer !== 'string' ||
         typeof parsed.projectId !== 'string' ||
         (parsed.consumed !== undefined && typeof parsed.consumed !== 'boolean') ||
-        (parsed.identityType !== undefined && parsed.identityType !== 'oauth2')
+        (parsed.identityType !== undefined && parsed.identityType !== 'oauth2') ||
+        (parsed.linkWalletIds !== undefined &&
+          (!Array.isArray(parsed.linkWalletIds) ||
+            parsed.linkWalletIds.length === 0 ||
+            !parsed.linkWalletIds.every((id) => typeof id === 'string' && id.length > 0)))
       ) {
         throw new Error('Pending OIDC redirect auth is invalid');
       }
@@ -2991,6 +3245,7 @@ export class WalletClientImpl implements WalletClient {
         nonce: parsed.nonce,
         authMode: parsed.authMode,
         ...(parsed.identityType === 'oauth2' ? { identityType: 'oauth2' as const } : {}),
+        ...(parsed.linkWalletIds ? { linkWalletIds: [...parsed.linkWalletIds] } : {}),
         provider: typeof parsed.provider === 'string' ? parsed.provider : undefined,
         providerLabel: typeof parsed.providerLabel === 'string' ? parsed.providerLabel : undefined,
         walletType: parsed.walletType,
