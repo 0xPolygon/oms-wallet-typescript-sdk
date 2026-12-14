@@ -79,6 +79,7 @@ if (
         'API.md',
         'TRAILS-API.md',
         'CHANGELOG.md',
+        'MIGRATION.md',
         'NOTICE',
         'LICENSE-APACHE-2.0',
         'docs/ERRORS.md',
