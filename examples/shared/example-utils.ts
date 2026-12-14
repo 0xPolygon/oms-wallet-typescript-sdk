@@ -31,6 +31,10 @@ export function formatSessionAuth(
       const flow = auth.flow === 'id-token' ? 'ID token' : 'Redirect';
       return `${provider} (${flow})`;
     }
+    case 'oauth2':
+      return auth.providerLabel ?? auth.provider ?? auth.issuer;
+    case 'guest':
+      return 'Guest';
     default:
       return fallback;
   }

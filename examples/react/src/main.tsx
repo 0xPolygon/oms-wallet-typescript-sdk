@@ -297,6 +297,14 @@ function App() {
     });
   }
 
+  async function signInAsGuest() {
+    await run('Signing in as a guest...', setEmailAuthStatus, async () => {
+      setPendingWalletSelection(null);
+      const result = await omsWallet.wallet.signInAsGuest();
+      handleAuthCompletion(result, 'Guest sign-in complete.');
+    });
+  }
+
   async function completeOidcRedirect() {
     await run('Completing redirect sign-in...', setRedirectStatus, async () => {
       const result = await omsWallet.wallet.completeOidcRedirectAuth();
@@ -708,8 +716,16 @@ function App() {
   }
 
   async function signOut() {
+    await signOutWith(() => omsWallet.wallet.signOut());
+  }
+
+  async function deleteGuestAccount() {
+    await signOutWith(() => omsWallet.wallet.deleteGuestAccount());
+  }
+
+  async function signOutWith(end: () => Promise<void>) {
     await run('Signing out...', setWalletStatus, async () => {
-      await omsWallet.wallet.signOut();
+      await end();
       setCode('');
       setPendingWalletSelection(null);
       setLastSignature('');
@@ -803,6 +819,15 @@ function App() {
               onEmailChange={setEmail}
               onSubmit={() => void startEmailAuth()}
             />
+            <div className="divider">or</div>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => void signInAsGuest()}
+              disabled={isBusy}
+            >
+              Continue as guest
+            </button>
           </div>
         )}
 
@@ -1316,6 +1341,16 @@ function App() {
             <button type="button" className="secondary" onClick={signOut} disabled={isBusy}>
               Sign out
             </button>
+            {session?.auth.type === 'guest' && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => void deleteGuestAccount()}
+                disabled={isBusy}
+              >
+                Delete guest account
+              </button>
+            )}
           </div>
         )}
 
