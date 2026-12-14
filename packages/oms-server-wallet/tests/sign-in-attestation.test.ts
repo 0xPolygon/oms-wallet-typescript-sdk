@@ -30,11 +30,11 @@ function transport() {
   );
 }
 
-describe('sign-in attestation', () => {
+describe('attestation version', () => {
   it.each([
     { method: 'CommitVerifier', minimumVersion: 2 },
     { method: 'CompleteAuth', minimumVersion: 2 },
-    { method: 'ListWallets', minimumVersion: 1 }
+    { method: 'ListWallets', minimumVersion: 2 }
   ])(
     '$method accepts user data version $minimumVersion or newer',
     async ({ method, minimumVersion }) => {

@@ -169,6 +169,20 @@ describe('wallets never get stuck', () => {
     expect(creates(h.remote)).toHaveLength(2);
   });
 
+  it('finds the wallet a PreconditionFailed create stored, instead of creating a second', async () => {
+    const h = sdkHarness();
+    const request = h.remote.request.bind(h.remote);
+    h.remote.request = async (method, body, credential) => {
+      const response = await request(method, body, credential);
+      // WaaS stores the wallet, then fails to grant the credential access to it.
+      if (method === 'CreateWallet') throw new UpstreamError(7206, method);
+      return response;
+    };
+    const created = await h.client.createOrRestore({ families: ['solana'] });
+    expect(created.wallets.solana?.id).toBe('wallet-sol');
+    expect(creates(h.remote)).toHaveLength(1);
+  });
+
   it('creates again two minutes after a create with no answer, when no wallet appeared', async () => {
     let now = Date.now();
     const h = sdkHarness({ clock: () => now });

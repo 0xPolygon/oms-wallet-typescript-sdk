@@ -77,6 +77,9 @@ export function waasErrorResponse(
     | 'TransactionNotFound'
     | 'InvalidFeeOption'
     | 'GuardRejected'
+    | 'GuardUnavailable'
+    | 'TransactionBroadcastFailed'
+    | 'StepUpRequired'
     | 'WebrpcBadRoute' = 'KeyExpired'
 ) {
   const { code, status } = {
@@ -90,6 +93,9 @@ export function waasErrorResponse(
     TransactionNotFound: { code: 7308, status: 404 },
     InvalidFeeOption: { code: 7310, status: 400 },
     GuardRejected: { code: 7315, status: 403 },
+    GuardUnavailable: { code: 7316, status: 503 },
+    TransactionBroadcastFailed: { code: 7311, status: 502 },
+    StepUpRequired: { code: 7209, status: 401 },
     WebrpcBadRoute: { code: -2, status: 404 }
   }[name];
   return jsonResponse({ code, name, message: name, status }, status);

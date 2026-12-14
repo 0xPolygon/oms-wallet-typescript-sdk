@@ -1288,14 +1288,10 @@ describe('WalletClient Execute refused before submission', () => {
     { name: 'InvalidRequest', code: '7200', status: 400 },
     { name: 'TransactionNotFound', code: '7308', status: 404 },
     { name: 'InvalidFeeOption', code: '7310', status: 400 },
-    // The generated client predates GuardRejected, so it reports the code as an endpoint error.
-    {
-      name: 'GuardRejected',
-      code: '7315',
-      status: 403,
-      sdkCode: 'OMS_HTTP_ERROR',
-      upstreamName: 'WebrpcEndpointError'
-    }
+    { name: 'PreconditionFailed', code: '7206', status: 412 },
+    { name: 'GuardRejected', code: '7315', status: 403, sdkCode: 'OMS_GUARD_REJECTED' },
+    // 503, but the guard refuses before WaaS claims the transaction, so nothing was sent.
+    { name: 'GuardUnavailable', code: '7316', status: 503, sdkCode: 'OMS_GUARD_UNAVAILABLE' }
   ] as {
     name: Parameters<typeof waasErrorResponse>[0];
     code: string;
@@ -1336,7 +1332,8 @@ describe('WalletClient Execute refused before submission', () => {
         upstreamError: { service: 'waas', name: upstreamName ?? name, code }
       });
       expect((error as { txnId?: string }).txnId).toBeUndefined();
-      expect(requestCount(fetchMock, '/Execute')).toBe(1);
+      // 7206 is first resent by the signed fetch with a fresh nonce.
+      expect(requestCount(fetchMock, '/Execute')).toBe(code === '7206' ? 3 : 1);
     }
   );
 });

@@ -10,6 +10,10 @@ export type OMSWalletErrorCode =
   | 'OMS_REQUEST_FAILED'
   | 'OMS_AUTH_COMMITMENT_CONSUMED'
   | 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED'
+  | 'OMS_WALLET_OUTCOME_UNCONFIRMED'
+  | 'OMS_STEP_UP_REQUIRED'
+  | 'OMS_GUARD_REJECTED'
+  | 'OMS_GUARD_UNAVAILABLE'
   | 'OMS_ATTESTATION_VERIFICATION_FAILED'
   | 'OMS_SESSION_MISSING'
   | 'OMS_SESSION_EXPIRED'
@@ -72,7 +76,11 @@ type OMSWalletRequestErrorCode =
   | 'OMS_HTTP_ERROR'
   | 'OMS_REQUEST_FAILED'
   | 'OMS_AUTH_COMMITMENT_CONSUMED'
-  | 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED';
+  | 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED'
+  | 'OMS_WALLET_OUTCOME_UNCONFIRMED'
+  | 'OMS_STEP_UP_REQUIRED'
+  | 'OMS_GUARD_REJECTED'
+  | 'OMS_GUARD_UNAVAILABLE';
 type OMSWalletResponseErrorCode = 'OMS_INVALID_RESPONSE' | 'OMS_ATTESTATION_VERIFICATION_FAILED';
 type OMSWalletTransactionErrorCode =
   'OMS_TRANSACTION_EXECUTION_UNCONFIRMED' | 'OMS_TRANSACTION_STATUS_LOOKUP_FAILED';
@@ -156,6 +164,23 @@ export class OMSWalletStorageError extends OMSWalletError {
   }
 }
 
+const walletOutcomeUnconfirmedErrorName = 'WalletOutcomeUnconfirmed';
+
+/**
+ * Rethrows a `PreconditionFailed` (7206) answer to `CreateWallet`, `ClaimWallet` or `ImportWallet`
+ * as an unconfirmed outcome: WaaS stores the wallet before it grants the caller access, and that
+ * grant can fail with 7206, so the wallet may exist.
+ */
+export function walletOutcomeUnconfirmed(error: unknown, action: string): unknown {
+  if (isOMSWalletError(error) || generatedCodeFromError(error) !== 7206) return error;
+  const unconfirmed = new Error(
+    `WaaS may have ${action} the wallet; list the account's wallets before trying again`,
+    { cause: error }
+  );
+  unconfirmed.name = walletOutcomeUnconfirmedErrorName;
+  return unconfirmed;
+}
+
 export function isOMSWalletError(error: unknown): error is OMSWalletError {
   return error instanceof OMSWalletError;
 }
@@ -199,6 +224,43 @@ export function toOMSWalletError(
       operation,
       status: 409,
       retryable: false,
+      upstreamError,
+      cause: error,
+      message: errorMessage(error)
+    });
+  }
+
+  if (name === walletOutcomeUnconfirmedErrorName) {
+    const upstream = upstreamErrorFromError((error as Error).cause, upstreamService);
+    return new OMSWalletRequestError({
+      code: 'OMS_WALLET_OUTCOME_UNCONFIRMED',
+      operation,
+      status: upstream?.status,
+      retryable: false,
+      upstreamError: upstream,
+      cause: error,
+      message: errorMessage(error)
+    });
+  }
+
+  if (generatedCode === 7209) {
+    return new OMSWalletRequestError({
+      code: 'OMS_STEP_UP_REQUIRED',
+      operation,
+      status,
+      retryable: false,
+      upstreamError,
+      cause: error,
+      message: errorMessage(error)
+    });
+  }
+
+  if (generatedCode === 7315 || generatedCode === 7316) {
+    return new OMSWalletRequestError({
+      code: generatedCode === 7315 ? 'OMS_GUARD_REJECTED' : 'OMS_GUARD_UNAVAILABLE',
+      operation,
+      status,
+      retryable: generatedCode === 7316,
       upstreamError,
       cause: error,
       message: errorMessage(error)
@@ -274,7 +336,12 @@ export function toOMSWalletError(
   return new OMSWalletRequestError({
     operation,
     status,
-    retryable: name === 'WebrpcRequestFailed' || status === undefined || status >= 500,
+    // 7206 after the SDK's own resends: a nonce or account conflict that a later attempt can clear.
+    retryable:
+      name === 'WebrpcRequestFailed' ||
+      status === undefined ||
+      status >= 500 ||
+      generatedCode === 7206,
     upstreamError,
     cause: error,
     message: errorMessage(error)

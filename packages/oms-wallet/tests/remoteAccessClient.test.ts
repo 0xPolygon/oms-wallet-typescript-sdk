@@ -5,7 +5,7 @@ import type { CredentialSigner } from '../src/credentialSigner';
 import { Networks } from '../src/networks';
 import { feeOptionSelection } from '../src/types/transactionTypes';
 import { TransactionStatus } from '../src/types/waas';
-import { jsonResponse } from './fixtures/helpers.js';
+import { jsonResponse, waasErrorResponse } from './fixtures/helpers.js';
 
 class MockSigner implements CredentialSigner {
   readonly signingAlgorithm = 'ecdsa-p256k-eip191';
@@ -137,6 +137,74 @@ describe('RemoteAccessClient', () => {
       status: TransactionStatus.Executed,
       txnHash: '0xabc'
     });
+  });
+
+  it('sends Execute again with the same txnId after a broadcast failure', async () => {
+    vi.useFakeTimers();
+    try {
+      const executes: unknown[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+          executes.push(JSON.parse(init?.body as string));
+          return executes.length === 1
+            ? waasErrorResponse('TransactionBroadcastFailed')
+            : jsonResponse({ status: 'pending' });
+        })
+      );
+      const client = new RemoteAccessClient({
+        publishableKey: 'pk_dev_sdbx_project_key',
+        credentialSigner: new MockSigner()
+      });
+
+      const executed = client.executeTransaction({ txnId: 'txn-1' });
+      await vi.advanceTimersByTimeAsync(1000);
+
+      await expect(executed).resolves.toEqual({ status: TransactionStatus.Pending });
+      expect(executes).toEqual([{ txnId: 'txn-1' }, { txnId: 'txn-1' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['GuardRejected', 'OMS_GUARD_REJECTED'],
+    ['GuardUnavailable', 'OMS_GUARD_UNAVAILABLE']
+  ] as const)('reports an Execute refused with %s without resending', async (name, code) => {
+    const fetchMock = vi.fn(async () => waasErrorResponse(name));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new RemoteAccessClient({
+      publishableKey: 'pk_dev_sdbx_project_key',
+      credentialSigner: new MockSigner()
+    });
+
+    const error = await client.executeTransaction({ txnId: 'txn-1' }).catch((caught) => caught);
+    expect(error).toMatchObject({ code, operation: 'remoteAccess.executeTransaction' });
+    expect((error as { txnId?: string }).txnId).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('reports an Execute that stays unanswered as unconfirmed with its txnId', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(async () => waasErrorResponse('TransactionBroadcastFailed'));
+      vi.stubGlobal('fetch', fetchMock);
+      const client = new RemoteAccessClient({
+        publishableKey: 'pk_dev_sdbx_project_key',
+        credentialSigner: new MockSigner()
+      });
+
+      const executed = client.executeTransaction({ txnId: 'txn-1' }).catch((caught) => caught);
+      await vi.advanceTimersByTimeAsync(7000);
+
+      await expect(executed).resolves.toMatchObject({
+        code: 'OMS_TRANSACTION_EXECUTION_UNCONFIRMED',
+        txnId: 'txn-1'
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('exposes fee tokens with camelCase logoUrl and tokenId', async () => {

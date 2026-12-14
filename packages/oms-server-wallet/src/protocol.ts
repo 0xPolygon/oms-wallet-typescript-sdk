@@ -7,7 +7,7 @@ import {
   walletSignatureHeader
 } from './internal/protocol/requestSigning.js';
 
-/** Request and response shapes follow WaaS v1.2.0 (`waas.ridl`), checked here with zod. */
+/** Request and response shapes follow WaaS v1.3.0 (`waas.ridl`), checked here with zod. */
 export const NETWORK_FAMILIES = ['evm', 'solana', 'tron'] as const;
 export type NetworkFamily = (typeof NETWORK_FAMILIES)[number];
 const familyByType: Record<string, NetworkFamily> = {

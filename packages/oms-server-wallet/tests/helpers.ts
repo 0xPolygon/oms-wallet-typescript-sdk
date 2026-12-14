@@ -331,7 +331,12 @@ export function sdkHarness<TApproval extends ApprovalMode = 'allow-immediate'>(
         approval: (overrideApproval ?? approval) as M,
         signing
       },
-      { transport: remote, clock: options.clock, creationRecheckDelaysMs: [0, 0, 0] }
+      {
+        transport: remote,
+        clock: options.clock,
+        creationRecheckDelaysMs: [0, 0, 0],
+        executeResendDelaysMs: [0, 0, 0]
+      }
     );
   return { store, remote, executor, create, client: create() };
 }

@@ -123,9 +123,9 @@ during `tick()` or `reconcile()` records its code on the swap. Settlement codes 
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `EXECUTE_REFUSED` | WaaS refused `Execute` before claiming the transaction; nothing was sent (`provenUnsent`). | Prepare again if still wanted. |
+| `EXECUTE_REFUSED` | WaaS refused `Execute` before claiming the transaction; nothing was sent (`provenUnsent`). This includes the wallet's guard co-signer refusing (`GuardRejected`, 7315) or being unavailable (`GuardUnavailable`, 7316). | Prepare again if still wanted; after a guard refusal, only once the cause is resolved. |
 | `FEE_ABOVE_QUOTE` | WaaS re-priced the fee above the quote at `Execute`; nothing was sent. | Prepare again. |
-| `SUBMISSION_UNCERTAIN` | `Execute` may have been sent; its outcome is unknown. | Refresh or wait on the same operation; never send a replacement. |
+| `SUBMISSION_UNCERTAIN` | `Execute` may have been sent; its outcome is unknown. Before recording this, the SDK sends `Execute` again with the same `txnId` up to three times (after 1, 2 and 4 seconds) while WaaS gives no verified answer or answers `TransactionBroadcastFailed` (7311); WaaS never executes one `txnId` twice. | Refresh or wait on the same operation; never send a replacement. |
 | `RECONCILIATION_REQUIRED` | Still unconfirmed after the post-expiry grace window. Also thrown by `resolveReconciliation` before that window ends. | Verify out of band, then call `resolveReconciliation` after the quote's `expiresAt` plus two minutes. |
 | `SIGNATURE_INVALID` | WaaS returned a signature that did not verify. | Do not use it; retry or investigate. |
 | `TYPED_DATA_REFUSED` | `signing.authorizeTypedData` did not return `true`, or typed-data signing is not configured. Nothing was signed or recorded. | Treat as a policy refusal; the same key can be retried. |
@@ -136,7 +136,7 @@ during `tick()` or `reconcile()` records its code on the swap. Settlement codes 
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `UPSTREAM_ERROR` | WaaS refused the request (`UpstreamError`; see `upstreamCode`, `method`). | Branch on `upstreamCode` where needed. |
+| `UPSTREAM_ERROR` | WaaS refused the request (`UpstreamError`; see `upstreamCode`, `method`). On a guarded wallet, `prepare*` and signing can answer `GuardRejected` (7315) or `GuardUnavailable` (7316). | Branch on `upstreamCode` where needed: 7316 is transient, 7315 is not. |
 | `UPSTREAM_REDIRECT` | WaaS, the token exchange or Trails answered with a redirect, which is never followed. | Check the endpoint and network path. |
 | `UPSTREAM_UNAVAILABLE` | A WaaS request failed before a verified response was received (network error, timeout, or the gateway refusing the API token, which is then renewed), or the secret-key token exchange failed or returned an unusable token. A transaction is not sent, and a create is not started, when no token could be obtained. | Retry idempotent reads; reconcile mutations before retrying. |
 | `ATTESTATION_FAILED` | A WaaS response failed enclave attestation. | Do not bypass; check `attestation` and the endpoint. |

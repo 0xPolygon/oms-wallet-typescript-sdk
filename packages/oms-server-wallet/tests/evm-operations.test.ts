@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { describeOperation } from '@polygonlabs/oms-server-wallet-sdk';
+import { UpstreamError, WalletError, describeOperation } from '@polygonlabs/oms-server-wallet-sdk';
 
 import { sdkHarness } from './helpers.js';
 
@@ -65,6 +65,78 @@ describe('EVM execution settlement', () => {
       expect(describeOperation(op).action).not.toBe('safe-to-reprepare');
     }
   );
+
+  it.each([
+    [7315, 'GuardRejected'],
+    [7316, 'GuardUnavailable']
+  ])('records an Execute refused with %i (%s) as failed, provenUnsent', async (code) => {
+    const h = sdkHarness();
+    const prepared = await h.client.evm.prepareTransfer({
+      idempotencyKey: `guard-${code}`,
+      ...transfer
+    });
+    h.remote.evmExecuteRefusal = code;
+    const op = await h.client.evm.execute({
+      idempotencyKey: `guard-${code}`,
+      reviewId: prepared.reviewId!
+    });
+    expect(op).toMatchObject({ status: 'failed', error: 'EXECUTE_REFUSED', provenUnsent: true });
+    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
+  });
+
+  it.each([
+    ['TransactionBroadcastFailed', () => new UpstreamError(7311, 'Execute')],
+    [
+      'no verified answer',
+      () => new WalletError('UPSTREAM_UNAVAILABLE', 'WaaS Execute request did not complete.', 502)
+    ]
+  ])('sends Execute again with the same txnId after %s', async (_name, failure) => {
+    const h = sdkHarness();
+    const prepared = await h.client.evm.prepareTransfer({
+      idempotencyKey: 'resend-1',
+      ...transfer
+    });
+    const request = h.remote.request.bind(h.remote);
+    const executes: unknown[] = [];
+    h.remote.request = async (method, body, credential) => {
+      if (method === 'Execute') {
+        executes.push(body);
+        if (executes.length === 1) throw failure();
+      }
+      return request(method, body, credential);
+    };
+    const op = await h.client.evm.execute({
+      idempotencyKey: 'resend-1',
+      reviewId: prepared.reviewId!
+    });
+    expect(op.status).toBe('pending');
+    expect(executes).toHaveLength(2);
+    expect(executes[1]).toEqual(executes[0]);
+  });
+
+  it('does not take a refusal after an earlier send as proof nothing was sent', async () => {
+    const h = sdkHarness();
+    const prepared = await h.client.evm.prepareTransfer({
+      idempotencyKey: 'resend-refused-1',
+      ...transfer
+    });
+    const request = h.remote.request.bind(h.remote);
+    let executes = 0;
+    h.remote.request = async (method, body, credential) => {
+      if (method === 'Execute') {
+        executes += 1;
+        throw new UpstreamError(executes === 1 ? 7311 : 7206, method);
+      }
+      return request(method, body, credential);
+    };
+    const op = await h.client.evm.execute({
+      idempotencyKey: 'resend-refused-1',
+      reviewId: prepared.reviewId!
+    });
+    expect(executes).toBe(2);
+    expect(op.provenUnsent).toBe(false);
+    expect(op.status).not.toBe('failed');
+  });
 
   it('keeps a prepare that failed without a WaaS answer resumable under the same key', async () => {
     const h = sdkHarness();

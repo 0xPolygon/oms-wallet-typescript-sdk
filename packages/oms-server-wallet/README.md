@@ -1,6 +1,6 @@
 # @polygonlabs/oms-server-wallet-sdk
 
-Standalone ESM TypeScript SDK targeting WaaS v1.2.0 for attested OMS server wallets across **EVM**, **Solana**, and **Tron**, with OIDC authentication, encrypted durable state or in-memory handles, verified signing, sponsored transfers and contract calls, and optional durable Trails swaps and recovery (`/trails`).
+Standalone ESM TypeScript SDK targeting WaaS v1.3.0 for attested OMS server wallets across **EVM**, **Solana**, and **Tron**, with OIDC authentication, encrypted durable state or in-memory handles, verified signing, sponsored transfers and contract calls, and optional durable Trails swaps and recovery (`/trails`).
 
 Requires Web Crypto and Fetch (**Node 22+** or Cloudflare Workers with `nodejs_compat`). Zero dashboard, Hono, D1, or browser wallet SDK dependencies.
 

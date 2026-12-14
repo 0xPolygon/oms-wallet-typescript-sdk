@@ -38,7 +38,7 @@ import {
   walletFamily,
   walletSchema
 } from '../protocol.js';
-import { settleExecuteError } from '../settlement.js';
+import { isExecuteOutcomeUnknown, settleExecuteError } from '../settlement.js';
 import {
   OPERATION_INDEX_BUCKETS,
   OPERATION_INDEX_CHUNK_SIZE,
@@ -81,13 +81,20 @@ export interface WalletEngineConfig {
    * is unknown (default 1, 2 and 4 seconds). Tests shorten it.
    */
   readonly creationRecheckDelaysMs?: readonly number[];
+  /**
+   * Waits before each resend of an `Execute` whose outcome is unknown (default 1, 2 and 4
+   * seconds). Tests shorten it.
+   */
+  readonly executeResendDelaysMs?: readonly number[];
   /** `signing.authorizeTypedData`, bound to its options object; absent when not configured. */
   readonly authorizeTypedData?: (request: TypedDataSigningRequest) => boolean | Promise<boolean>;
 }
 
 /**
  * Refusals WaaS returns before creating a wallet, proving nothing was created. Any other failure
- * (5xx, network, timeout, malformed response) leaves wallet creation uncertain.
+ * (5xx, network, timeout, malformed response) leaves wallet creation uncertain, and so does
+ * `PreconditionFailed`: WaaS stores the wallet before it grants the credential access, and that
+ * grant can fail with it.
  */
 const PRE_CREATE_REFUSALS: ReadonlySet<number> = new Set([
   WaasErrorCode.DataIntegrityError,
@@ -96,7 +103,6 @@ const PRE_CREATE_REFUSALS: ReadonlySet<number> = new Set([
   WaasErrorCode.KeyNotFound,
   WaasErrorCode.KeyExpired,
   WaasErrorCode.UsageLimitExceeded,
-  WaasErrorCode.PreconditionFailed,
   WaasErrorCode.Unauthorized,
   WaasErrorCode.UnsupportedNetwork,
   WaasErrorCode.UnsupportedTransactionMode
@@ -332,12 +338,23 @@ export class EngineCore {
     op.status = 'submitting';
     op.submitted = true;
     await this.writeOperation(op);
-    try {
-      const result = parseWaas(schema, await this.call(state, 'Execute', params, access));
-      op.status = result.status === 'quoted' ? 'unknown' : result.status;
-      if (result.txnHash) op.txnHash = result.txnHash;
-    } catch (error) {
-      await settleExecuteError(op, error, readStatus);
+    // Execute is idempotent per txnId, so an answer that leaves the outcome unknown is sent again
+    // with the same txnId; WaaS never executes it twice.
+    const delays = this.config.executeResendDelaysMs ?? [1000, 2000, 4000];
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const result = parseWaas(schema, await this.call(state, 'Execute', params, access));
+        op.status = result.status === 'quoted' ? 'unknown' : result.status;
+        if (result.txnHash) op.txnHash = result.txnHash;
+        break;
+      } catch (error) {
+        if (attempt < delays.length && isExecuteOutcomeUnknown(error)) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          continue;
+        }
+        await settleExecuteError(op, error, readStatus, { afterEarlierSend: attempt > 0 });
+        break;
+      }
     }
     await this.writeOperation(op);
   }

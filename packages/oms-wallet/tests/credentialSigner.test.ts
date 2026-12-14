@@ -307,7 +307,7 @@ describe('wallet request nonce rejection', () => {
       signer: new IncreasingNonceSigner()
     });
 
-    // WaaS rejects the nonce before Execute runs, so the transaction was never submitted.
+    // WaaS answers 7206 before Execute takes effect, so the transaction was never submitted.
     const error = await wallet
       .sendTransaction({ network: Networks.polygon, to: walletAddress, value: 0n })
       .catch((caught: unknown) => caught);
@@ -316,12 +316,39 @@ describe('wallet request nonce rejection', () => {
       code: 'OMS_REQUEST_FAILED',
       operation: 'wallet.execute',
       status: 412,
-      retryable: false,
+      retryable: true,
       upstreamError: { service: 'waas', name: 'PreconditionFailed', code: '7206' }
     });
     expect((error as { txnId?: string }).txnId).toBeUndefined();
     expect(requestCount(fetchMock, '/Execute')).toBe(3);
   });
+
+  it.each([
+    ['createWallet', '/CreateWallet', (wallet: any) => wallet.createWallet()],
+    ['claimWallet', '/ClaimWallet', (wallet: any) => wallet.claimWallet({ walletId: 'wallet-2' })]
+  ] as const)(
+    'does not resend %s on 7206 and reports the outcome as unconfirmed',
+    async (operation, endpoint, run) => {
+      const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        waasErrorResponse('PreconditionFailed')
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      const wallet = createWalletWithSession(walletAddress, undefined, {
+        signer: new IncreasingNonceSigner()
+      });
+
+      // WaaS stores the wallet before granting access, and the grant can answer 7206.
+      await expect(run(wallet)).rejects.toMatchObject({
+        name: 'OMSWalletRequestError',
+        code: 'OMS_WALLET_OUTCOME_UNCONFIRMED',
+        operation: `wallet.${operation}`,
+        status: 412,
+        retryable: false,
+        upstreamError: { service: 'waas', name: 'PreconditionFailed', code: '7206' }
+      });
+      expect(requestCount(fetchMock, endpoint)).toBe(1);
+    }
+  );
 
   it('surfaces the nonce rejection after two resends', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
@@ -339,7 +366,7 @@ describe('wallet request nonce rejection', () => {
       code: 'OMS_REQUEST_FAILED',
       operation: 'wallet.signMessage',
       status: 412,
-      retryable: false,
+      retryable: true,
       upstreamError: { service: 'waas', name: 'PreconditionFailed', code: '7206' }
     });
 

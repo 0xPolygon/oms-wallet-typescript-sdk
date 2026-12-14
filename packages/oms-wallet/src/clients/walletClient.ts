@@ -130,6 +130,7 @@ import {
   OMSWalletValidationError,
   OMSWalletStorageError,
   OMSWalletTransactionError,
+  walletOutcomeUnconfirmed,
   OMSWalletSelectionError,
   toOMSWalletError
 } from '../errors.js';
@@ -171,6 +172,7 @@ import {
   toGeneratedSmartSessionGrant
 } from '../utils/accessGrant.js';
 import { sessionStorageKeys } from '../utils/constants.js';
+import { executeWithResends } from '../utils/executeResend.js';
 import { oidcIdTokenExpiresAtEpochSeconds, oidcIdTokenHandleHash } from '../utils/oidcIdToken.js';
 import {
   buildOidcAuthorizationUrl,
@@ -2119,7 +2121,9 @@ export class WalletClientImpl implements WalletClient {
       networkFamily: toGeneratedNetworkFamily(type),
       reference
     };
-    const response = await this.client.createWallet(params);
+    const response = await this.client.createWallet(params).catch((error: unknown) => {
+      throw walletOutcomeUnconfirmed(error, 'created');
+    });
     return fromGeneratedWallet(response.wallet);
   }
 
@@ -2156,12 +2160,16 @@ export class WalletClientImpl implements WalletClient {
       ),
       ciphertext: requireBase64(params.keyMaterial.ciphertext, 'keyMaterial.ciphertext')
     };
-    const response = await client.importWallet({
-      networkFamily: toGeneratedNetworkFamily(params.walletType),
-      format: GeneratedKeyFormat.PrivateKey,
-      keyMaterial,
-      reference: params.reference
-    });
+    const response = await client
+      .importWallet({
+        networkFamily: toGeneratedNetworkFamily(params.walletType),
+        format: GeneratedKeyFormat.PrivateKey,
+        keyMaterial,
+        reference: params.reference
+      })
+      .catch((error: unknown) => {
+        throw walletOutcomeUnconfirmed(error, 'imported');
+      });
     return fromGeneratedWallet(response.wallet);
   }
 
@@ -2187,7 +2195,9 @@ export class WalletClientImpl implements WalletClient {
    */
   private async requestClaimWallet(walletId: string): Promise<WalletAccount> {
     const params: ClaimWalletRequest = { walletId };
-    const response = await this.client.claimWallet(params);
+    const response = await this.client.claimWallet(params).catch((error: unknown) => {
+      throw walletOutcomeUnconfirmed(error, 'claimed');
+    });
     return fromGeneratedWallet(response.wallet);
   }
 
@@ -3092,71 +3102,22 @@ export class WalletClientImpl implements WalletClient {
     }
 
     if (params.wallet) this.requireCallWallet(params.wallet.id, WalletOperation.sendTransaction);
-    let executed: ExecuteResponse | undefined;
     const revision = this.sessionRevision;
-    // Execute is idempotent per txnId: an unconfirmed outcome is sent again with
-    // the same txnId, which WaaS never executes twice.
-    const resendBackoffMs = [1000, 2000, 4000];
-    let lastUnconfirmed: ReturnType<typeof toOMSWalletError> | undefined;
-    for (let attempt = 0; attempt <= resendBackoffMs.length && !executed; attempt += 1) {
-      if (attempt > 0) {
-        await this.delay(resendBackoffMs[attempt - 1]);
-        // A resend must not run under a session that ended or replaced the one that sent first,
-        // nor for a wallet that is no longer the active one.
-        if (this.sessionRevision !== revision) break;
-        if (params.wallet && this.walletId !== params.wallet.id) break;
-      }
-      // Records whether the Execute request reached `fetch`; it aborts with nothing else.
-      const executeSignal = new AbortController().signal;
-      try {
-        executed = await this.client.execute(request, undefined, executeSignal);
-      } catch (error) {
-        const sdkError = toOMSWalletError(error, WalletOperation.execute);
-        const waasCode =
-          sdkError.upstreamError?.service === 'waas' ? (sdkError.upstreamError.code ?? '') : '';
-        // 7314: the relayer refused a reverting transaction. The others: WaaS refused the Execute
-        // before submitting anything.
-        const refused =
-          waasCode === '7314' || EXECUTE_REFUSED_BEFORE_SUBMISSION_CODES.has(waasCode);
-        if (attempt === 0) {
-          if (!wasRequestSent(executeSignal)) {
-            // The first request never left this client, so nothing was submitted.
-            throw sdkError;
-          }
-          if (
-            isCredentialEndedError(sdkError) &&
-            this.rejectedSessionCredentialRevision === revision
-          ) {
-            // WaaS rejected the session credential before running Execute.
-            throw error;
-          }
-          if (refused) {
-            // Nothing was submitted; on 7314 WaaS closed the transaction as failed.
-            throw sdkError;
-          }
-        }
-        lastUnconfirmed = sdkError;
-        // Only a request that may not have reached the relayer is sent again: no WaaS answer
-        // (transport failure or timeout), TransactionBroadcastFailed (7311), or a 5xx. Any other
-        // WaaS answer is final for this txnId, and after an earlier send it settles only this
-        // request, since that send may still land.
-        const waasAnswered = waasCode !== '' && Number(waasCode) >= 0;
-        if (waasAnswered && waasCode !== '7311' && (sdkError.status ?? 0) < 500) break;
-      }
-    }
-    if (!executed) {
-      const sdkError = lastUnconfirmed!;
-      throw new OMSWalletTransactionError({
-        code: 'OMS_TRANSACTION_EXECUTION_UNCONFIRMED',
-        operation: WalletOperation.execute,
-        txnId: params.prepared.txnId,
-        status: sdkError.status,
-        retryable: false,
-        upstreamError: sdkError.upstreamError,
-        cause: sdkError,
-        message: 'Transaction execution failed before status could be confirmed'
-      });
-    }
+    const executed = await executeWithResends({
+      txnId: params.prepared.txnId,
+      operation: WalletOperation.execute,
+      send: (signal) => this.client.execute(request, undefined, signal),
+      delay: (ms) => this.delay(ms),
+      // A resend must not run under a session that ended or replaced the one that sent first,
+      // nor for a wallet that is no longer the active one.
+      mayResend: () =>
+        this.sessionRevision === revision && (!params.wallet || this.walletId === params.wallet.id),
+      firstAttemptError: (error, sdkError) =>
+        // WaaS rejected the session credential before running Execute.
+        isCredentialEndedError(sdkError) && this.rejectedSessionCredentialRevision === revision
+          ? error
+          : undefined
+    });
 
     if (params.waitForStatus === false) {
       return {
@@ -4425,26 +4386,6 @@ function normalizeJsonBigInts<T>(value: T): T {
   ) as T;
 }
 
-/**
- * WaaS codes with which an Execute is refused before anything is submitted, on every network: the
- * credential middleware's refusals (7201, 7205, 7206, 7207), and InvalidRequest (7200),
- * TransactionNotFound (7308), InvalidFeeOption (7310) and GuardRejected (7315), which WaaS v1.2.0
- * and later raise only before they claim the transaction as pending (rpc/transaction.go `Execute`,
- * rpc/solana_transaction.go and rpc/tron_transaction.go). After the claim WaaS answers only
- * TransactionBroadcastFailed (7311) or, for EVM, TransactionSimulationFailed (7314).
- * TransactionExpired (7309) is left out: WaaS also returns it for a transaction an earlier Execute
- * already claimed.
- */
-const EXECUTE_REFUSED_BEFORE_SUBMISSION_CODES: ReadonlySet<string> = new Set([
-  '7200',
-  '7201',
-  '7205',
-  '7206',
-  '7207',
-  '7308',
-  '7310',
-  '7315'
-]);
 /** After WaaS answers GetCredential with WebrpcBadRoute, how long until it is asked again. */
 const CREDENTIAL_REFRESH_UNSUPPORTED_RETRY_MS = 15 * 60_000;
 const MAX_SESSION_EXPIRY_TIMER_MS = 2_147_483_647;

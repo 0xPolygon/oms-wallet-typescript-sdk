@@ -18,12 +18,6 @@ import { signatureHeader } from './protocol.js';
 
 export { boundedText } from './http.js';
 
-/**
- * WaaS binds a sign-in to the credential that signed it, so these responses must carry a
- * `Sequence/2` attestation, which binds the signature header. Other responses accept 1 or 2.
- */
-const signInMethods: ReadonlySet<string> = new Set(['CommitVerifier', 'CompleteAuth']);
-
 /** Internal RPC seam. The public factory always builds an attested `WaasTransport`. */
 export interface RpcTransport {
   /** API access for the next request; throws before anything is sent. */
@@ -132,7 +126,9 @@ export class WaasTransport implements RpcTransport {
         responseBody,
         nonce,
         trustedPcr0s: this.pcrs,
-        minimumVersion: signInMethods.has(method) ? 2 : 1
+        // Only `Sequence/2` binds the signature header, so only it proves the enclave answered the
+        // credential that signed the request. Every trusted enclave release emits it.
+        minimumVersion: 2
       });
     } catch {
       throw new WalletError(

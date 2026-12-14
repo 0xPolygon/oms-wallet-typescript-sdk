@@ -27,6 +27,7 @@ import {
   fromGeneratedRemoteAccessSessions,
   fromGeneratedSmartSessionGrantUsages
 } from '../utils/accessGrant.js';
+import { executeWithResends } from '../utils/executeResend.js';
 import {
   fromGeneratedFeeOption,
   fromGeneratedTransactionStatus,
@@ -108,15 +109,26 @@ export class RemoteAccessClient {
     });
   }
 
-  /** Executes a transaction previously prepared by this remote credential. */
+  /**
+   * Executes a transaction previously prepared by this remote credential. While the outcome is
+   * unknown it sends `Execute` again with the same `txnId`, which WaaS never executes twice; if it
+   * stays unknown the error is `OMS_TRANSACTION_EXECUTION_UNCONFIRMED` with `txnId`, and
+   * `getTransactionStatus` tells whether it was submitted.
+   */
   async executeTransaction(
     params: ExecuteRemoteTransactionParams
   ): Promise<ExecutedRemoteTransaction> {
     return this.#run(RemoteAccessOperation.executeTransaction, async () => {
       if (!params.txnId.trim()) throw new Error('txnId is required');
-      const response = await this.#client.execute({
+      const request = {
         txnId: params.txnId,
         feeOption: params.feeOption ? toGeneratedFeeOptionSelection(params.feeOption) : undefined
+      };
+      const response = await executeWithResends({
+        txnId: params.txnId,
+        operation: RemoteAccessOperation.executeTransaction,
+        send: (signal) => this.#client.execute(request, undefined, signal),
+        delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
       });
       return { status: fromGeneratedTransactionStatus(response.status) };
     });
