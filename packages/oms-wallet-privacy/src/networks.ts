@@ -10,7 +10,7 @@ import { Networks } from '@polygonlabs/oms-wallet';
  * backend's own addresses are checked against these at setup.
  */
 export interface PrivacyContracts {
-  /** Holds private balances; receives shield deposits and is the shield approval spender. */
+  /** The privacy pool; receives the deposit of a private send. */
   readonly pool: Address;
   /** Approval spender for private-send deposits. */
   readonly sendSpender: Address;

@@ -5,7 +5,7 @@ import { isOMSWalletError } from '@polygonlabs/oms-wallet';
 import type { PrivacyTransactionStep } from './types.js';
 
 export type OMSWalletPrivacyErrorCode =
-  /** The network has no private balances. */
+  /** The network does not support private sends. */
   | 'OMS_PRIVACY_UNSUPPORTED_NETWORK'
   /** Invalid input: a zero amount, a bad address, or a quote of the wrong kind. */
   | 'OMS_PRIVACY_INVALID_PARAMS'
@@ -17,8 +17,8 @@ export type OMSWalletPrivacyErrorCode =
   | 'OMS_PRIVACY_WALLET_CHANGED'
   /** The wallet refused or failed a request before any transaction was created; see `cause`. */
   | 'OMS_PRIVACY_WALLET_ERROR'
-  /** The private balance cannot cover the amount and fee. */
-  | 'OMS_PRIVACY_INSUFFICIENT_BALANCE'
+  /** The session is a guest's; private sends need a linked account. */
+  | 'OMS_PRIVACY_GUEST_SESSION'
   /** There are no recoverable funds for this token. */
   | 'OMS_PRIVACY_NOTHING_TO_RECOVER'
   /** The network fee cannot be paid in the moved token, or is above `maxNetworkFee`. */
@@ -56,15 +56,15 @@ export interface OMSWalletPrivacyErrorParams {
 
 /**
  * An error from `oms.privacy`. `txnIds` lists every wallet transaction the operation had created
- * when it failed, so for `shield` and `privateSend` an app can tell "no wallet transaction was sent"
- * (empty) from "a deposit may have been sent" and reconcile with `wallet.getTransactionStatus` and
- * `oms.privacy.getBalances`. `unshield` and `recover` send no wallet transaction, so their `txnIds`
- * is always empty; the message says whether the withdrawal may have been submitted.
+ * when it failed, so for `privateSend` an app can tell "no wallet transaction was sent" (empty) from
+ * "a deposit may have been sent" and reconcile with `wallet.getTransactionStatus` and
+ * `oms.privacy.getRecoverableBalances`. `recover` sends no wallet transaction, so its `txnIds` is
+ * always empty; the message says whether the withdrawal may have been submitted.
  * `cause` is only set to an `OMSWalletError` from the wallet.
  */
 export class OMSWalletPrivacyError extends Error {
   readonly code: OMSWalletPrivacyErrorCode;
-  /** For example `privacy.shield`. */
+  /** For example `privacy.privateSend`. */
   readonly operation: string;
   readonly stage?: OMSWalletPrivacyStage;
   readonly txnIds: ReadonlyArray<string>;

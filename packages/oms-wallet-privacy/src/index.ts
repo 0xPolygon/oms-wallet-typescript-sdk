@@ -11,7 +11,7 @@ export type {
   DeliveryStatus,
   DepositOptions,
   GetDeliveryStatusParams,
-  GetPrivateBalancesParams,
+  GetRecoverableBalancesParams,
   NetworkFee,
   PrivacyActions,
   PrivacyOptions,
@@ -20,14 +20,10 @@ export type {
   PrivacyQuoteKind,
   PrivacyTransaction,
   PrivacyTransactionStep,
-  PrivateBalance,
   PrivateSendOptions,
   PrivateSendResult,
   QuotePrivateSendParams,
-  QuoteShieldParams,
-  QuoteUnshieldParams,
   RecoverParams,
   RecoverResult,
-  ShieldResult,
-  UnshieldResult
+  RecoverableBalance
 } from './types.js';

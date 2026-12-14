@@ -1,7 +1,7 @@
 {
   "name": "@polygonlabs/oms-wallet-privacy",
   "version": "0.5.1",
-  "description": "Private balances for OMS Wallet: shield, unshield and private send.",
+  "description": "Private send for OMS Wallet.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "dist/index.js",
@@ -10,7 +10,8 @@
     "dist",
     "README.md",
     "API.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "MIGRATION.md"
   ],
   "exports": {
     ".": {
