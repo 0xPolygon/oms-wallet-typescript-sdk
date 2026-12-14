@@ -1,0 +1,177 @@
+{
+  "description": "Test vectors for WaaS enclave endorsements (ECDSA P-384, SHA-384, raw 96-byte r||s). Test keys only, derived from fixed labels; never use in production.",
+  "signedMessageExample": "waas-endorsement/1;release=\"v1.4.0\";pcr0=\"c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084\"",
+  "signedMessageSha384": "d3efd7c31c789ef933d7a241a03f010026fcc25b7b7977edf85ca2f07324e18230f4db806d3aa83672c12461b986ce78",
+  "ttps": [
+    {
+      "name": "ttp-a",
+      "publicKeysUncompressedHex": [
+        "040d4cc250b191fb8d058480c8c9e1d4a9afb03caab26d3cd62781bbe113077d99dc1fdca780d2f8f628007e54e88f02adaf9d3aff14725bb13ca069f01f85bb21e848532e1f0626a6ab010a5ebe486f5739ce20bbd1c8134b945b3906c76457a5",
+        "046bbd42127061b7573f62a3c051b000557673c6f62c817a92272d31d67421f41aa1c86f02c3b069fa1cbdaf33a9d5ae51328645ab81917f37ec0c824059fdff16d9c679532bafdffba89ae17215b9d4e879ce8c05534be4454d8794332380cb37"
+      ]
+    },
+    {
+      "name": "ttp-b",
+      "publicKeysUncompressedHex": [
+        "04ab1c48fb3d7d84f8c92be2d3345fbff0e603613f760130a4edbec388ba825277afebe35a44f766c2f843a2841c4e40f1b5b609cf7d7d0068ec33cece7728bcc2b901214a84a0d424c248a7c63c974dec763f46275ef3eab6095e09e06d1ae637"
+      ]
+    },
+    {
+      "name": "ttp-c",
+      "publicKeysUncompressedHex": [
+        "04eeb9ad18b6899f5dbac9618f3cad74c27f831d93ab6c829caac6124f6ce3d5d2ef68552fb56aa138563e2cb7aa9b0f5b8ed047ab0deeffdaac6a1e4d7992cc7c04b7b4f43d97553df1da57ff6a1bcc6ca5ee4058dccf2bfabc4f52005d6c3a68"
+      ]
+    }
+  ],
+  "threshold": 2,
+  "releaseSuffix": "",
+  "cases": [
+    {
+      "name": "all three signatures",
+      "header": "release=\"v1.4.0\", signatures=(:c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCWAe3A13pGdJ6ESwuHnG4BzgpI04wtg+YbTlYS5VrUY2N4GQWJ2IEnzpufwomyJ6l6: :OS2Nx3eFTYu7oSdNPZWXo6TdWA3VG9pohpxjegfYRmf9OtbUBuKutTbTMCS2CrHO5vkHeAsmxSaXmUuKR1kJNmSeaRomSu+EPcb7GiqnBoqVcE/JMPUCetKEWjP9NpUY: :D/TRrLdYUVQ3E0nKTxhRbA+2Yf7OCXvicFkHFoC9KaxMcFP5hjJrhkwtVvirplq/gd0+MPesw0Ued78zOg51iy1q7+aCjfjIEcUi+N5CMxWa0+XMhgTA9KAXNyWPKmrg:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": true
+    },
+    {
+      "name": "two signatures",
+      "header": "release=\"v1.4.0\", signatures=(:c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCWAe3A13pGdJ6ESwuHnG4BzgpI04wtg+YbTlYS5VrUY2N4GQWJ2IEnzpufwomyJ6l6: :OS2Nx3eFTYu7oSdNPZWXo6TdWA3VG9pohpxjegfYRmf9OtbUBuKutTbTMCS2CrHO5vkHeAsmxSaXmUuKR1kJNmSeaRomSu+EPcb7GiqnBoqVcE/JMPUCetKEWjP9NpUY:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": true
+    },
+    {
+      "name": "two signatures, any order",
+      "header": "release=\"v1.4.0\", signatures=(:D/TRrLdYUVQ3E0nKTxhRbA+2Yf7OCXvicFkHFoC9KaxMcFP5hjJrhkwtVvirplq/gd0+MPesw0Ued78zOg51iy1q7+aCjfjIEcUi+N5CMxWa0+XMhgTA9KAXNyWPKmrg: :c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCWAe3A13pGdJ6ESwuHnG4BzgpI04wtg+YbTlYS5VrUY2N4GQWJ2IEnzpufwomyJ6l6:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": true
+    },
+    {
+      "name": "rotated key counts for its TTP",
+      "header": "release=\"v1.4.0\", signatures=(:+PkMOFtUfmg5gZjjVPWdoijrcYFPPDgQVkVdJ2x1tDWmaFL6mXedUNzaGEwhH1J3uk0TESGF+FMNu5PfkvaAZ4VUKR7kf+AcfHgqtR/09M0idb4fe7xPgyiwWu24Y6rg: :D/TRrLdYUVQ3E0nKTxhRbA+2Yf7OCXvicFkHFoC9KaxMcFP5hjJrhkwtVvirplq/gd0+MPesw0Ued78zOg51iy1q7+aCjfjIEcUi+N5CMxWa0+XMhgTA9KAXNyWPKmrg:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": true
+    },
+    {
+      "name": "valid pair plus an outsider signature",
+      "header": "release=\"v1.4.0\", signatures=(:+RCuZm9MTwYHnneowWrQMHU5pf+ij5nSq7xTve3frpyo0MoZUno02ucnc6p9MTDnXIHMMPOT9mhrj/vdzGZtrPX7cPJkQZadJoZHZdKaFEi1hHeQ3E6AS+hUzf+Gv61r: :OS2Nx3eFTYu7oSdNPZWXo6TdWA3VG9pohpxjegfYRmf9OtbUBuKutTbTMCS2CrHO5vkHeAsmxSaXmUuKR1kJNmSeaRomSu+EPcb7GiqnBoqVcE/JMPUCetKEWjP9NpUY: :D/TRrLdYUVQ3E0nKTxhRbA+2Yf7OCXvicFkHFoC9KaxMcFP5hjJrhkwtVvirplq/gd0+MPesw0Ued78zOg51iy1q7+aCjfjIEcUi+N5CMxWa0+XMhgTA9KAXNyWPKmrg:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": true
+    },
+    {
+      "name": "one signature",
+      "header": "release=\"v1.4.0\", signatures=(:c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCWAe3A13pGdJ6ESwuHnG4BzgpI04wtg+YbTlYS5VrUY2N4GQWJ2IEnzpufwomyJ6l6:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": false
+    },
+    {
+      "name": "same signature twice",
+      "header": "release=\"v1.4.0\", signatures=(:c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCWAe3A13pGdJ6ESwuHnG4BzgpI04wtg+YbTlYS5VrUY2N4GQWJ2IEnzpufwomyJ6l6: :c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCWAe3A13pGdJ6ESwuHnG4BzgpI04wtg+YbTlYS5VrUY2N4GQWJ2IEnzpufwomyJ6l6:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": false
+    },
+    {
+      "name": "one TTP twice via the malleated (r, n-s) form",
+      "header": "release=\"v1.4.0\", signatures=(:c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCWAe3A13pGdJ6ESwuHnG4BzgpI04wtg+YbTlYS5VrUY2N4GQWJ2IEnzpufwomyJ6l6: :c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCW/hI/KIW5i2F7tPR4Y5H+MfW3LHPSfBnkeQ06nJliynvgAQgocC9/rFFMVuEanX/5:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": false
+    },
+    {
+      "name": "one TTP twice via its old and rotated keys",
+      "header": "release=\"v1.4.0\", signatures=(:c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCWAe3A13pGdJ6ESwuHnG4BzgpI04wtg+YbTlYS5VrUY2N4GQWJ2IEnzpufwomyJ6l6: :+PkMOFtUfmg5gZjjVPWdoijrcYFPPDgQVkVdJ2x1tDWmaFL6mXedUNzaGEwhH1J3uk0TESGF+FMNu5PfkvaAZ4VUKR7kf+AcfHgqtR/09M0idb4fe7xPgyiwWu24Y6rg:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": false
+    },
+    {
+      "name": "one TTP plus an outsider key",
+      "header": "release=\"v1.4.0\", signatures=(:c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCWAe3A13pGdJ6ESwuHnG4BzgpI04wtg+YbTlYS5VrUY2N4GQWJ2IEnzpufwomyJ6l6: :+RCuZm9MTwYHnneowWrQMHU5pf+ij5nSq7xTve3frpyo0MoZUno02ucnc6p9MTDnXIHMMPOT9mhrj/vdzGZtrPX7cPJkQZadJoZHZdKaFEi1hHeQ3E6AS+hUzf+Gv61r:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": false
+    },
+    {
+      "name": "second signature is over a different release",
+      "header": "release=\"v1.4.0\", signatures=(:c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCWAe3A13pGdJ6ESwuHnG4BzgpI04wtg+YbTlYS5VrUY2N4GQWJ2IEnzpufwomyJ6l6: :Wo8lEI23b4AAhyD5Zez6l4tknyAuUEznk9fG3CNyBb1TpY81xMBVS0Ygs+8F6KfOhW3wzzEo14UzEQsHC9J10QfBXf4N+Ho6WYepKV9z98C842nJi/anCqMZBxt7b9iW:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": false
+    },
+    {
+      "name": "valid signatures but attested PCR0 differs",
+      "header": "release=\"v1.4.0\", signatures=(:c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCWAe3A13pGdJ6ESwuHnG4BzgpI04wtg+YbTlYS5VrUY2N4GQWJ2IEnzpufwomyJ6l6: :OS2Nx3eFTYu7oSdNPZWXo6TdWA3VG9pohpxjegfYRmf9OtbUBuKutTbTMCS2CrHO5vkHeAsmxSaXmUuKR1kJNmSeaRomSu+EPcb7GiqnBoqVcE/JMPUCetKEWjP9NpUY: :D/TRrLdYUVQ3E0nKTxhRbA+2Yf7OCXvicFkHFoC9KaxMcFP5hjJrhkwtVvirplq/gd0+MPesw0Ued78zOg51iy1q7+aCjfjIEcUi+N5CMxWa0+XMhgTA9KAXNyWPKmrg:)",
+      "attestedPcr0": "a952d4f8d09517e40c7aef17285768a8b06904eb84118cdb83235a65a641bbc4dd61a5773eee103e6ed9d212a513d4d4",
+      "accept": false
+    },
+    {
+      "name": "validly signed non-production release is rejected by the release grammar",
+      "header": "release=\"v1.4.0+next\", signatures=(:uCKLujh2GF1IXydrodqzCzYAWV7wH27JTrMBKTfMo//cjkpffKdEJ/CYTaSfuKbK7DA8EhY0mgxIrx81Q71RWVfKeMT9AtjJJfzuMWpQi1WMeMxrR8WEXUvXsMHvLpj0: :vE/yP1ku7e4SXPOf8Nc8JEBWJhCiZ5GbeoYt3dNGjG/n+86X501AKtfniZKvLoEa67NulpitkoXwPH7Npub+AXd5bxNCGRtRUIRSeh7B+e19Imf+vL+9ISEIK17TOPzC:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": false
+    },
+    {
+      "name": "no signatures",
+      "header": "release=\"v1.4.0\", signatures=()",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": false
+    },
+    {
+      "name": "a 64-byte signature makes the header malformed",
+      "header": "release=\"v1.4.0\", signatures=(:c5OJsPklSUbZl38B/1yZOkL2d59QeAQDKaxW6wYboczBDZZ4/51m6IFlyOUDbPCWAe3A13pGdJ6ESwuHnG4BzgpI04wtg+YbTlYS5VrUY2N4GQWJ2IEnzpufwomyJ6l6: :OS2Nx3eFTYu7oSdNPZWXo6TdWA3VG9pohpxjegfYRmf9OtbUBuKutTbTMCS2CrHO5vkHeAsmxSaXmUuKR1kJNmSeaRomSu+EPcb7GiqnBoqVcE/JMPUCetKEWjP9NpUY: :ulCG0tV8i+LAyH1ErkwKOa2g5zBNoiehDi+74EwCu53aXHuxOfnkvz3UE4OXK7pWZ3T6HLG+7wkbNTBcZZ/QhA==:)",
+      "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+      "accept": false
+    }
+  ],
+  "staging": {
+    "description": "Staging config: a single key, threshold 1, release vMAJOR.MINOR.PATCH+next. Same case shape as the top level.",
+    "ttps": [
+      {
+        "name": "staging",
+        "publicKeysUncompressedHex": [
+          "04db8d08fdb4b622923a27110c82cea14a99315ad5a31ac69c2fee7aaf92e953a18b81b152466cd6a9d1d21e490aa3c9fc2afcc68e1bfb262bce86a15938f0853e6772634d27c54c67b24a5d7199295dc7d92a354c3a33f6628f22d22e60d37d18"
+        ]
+      }
+    ],
+    "threshold": 1,
+    "releaseSuffix": "+next",
+    "cases": [
+      {
+        "name": "one signature from the single key",
+        "header": "release=\"v1.4.0+next\", signatures=(:m89+gXzQaw65ECZTGkSTXlNXjthrf9ZlQDN8e9HgPf23Att5xvh7lTZ+sproF52fq4yDkwyLTA3kOqigEdULoW1Qhz1S2C55vmmQhX9HmnFfHS8zakbJhpptEamhrvLr:)",
+        "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+        "accept": true
+      },
+      {
+        "name": "valid signature plus an outsider signature",
+        "header": "release=\"v1.4.0+next\", signatures=(:ZWyIAeDYoCGQoFlhgJJA0Y617GALv3qv3m6YmF4SrA1rqKMJ9FIoDHmST3k4ENsLg9mukjwowpyF49ZNKwpl++quHveJ5FG35qLimaUYwc+cGPFzHYKQhtPkVr/WoOZW: :m89+gXzQaw65ECZTGkSTXlNXjthrf9ZlQDN8e9HgPf23Att5xvh7lTZ+sproF52fq4yDkwyLTA3kOqigEdULoW1Qhz1S2C55vmmQhX9HmnFfHS8zakbJhpptEamhrvLr:)",
+        "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+        "accept": true
+      },
+      {
+        "name": "validly signed release without the +next suffix",
+        "header": "release=\"v1.4.0\", signatures=(:J15a2OQPN9HMNN73z6eOVVuAWix/Phu2EYzw2V9iK5o0/p/JuHEV4MNAaYtak8Ld3HiArIVYpzbv543MNkgIpYP+TqH+KgCIPTJteLKyK4bGKby9CkEdBFFT2Fm2w7aQ:)",
+        "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+        "accept": false
+      },
+      {
+        "name": "validly signed release with a longer suffix",
+        "header": "release=\"v1.4.0+nextx\", signatures=(:OBcQyMfYLQSsJlEPY/7lg+DI972kkjJBcDUWcWv5ehVZkqzDV116AzyYrUf04Vl2TOM5lVAkjg1Abo46SQ1sQP/5ABRyrhN8+uTf/y3QXY9cAvbGHG9HhtZvsHVyr8nn:)",
+        "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+        "accept": false
+      },
+      {
+        "name": "signed by production TTPs, not the staging key",
+        "header": "release=\"v1.4.0+next\", signatures=(:uCKLujh2GF1IXydrodqzCzYAWV7wH27JTrMBKTfMo//cjkpffKdEJ/CYTaSfuKbK7DA8EhY0mgxIrx81Q71RWVfKeMT9AtjJJfzuMWpQi1WMeMxrR8WEXUvXsMHvLpj0: :vE/yP1ku7e4SXPOf8Nc8JEBWJhCiZ5GbeoYt3dNGjG/n+86X501AKtfniZKvLoEa67NulpitkoXwPH7Npub+AXd5bxNCGRtRUIRSeh7B+e19Imf+vL+9ISEIK17TOPzC:)",
+        "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+        "accept": false
+      },
+      {
+        "name": "valid signature but attested PCR0 differs",
+        "header": "release=\"v1.4.0+next\", signatures=(:m89+gXzQaw65ECZTGkSTXlNXjthrf9ZlQDN8e9HgPf23Att5xvh7lTZ+sproF52fq4yDkwyLTA3kOqigEdULoW1Qhz1S2C55vmmQhX9HmnFfHS8zakbJhpptEamhrvLr:)",
+        "attestedPcr0": "a952d4f8d09517e40c7aef17285768a8b06904eb84118cdb83235a65a641bbc4dd61a5773eee103e6ed9d212a513d4d4",
+        "accept": false
+      },
+      {
+        "name": "no signatures",
+        "header": "release=\"v1.4.0+next\", signatures=()",
+        "attestedPcr0": "c412b2222ad73a27846a060e5435469dd78caab893f0091b8ceaf33fe871f8aacd4510fb0954e341acc5faa9b82d5084",
+        "accept": false
+      }
+    ]
+  }
+}

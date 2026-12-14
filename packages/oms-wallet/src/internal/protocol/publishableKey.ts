@@ -1,6 +1,8 @@
 // DO NOT EDIT. Copied from packages/oms-wallet-protocol/src/publishableKey.ts by
 // `pnpm --filter oms-wallet-protocol sync`; edit the source there and run it again.
 
+import type { EndorsementConfig } from './endorsement.js';
+
 export type WaasStage = 'local' | 'dev' | 'stg' | 'production';
 export type WaasMode = 'sdbx' | 'live';
 
@@ -12,6 +14,11 @@ export interface PublishableKeyRoute {
   mode: WaasMode;
   /** PCR0 measurements of the enclave builds deployed for this stage, as lowercase hex. */
   trustedPcr0s: ReadonlyArray<string>;
+  /**
+   * How an enclave release is endorsed for this stage; absent where none is, and the `council` and
+   * `both` attestation policies then reject.
+   */
+  endorsement?: EndorsementConfig;
 }
 
 // All-zero PCR0 = a debug enclave, which proves nothing about the code it runs.
@@ -30,12 +37,26 @@ const productionPcr0s: ReadonlyArray<string> = [
   '3b5bd9130a7f27fa7ad17aecfe9d622cfc4e853c2488adaabb6ee9f31bcab218d25337d7d269b00967465bd5cae97f9e'
 ];
 
+// Trusted third parties sign the PCR0 of each release, and the `council` and `both` attestation
+// policies accept a PCR0 that enough of them signed. Production has three parties and needs two of
+// them, over a release named `vMAJOR.MINOR.PATCH`. Staging has one key and needs it, over a release
+// named `vMAJOR.MINOR.PATCH+next`, so neither accepts the other's endorsement whoever signed it.
+// Development and local run debug enclaves and have no endorsement.
+//
+// `ttps` has one entry per party, holding its P-384 public keys as lowercase hex of the
+// uncompressed point; a party has more than one key only while it rotates, and no key may appear
+// twice. No key exists yet, so both lists are empty and those policies reject everywhere. Adding
+// keys must not change a threshold: it is set here, never worked out from the number of keys.
+const stagingEndorsement: EndorsementConfig = { ttps: [], threshold: 1, releaseSuffix: '+next' };
+const productionEndorsement: EndorsementConfig = { ttps: [], threshold: 2, releaseSuffix: '' };
+
 const routes: ReadonlyArray<{
   prefix: string;
   apiUrl: string;
   stage: WaasStage;
   mode: WaasMode;
   trustedPcr0s: ReadonlyArray<string>;
+  endorsement?: EndorsementConfig;
 }> = [
   {
     prefix: 'pk_local_sdbx_',
@@ -70,28 +91,32 @@ const routes: ReadonlyArray<{
     apiUrl: 'https://sandbox-api.stg.polygon-dev.technology',
     stage: 'stg',
     mode: 'sdbx',
-    trustedPcr0s: stagingPcr0s
+    trustedPcr0s: stagingPcr0s,
+    endorsement: stagingEndorsement
   },
   {
     prefix: 'pk_stg_live_',
     apiUrl: 'https://api.stg.polygon-dev.technology',
     stage: 'stg',
     mode: 'live',
-    trustedPcr0s: stagingPcr0s
+    trustedPcr0s: stagingPcr0s,
+    endorsement: stagingEndorsement
   },
   {
     prefix: 'pk_sdbx_',
     apiUrl: 'https://sandbox-api.polygon.technology',
     stage: 'production',
     mode: 'sdbx',
-    trustedPcr0s: productionPcr0s
+    trustedPcr0s: productionPcr0s,
+    endorsement: productionEndorsement
   },
   {
     prefix: 'pk_live_',
     apiUrl: 'https://api.polygon.technology',
     stage: 'production',
     mode: 'live',
-    trustedPcr0s: productionPcr0s
+    trustedPcr0s: productionPcr0s,
+    endorsement: productionEndorsement
   }
 ];
 
@@ -110,7 +135,8 @@ export function routePublishableKey(publishableKey: string): PublishableKeyRoute
     apiUrl: route.apiUrl,
     stage: route.stage,
     mode: route.mode,
-    trustedPcr0s: route.trustedPcr0s
+    trustedPcr0s: route.trustedPcr0s,
+    endorsement: route.endorsement
   };
 }
 
@@ -132,6 +158,7 @@ export function routeSecretKey(secretKey: string): SecretKeyRoute | undefined {
     apiUrl: route.apiUrl,
     stage: route.stage,
     mode: route.mode,
-    trustedPcr0s: route.trustedPcr0s
+    trustedPcr0s: route.trustedPcr0s,
+    endorsement: route.endorsement
   };
 }

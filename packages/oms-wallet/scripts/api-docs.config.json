@@ -5,6 +5,7 @@
       "symbols": [
         "OMSWallet",
         "OMSWalletParams",
+        "OMSWalletAttestationPolicy",
         "OMSWalletExtension",
         "OMSWalletExtensionContext",
         "OMSWalletExtensionMembers",

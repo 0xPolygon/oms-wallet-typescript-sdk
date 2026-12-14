@@ -31,7 +31,7 @@ How testing works in this repo. `AGENTS.md` points here so agents know how to ve
   thresholds and `test:package` installs the packed archive into a clean consumer. `test:live` is a
   manual, funded acceptance run against Solana devnet and Tron Nile, never part of CI.
 - **Protocol package:** `packages/oms-wallet-protocol/tests/**/*.test.ts` cover the shared WaaS
-  protocol code once (attestation `Sequence/1` and `Sequence/2`, request signing, publishable keys,
+  protocol code once (attestation `Sequence/1` and `Sequence/2`, endorsements, request signing, publishable keys,
   addresses) with `pnpm --filter oms-wallet-protocol test`. The SDK suites test the copies only
   through their public behaviour.
 - **Release helpers:** `scripts/release-common.test.mjs` and `scripts/prepare-npm-snapshot.test.mjs`

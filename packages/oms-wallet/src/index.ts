@@ -1,5 +1,6 @@
 export { OMSWallet } from './omsWallet.js';
 export type {
+  OMSWalletAttestationPolicy,
   OMSWalletExtension,
   OMSWalletExtensionContext,
   OMSWalletExtensionMembers,

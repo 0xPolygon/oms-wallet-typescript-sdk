@@ -350,10 +350,24 @@ await omsWallet.wallet.signOut()
 authenticated account ([claimable wallets](#claimable-wallets) are not listed until claimed). Every returned wallet includes `keyOrigin`, which is `WalletKeyOrigin.Enclave` for a key
 created by WaaS and `WalletKeyOrigin.Imported` for an imported key.
 
-Wallet import verifies AWS Nitro enclave attestations against the measurements managed by each OMS
-environment. Development uses Nitro debug mode, whose all-zero PCR0 does not identify a specific
-enclave image; use only disposable test keys there. Staging and Production accept only the release
-measurements shipped by the SDK.
+Sign-in and wallet import verify AWS Nitro enclave attestations against the measurements managed
+by each OMS environment, and both require a `Sequence/2` attestation. Development uses Nitro debug
+mode, whose all-zero PCR0 does not identify a specific enclave image; use only disposable test keys
+there. Staging and Production accept only the release measurements shipped by the SDK.
+
+`attestationPolicy` on `OMSWallet` selects what must accept the enclave's measurement (PCR0), for
+sign-in and wallet import alike:
+
+| `attestationPolicy` | Accepts the enclave when |
+|---|---|
+| `'pinned'` (default) | its PCR0 is one of the measurements shipped by the SDK |
+| `'council'` | enough of the trusted third parties whose public keys ship with the SDK signed that PCR0 for a release: two in Production, one in Staging. WaaS returns their signatures in the `X-Attestation-Endorsement` response header |
+| `'both'` | both of the above hold |
+
+Development has no trusted third parties, and this SDK version ships no trusted third party keys
+for Production or Staging either, so the `OMSWallet` constructor rejects `'council'` and `'both'`
+with `OMSWalletValidationError`. They never fall back to `'pinned'`. `'pinned'` does not read the
+endorsement header.
 
 ```typescript
 import {
@@ -435,7 +449,8 @@ request, so this proves the enclave answered this client's credential and not on
 its place.
 
 For cross-origin browser use, the WaaS deployment must include `X-Attestation-Document` in
-`Access-Control-Expose-Headers` so the SDK can read and verify it.
+`Access-Control-Expose-Headers` so the SDK can read and verify it, and `X-Attestation-Endorsement`
+too for the `'council'` and `'both'` policies.
 
 ### Sign and Verify EVM Messages
 
@@ -932,7 +947,7 @@ OIDC redirect auth uses separate transient storage for verifier/state data. In b
 
 Creating `OMSWallet` again for the same project and environment returns the same wallet whenever the instances already share their stored session: in a browser with the default storage and signer, or with the same `storage`, `credentialSigner` and `redirectAuthStorage` objects. Both instances then see the same active wallet, session, sign-out and expiry events, so React StrictMode, hot reloads and per-screen construction cannot leave copies that drift apart. A new publishable key for the same project and environment (a rotated key) keeps the session, and later requests send the new key.
 
-Instances whose session lives only in memory stay separate sessions: the defaults in Node, or instances given different storage objects, such as one per user on a server. Passing one `storage` object to a second instance with a different `credentialSigner` or `redirectAuthStorage` throws `OMSWalletValidationError`, because the two would overwrite each other's session. Outside a browser the default signer keeps its key in memory, so instances sharing a `storage` must also share a `credentialSigner`.
+Instances whose session lives only in memory stay separate sessions: the defaults in Node, or instances given different storage objects, such as one per user on a server. Passing one `storage` object to a second instance with a different `credentialSigner` or `redirectAuthStorage` throws `OMSWalletValidationError`, because the two would overwrite each other's session; so does a different `attestationPolicy`, because the shared wallet has only one. Outside a browser the default signer keeps its key in memory, so instances sharing a `storage` must also share a `credentialSigner`.
 
 Stored sessions are kept per project and wallet API origin, so several projects, or one project in several environments, can be used on one origin.
 
@@ -986,7 +1001,8 @@ Requests signed with one credential are sent one at a time, in order, by every c
 
 Wallet import reports an already-managed address as `OMS_WALLET_ADDRESS_ALREADY_IMPORTED` and a
 missing, malformed, stale, or untrusted enclave attestation as
-`OMS_ATTESTATION_VERIFICATION_FAILED`. Do not retry or send key material after an attestation
+`OMS_ATTESTATION_VERIFICATION_FAILED`, as well as a missing, malformed, or insufficiently signed
+endorsement under the `'council'` and `'both'` policies. Do not retry or send key material after an attestation
 failure until the SDK trust policy or backend attestation has been corrected.
 
 Sign-in reports a missing, malformed, stale, untrusted, or `Sequence/1` attestation as

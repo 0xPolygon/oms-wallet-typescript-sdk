@@ -1,4 +1,5 @@
 import type { AttestationVersion } from './internal/protocol/attestation.js';
+import type { AttestationPolicy, EndorsementConfig } from './internal/protocol/endorsement.js';
 
 import { attestationVerificationErrorPrefix } from './errors.js';
 import {
@@ -9,6 +10,7 @@ import {
   randomAttestationNonce,
   verifyAttestationDocument
 } from './internal/protocol/attestation.js';
+import { ATTESTATION_ENDORSEMENT_HEADER } from './internal/protocol/endorsement.js';
 import { untilAborted } from './signedFetch.js';
 
 type Fetch = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
@@ -26,11 +28,17 @@ class AttestationVerificationError extends Error {
  * header checked is the one sent. Verification stops when the request's signal aborts, so a stalled
  * check cannot hold the signed-request queue past the request's deadline. `minimumVersion` is the
  * oldest `user_data` format accepted.
+ *
+ * `endorsement` selects what trusts the enclave's PCR0; without it the policy is `pinned`, which
+ * requires the PCR0 in `trustedPcr0s` and ignores the response's endorsement header.
  */
 export function createAttestedFetch(
   fetch: Fetch,
   trustedPcr0s: ReadonlyArray<string>,
-  options: { minimumVersion?: AttestationVersion } = {}
+  options: {
+    minimumVersion?: AttestationVersion;
+    endorsement?: { policy: AttestationPolicy; config: EndorsementConfig | undefined };
+  } = {}
 ): Fetch {
   const trustedMeasurements = normalizeTrustedPcr0s(trustedPcr0s);
 
@@ -64,7 +72,10 @@ export function createAttestedFetch(
           responseBody,
           nonce,
           trustedPcr0s: trustedMeasurements,
-          minimumVersion: options.minimumVersion
+          minimumVersion: options.minimumVersion,
+          policy: options.endorsement?.policy,
+          endorsementHeader: response.headers.get(ATTESTATION_ENDORSEMENT_HEADER),
+          endorsement: options.endorsement?.config
         }),
         signal
       );

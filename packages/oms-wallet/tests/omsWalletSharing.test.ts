@@ -107,6 +107,39 @@ describe('OMSWallet instances', () => {
     ).toThrow(OMSWalletValidationError);
   });
 
+  it('refuse to share one storage with a different attestationPolicy', () => {
+    // The shared wallet would otherwise import under the policy of whichever instance came first.
+    const storage = new MemoryStorageManager();
+    const credentialSigner = new MockSigner();
+    const key = publishableKey('policy');
+    const first = new OMSWallet({ publishableKey: key, storage, credentialSigner });
+
+    expect(
+      new OMSWallet({ publishableKey: key, storage, credentialSigner, attestationPolicy: 'pinned' })
+        .wallet
+    ).toBe(first.wallet);
+    expect(
+      () =>
+        new OMSWallet({
+          publishableKey: key,
+          storage,
+          credentialSigner,
+          attestationPolicy: 'council'
+        })
+    ).toThrow(OMSWalletValidationError);
+  });
+
+  it('reject an unknown attestationPolicy', () => {
+    expect(
+      () =>
+        new OMSWallet({
+          publishableKey: publishableKey('policy'),
+          storage: new MemoryStorageManager(),
+          attestationPolicy: 'Council' as 'council'
+        })
+    ).toThrow('attestationPolicy must be "pinned", "council" or "both".');
+  });
+
   it('keep the session when the key of the same project changes, and send the new key', async () => {
     const storage = new MemoryStorageManager();
     const signer = new MockSigner();

@@ -33,7 +33,6 @@ import type {
   HPKEPayload,
   FeeOption as GeneratedFeeOption
 } from '../generated/waas.gen.js';
-import type { AttestationVersion } from '../internal/protocol/attestation.js';
 import type { Network, SolanaNetwork, TronNetwork } from '../networks.js';
 import type { ResolvedOidcProviderConfig } from '../oidc.js';
 import type { OMSWalletEnvironment } from '../omsEnvironment.js';
@@ -428,6 +427,7 @@ export class WalletClientImpl implements WalletClient {
   private readonly client: WaasClient;
   /** Reads the session credential's expiry, never overlapping another signed session request. */
   private readonly credentialClient: WaasClient;
+  /** Sends wallet import and its recipient-key read, attested; absent without trusted PCR0s. */
   private readonly walletImportClient?: WaasClient;
   /** Sends `CommitVerifier` and `CompleteAuth`, attested when the environment has trusted PCR0s. */
   private readonly authClient: WaasClient;
@@ -523,7 +523,13 @@ export class WalletClientImpl implements WalletClient {
     storage?: StorageManager;
     redirectAuthStorage?: StorageManager;
     credentialSigner?: CredentialSigner;
-    trustedPcr0s?: ReadonlyArray<string>;
+    /**
+     * PCR0s that attest sign-in and wallet import. `null` sends those requests unattested and is
+     * for tests that stub WaaS; `OMSWallet` always passes the environment's measurements.
+     */
+    trustedPcr0s: ReadonlyArray<string> | null;
+    /** What trusts the enclave's PCR0 on sign-in and wallet import; `pinned` when omitted. */
+    endorsement?: NonNullable<Parameters<typeof createAttestedFetch>[2]>['endorsement'];
   }) {
     this.environment = params.environment;
     this.storageKeys = sessionStorageKeys(params.projectId, params.environment.walletApiUrl);
@@ -576,10 +582,7 @@ export class WalletClientImpl implements WalletClient {
     );
     // Attested requests verify each response where the request is sent, after signing, so a
     // `Sequence/2` attestation is checked against the signature header WaaS received.
-    const attestedClient = (
-      trustedPcr0s: ReadonlyArray<string>,
-      minimumVersion: AttestationVersion
-    ): WaasClient =>
+    const attestedClient = (trustedPcr0s: ReadonlyArray<string>): WaasClient =>
       new WaasClient(
         params.environment.walletApiUrl,
         createDeadlineFetch(
@@ -593,7 +596,10 @@ export class WalletClientImpl implements WalletClient {
                   createAttestedFetch(
                     (input, init) => globalThis.fetch(input, init),
                     trustedPcr0s,
-                    { minimumVersion }
+                    // Only `Sequence/2` binds the signature header, so only it proves the enclave
+                    // answered the credential that signed the request. A relay that re-signs with
+                    // its own credential fails here, before a code, token or key is sent.
+                    { minimumVersion: 2, endorsement: params.endorsement }
                   )
                 ),
                 this.credentialSigner
@@ -602,13 +608,8 @@ export class WalletClientImpl implements WalletClient {
           )
         )
       );
-    this.walletImportClient = params.trustedPcr0s
-      ? attestedClient(params.trustedPcr0s, 1)
-      : undefined;
-    // Sign-in requires `Sequence/2`: WaaS binds the session to the credential that signed the
-    // request, and only version 2 proves the enclave saw this client's signature. A relay that
-    // re-signs a sign-in with its own credential fails here, before a code or token is sent.
-    this.authClient = params.trustedPcr0s ? attestedClient(params.trustedPcr0s, 2) : this.client;
+    this.walletImportClient = params.trustedPcr0s ? attestedClient(params.trustedPcr0s) : undefined;
+    this.authClient = this.walletImportClient ?? this.client;
     this.publicClient = new WaasPublicClient(
       params.environment.walletApiUrl,
       createApiKeyFetch(publishableKey)
