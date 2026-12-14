@@ -505,7 +505,8 @@ export class WalletClientImpl implements WalletClient {
   private activePendingWalletSelection: ActivePendingWalletSelection | undefined;
   private activeEmailAuthAttempt: ActiveEmailAuthAttempt | undefined;
   private activeEmailLinkAttempt:
-    { verifier: string; walletIds: string[]; email: string; revision: number } | undefined;
+    | { verifier: string; challenge: string; walletIds: string[]; email: string; revision: number }
+    | undefined;
   private nextPendingWalletSelectionId = 1;
   private sessionExpiryTimer: ReturnType<typeof setTimeout> | undefined;
   /** Cancels an expiry read waiting for the foreground, or its retry. */
@@ -1564,6 +1565,7 @@ export class WalletClientImpl implements WalletClient {
       this.requireCurrentSessionRevision(revision, WalletOperation.startEmailLink);
       this.activeEmailLinkAttempt = {
         verifier: response.verifier,
+        challenge: response.challenge,
         walletIds,
         email: params.email,
         revision
@@ -1582,6 +1584,7 @@ export class WalletClientImpl implements WalletClient {
         });
       }
       await this.requireActiveSession(WalletOperation.completeEmailLink);
+      const answer = await RequestUtils.hashEmailAuthAnswer(attempt.challenge, params.code);
       try {
         await this.linkAccount(
           attempt.walletIds,
@@ -1589,7 +1592,7 @@ export class WalletClientImpl implements WalletClient {
             identityType: IdentityType.Email,
             authMode: GeneratedAuthMode.OTP,
             verifier: attempt.verifier,
-            answer: params.code
+            answer
           },
           (response) => this.emailSessionAuthFromResponse(response, attempt.email),
           WalletOperation.completeEmailLink

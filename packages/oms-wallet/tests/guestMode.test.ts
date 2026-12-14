@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
@@ -52,7 +54,11 @@ function stubWaas(answer: Answer = () => undefined): Request[] {
       if (answered) return answered;
       switch (method) {
         case 'CommitVerifier':
-          return jsonResponse({ verifier: body.identityType === 'device' ? 'key-hash' : 'v-1' });
+          return jsonResponse(
+            body.identityType === 'device'
+              ? { verifier: 'key-hash', challenge: '' }
+              : { verifier: 'v-1', challenge: 'client-salt' }
+          );
         case 'CompleteAuth':
           return jsonResponse({
             identity: { type: 'device', sub: '0xkeyhash' },
@@ -258,7 +264,7 @@ describe('guest mode', () => {
       walletIds: ['guest-wallet'],
       identityType: 'email',
       verifier: 'v-1',
-      answer: '123456'
+      answer: createHash('sha256').update('client-salt123456').digest('base64url')
     });
     expect(wallet.session?.auth).toEqual({ type: 'email', email: 'user@example.com' });
     expect(storage.get(testStorageKeys.guest)).toBeNull();

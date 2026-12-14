@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MemoryStorageManager } from '../src/storageManager';
@@ -85,7 +87,7 @@ describe('linked accounts', () => {
   it('links an email with a one-time code and stays signed in', async () => {
     const requests = stubWaas((method) =>
       method === 'CommitVerifier'
-        ? jsonResponse({ verifier: 'verifier-1', challenge: '' })
+        ? jsonResponse({ verifier: 'verifier-1', challenge: 'client-salt' })
         : jsonResponse({ ok: true })
     );
     const wallet = createWalletWithSession();
@@ -111,7 +113,8 @@ describe('linked accounts', () => {
           identityType: 'email',
           authMode: 'otp',
           verifier: 'verifier-1',
-          answer: '123456'
+          // WaaS checks SHA-256 of the challenge followed by the code, as for email sign-in.
+          answer: createHash('sha256').update('client-salt123456').digest('base64url')
         }
       }
     ]);
