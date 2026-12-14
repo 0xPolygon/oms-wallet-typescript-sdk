@@ -230,8 +230,25 @@ export interface OMSWalletOAuth2SessionAuth {
   readonly email: string | undefined;
 }
 
+/**
+ * Signed in as a guest: the wallet belongs to a key kept on this device, with no email or provider
+ * account. Losing the key loses the wallet; link an account to keep it.
+ */
+export interface OMSWalletGuestSessionAuth {
+  readonly type: 'guest';
+  readonly email: undefined;
+}
+
 export type OMSWalletSessionAuth =
-  OMSWalletEmailSessionAuth | OMSWalletOidcSessionAuth | OMSWalletOAuth2SessionAuth;
+  | OMSWalletEmailSessionAuth
+  | OMSWalletOidcSessionAuth
+  | OMSWalletOAuth2SessionAuth
+  | OMSWalletGuestSessionAuth;
+
+export interface SignInAsGuestParams {
+  /** The guest wallet to make active; the guest gets one of each type. Defaults to Ethereum. */
+  walletType?: WalletType;
+}
 
 export interface OMSWalletSession {
   /**
@@ -451,6 +468,19 @@ export interface WalletClient {
   }): Promise<WalletImportRecipientKey>;
   importEncryptedWallet(params: ImportEncryptedWalletParams): Promise<WalletActivationResult>;
   getIdToken(params?: GetIdTokenParams): Promise<string>;
+  /**
+   * Signs in as a guest with a key kept on this device, and makes its wallet of `walletType`
+   * active, creating it the first time. Signing in again with the same key reaches the same
+   * wallets. The guest key survives sign-out; `deleteGuestAccount` removes it. Link an account
+   * (`startEmailLink`, `linkOidcIdToken`, `startOidcRedirectLink`) to upgrade the guest: that
+   * account then owns the guest wallets and becomes the session's identity.
+   */
+  signInAsGuest(params?: SignInAsGuestParams): Promise<WalletActivationResult>;
+  /**
+   * Deletes the guest key and the guest's wallet IDs from this device, signing out a guest
+   * session. A guest that was not upgraded loses its wallets for good.
+   */
+  deleteGuestAccount(): Promise<void>;
   /** The identities linked to the active wallet. */
   listAccounts(): Promise<LinkedAccount[]>;
   /**

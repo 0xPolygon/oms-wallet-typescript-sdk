@@ -1086,6 +1086,37 @@ identity from signing in to the wallet again, but a sign-in of it already under 
 until it ends: to cut it off, unlink first, then revoke each `listAccess()` entry whose `identity`
 is the unlinked one.
 
+### Guest Mode
+
+A guest signs in with a key kept on this device, without an email or provider account. The project
+needs device sign-in enabled. The first sign-in creates the guest wallet; later sign-ins with the
+same key reach it again, also after sign-out. One guest wallet per wallet type.
+
+```typescript
+const { wallet } = await omsWallet.wallet.signInAsGuest()
+omsWallet.wallet.session?.auth // { type: 'guest', email: undefined }
+```
+
+The session renews itself with the guest key when its credential ends. Losing the key (clearing
+browser data, another browser or device) loses a guest wallet that was not upgraded.
+
+To keep the wallet, link an account with `startEmailLink`/`completeEmailLink`, `linkOidcIdToken`
+or `startOidcRedirectLink`/`completeOidcRedirectLink`. For a guest the link adds the account to
+every guest wallet, replaces the guest on them, and switches the session to that account:
+`session.auth` becomes its email, OIDC or X sign-in, and the user signs in with it from then on. A
+guest cannot unlink accounts and cannot use extensions that sign reserved messages, such as private
+balances.
+
+`deleteGuestAccount()` signs a guest out and deletes the guest key and the guest's wallet IDs from
+this device. After an upgrade it only deletes what is left of the guest. With a custom
+`credentialSigner`, pass `guestCredentialSigner` too: a second signer whose key sign-in and
+sign-out leave alone.
+
+`signInAsGuest` fails with `OMS_GUEST_WALLET_UNREACHABLE` when the key no longer reaches the guest
+wallet stored for that type, for example after the guest was upgraded in another tab. It never
+creates a replacement wallet: the user signs in with the linked account, or calls
+`deleteGuestAccount` to start over as a new guest.
+
 ### Manage Access
 
 `listAccess` returns a discriminated `AccessGrant` union. Narrow on `type` before using remote-only

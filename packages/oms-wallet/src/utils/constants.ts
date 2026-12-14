@@ -1,5 +1,6 @@
 export const Constants = {
   sessionStorageKey: 'omsWallet_session',
+  guestStorageKey: 'omsWallet_guest',
   redirectAuthStorageKey: 'omsWallet_oidc_redirect_auth'
 } as const;
 
@@ -14,8 +15,12 @@ export function sessionStorageKeys(projectId: string, walletApiUrl: string) {
     scope,
     session: `${Constants.sessionStorageKey}:${scope}`,
     redirectAuth: `${Constants.redirectAuthStorageKey}:${scope}`,
+    /** The guest's wallet IDs; the guest key itself is the signer's. */
+    guest: `${Constants.guestStorageKey}:${scope}`,
     /** The IndexedDB record of the default WebCrypto signing key. */
-    webCryptoCredential: `webcrypto-p256:${scope}`
+    webCryptoCredential: `webcrypto-p256:${scope}`,
+    /** The IndexedDB record of the default guest key, which sign-in and sign-out leave alone. */
+    webCryptoGuestCredential: `webcrypto-p256-guest:${scope}`
   };
 }
 

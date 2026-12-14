@@ -28,6 +28,11 @@ export interface OMSWalletParams {
   redirectAuthStorage?: StorageManager;
   credentialSigner?: CredentialSigner;
   /**
+   * The guest key's signer, kept apart from `credentialSigner`'s key: sign-in and sign-out leave
+   * it alone. Needed for `signInAsGuest` with a custom `credentialSigner`.
+   */
+  guestCredentialSigner?: CredentialSigner;
+  /**
    * Defaults to `pinned`. `council` and `both` never fall back to `pinned`, and the constructor
    * rejects them in an environment whose shipped trusted third parties are fewer than its threshold,
    * which today is every environment.
@@ -125,13 +130,15 @@ export class OMSWallet {
       if (
         shared.signer === undefined ||
         shared.signer !== signerIdentity ||
+        shared.guestSigner !== params.guestCredentialSigner ||
         shared.redirectAuthStorage !== redirectAuthStorageIdentity ||
         (shared.attestationPolicy ?? 'pinned') !== attestationPolicy
       ) {
         throw new OMSWalletValidationError({
           message:
             'This storage already holds the wallet session of another OMSWallet for this project, ' +
-            'with a different credentialSigner, redirectAuthStorage or attestationPolicy. Pass the ' +
+            'with a different credentialSigner, guestCredentialSigner, redirectAuthStorage or ' +
+            'attestationPolicy. Pass the ' +
             'same ones to use that wallet, or a separate storage for a separate session.'
         });
       }
@@ -150,6 +157,7 @@ export class OMSWallet {
       storage: params.storage ?? createDefaultStorage(),
       redirectAuthStorage: params.redirectAuthStorage,
       credentialSigner: params.credentialSigner,
+      guestCredentialSigner: params.guestCredentialSigner,
       trustedPcr0s: parsedKey.trustedPcr0s,
       endorsement: {
         policy: attestationPolicy,
@@ -170,6 +178,7 @@ export class OMSWallet {
         wallet,
         indexer,
         signer: signerIdentity,
+        guestSigner: params.guestCredentialSigner,
         redirectAuthStorage: redirectAuthStorageIdentity,
         attestationPolicy
       });
@@ -215,6 +224,8 @@ interface SharedClients {
   indexer: IndexerClientImpl;
   /** Undefined for a default signer that holds its key only in memory: no other instance has it. */
   signer: object | undefined;
+  /** Absent on clients an earlier copy of this SDK registered, which had no guest key. */
+  guestSigner?: object;
   redirectAuthStorage: object;
   /** Absent on clients an earlier copy of this SDK registered, which only knew `pinned`. */
   attestationPolicy?: OMSWalletAttestationPolicy;

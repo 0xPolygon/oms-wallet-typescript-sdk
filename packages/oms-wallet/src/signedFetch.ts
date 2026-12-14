@@ -247,7 +247,7 @@ interface WebLocks {
 }
 
 /** Runs `run` holding the Web Lock `name`, or just runs it where Web Locks are unavailable. */
-async function withWebLock<T>(
+export async function withWebLock<T>(
   name: string,
   signal: AbortSignal | undefined,
   run: () => Promise<T>

@@ -18,6 +18,8 @@ export const WalletOperation = {
   getWalletImportRecipientKey: 'wallet.getWalletImportRecipientKey',
   importEncryptedWallet: 'wallet.importEncryptedWallet',
   getIdToken: 'wallet.getIdToken',
+  signInAsGuest: 'wallet.signInAsGuest',
+  deleteGuestAccount: 'wallet.deleteGuestAccount',
   listAccounts: 'wallet.listAccounts',
   startEmailLink: 'wallet.startEmailLink',
   completeEmailLink: 'wallet.completeEmailLink',

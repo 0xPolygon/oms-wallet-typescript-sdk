@@ -102,6 +102,7 @@ export type {
   IsValidTronMessageSignatureParams,
   IsValidTronTypedDataSignatureParams,
   OMSWalletEmailSessionAuth,
+  OMSWalletGuestSessionAuth,
   OMSWalletOAuth2SessionAuth,
   OMSWalletOidcSessionAuth,
   OMSWalletOidcSessionAuthFlow,
@@ -129,7 +130,8 @@ export type {
   WalletActivationResult,
   WalletImportRecipientKey,
   WalletSelectionBehavior,
-  WalletClient
+  WalletClient,
+  SignInAsGuestParams
 } from './wallet.js';
 export type {
   BalancesResult,
