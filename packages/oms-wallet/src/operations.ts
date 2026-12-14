@@ -60,6 +60,7 @@ export type IndexerOperation = (typeof IndexerOperation)[keyof typeof IndexerOpe
 export const RemoteAccessOperation = {
   registerCredential: 'remoteAccess.registerCredential',
   prepareTransaction: 'remoteAccess.prepareTransaction',
+  signTypedData: 'remoteAccess.signTypedData',
   executeTransaction: 'remoteAccess.executeTransaction',
   getTransactionStatus: 'remoteAccess.getTransactionStatus',
   revokeCredential: 'remoteAccess.revokeCredential',

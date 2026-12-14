@@ -77,6 +77,7 @@ export type {
   ListRemoteAccessSessionsParams,
   PreparedRemoteTransaction,
   PrepareRemoteTransactionParams,
+  SignRemoteTypedDataParams,
   RegisteredRemoteCredential,
   RegisterRemoteCredentialParams,
   RemoteAccessSessionPage,

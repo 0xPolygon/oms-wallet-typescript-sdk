@@ -174,6 +174,7 @@ import {
 import { sessionStorageKeys } from '../utils/constants.js';
 import { executeWithResends } from '../utils/executeResend.js';
 import { invalidResponseError } from '../utils/invalidResponse.js';
+import { normalizeJsonBigInts } from '../utils/jsonBigInts.js';
 import { oidcIdTokenExpiresAtEpochSeconds, oidcIdTokenHandleHash } from '../utils/oidcIdToken.js';
 import {
   buildOidcAuthorizationUrl,
@@ -4409,14 +4410,6 @@ function requireTronMaxBurnFits(prepared: PrepareResponse, maxBurn: bigint | und
       `WaaS quoted a worst-case burn of ${quoted} sun, above the maxBurn cap of ${maxBurn}; nothing was sent`
     );
   }
-}
-
-function normalizeJsonBigInts<T>(value: T): T {
-  return JSON.parse(
-    JSON.stringify(value, (_key, nestedValue) => {
-      return typeof nestedValue === 'bigint' ? nestedValue.toString() : nestedValue;
-    })
-  ) as T;
 }
 
 /** After WaaS answers GetCredential with WebrpcBadRoute, how long until it is asked again. */

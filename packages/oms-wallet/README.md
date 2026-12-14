@@ -1096,6 +1096,22 @@ A wallet can have up to 100 active remote sessions by default. Beyond that, `aut
 fails with `OMSWalletRequestError` (`OMS_REQUEST_FAILED`, status 409, `upstreamError.code` `'7208'`,
 not retryable); revoke an existing session with `revokeAccess` and authorize again.
 
+Grant kinds:
+
+- `nativeTransfer`: native value up to `limit` in total, to the `to` recipients (one address or a
+  list), or to anyone when `to` is omitted.
+- `erc20Transfer`: `transfer` calls on `token` up to `limit`, per call or, with `cumulative`, in
+  total.
+- `contractCall`: calls to `to` with the method `signature` pins, such as
+  `transfer(address to,uint256 amount)`, whose `params` meet each constraint (`equal`, `notEqual`,
+  `gte`, `lte`; `cumulative` sums a `uintN` parameter over the session).
+- `typedDataSign`: EIP-712 signatures for the pinned `domain`, `types` and `primaryType`, whose
+  message `fields` meet each constraint, up to `maxUses` in all and, with `window`, up to
+  `window.maxUses` per window of `window.duration` seconds from `window.start`.
+
+A grant kind this SDK version does not know is read back as `{ kind: 'unknown', wireKind }`;
+`authorizeRemoteAccess` refuses it.
+
 A backend uses `RemoteAccessClient` with its own persistent credential signer. Registration returns
 the WaaS credential ID that the owner authorizes; it is distinct from the signer's public address.
 The backend must store the owner's returned `walletId` and `sessionId` out of band.
@@ -1155,6 +1171,14 @@ await remoteAccess.executeTransaction({
 })
 
 const status = await remoteAccess.getTransactionStatus({ txnId: prepared.txnId })
+
+// Under a typedDataSign grant: every signature counts against the grant's uses.
+const signature = await remoteAccess.signTypedData({
+  walletId,
+  sessionId,
+  network: Networks.amoy,
+  typedData,
+})
 ```
 
 The signer must allocate strictly increasing nonces across concurrent backend instances. A

@@ -12,7 +12,8 @@ import type {
   RegisteredRemoteCredential,
   RegisterRemoteCredentialParams,
   RemoteAccessSessionPage,
-  RevokeRemoteCredentialParams
+  RevokeRemoteCredentialParams,
+  SignRemoteTypedDataParams
 } from '../types/remoteAccess.js';
 import type { TransactionStatusResponse } from '../types/waas.js';
 
@@ -28,6 +29,7 @@ import {
   fromGeneratedSmartSessionGrantUsages
 } from '../utils/accessGrant.js';
 import { executeWithResends } from '../utils/executeResend.js';
+import { normalizeJsonBigInts } from '../utils/jsonBigInts.js';
 import {
   fromGeneratedFeeOption,
   fromGeneratedTransactionStatus,
@@ -106,6 +108,23 @@ export class RemoteAccessClient {
         sponsored: response.sponsored,
         expiresAt: response.expiresAt
       };
+    });
+  }
+
+  /**
+   * Signs EIP-712 typed data for the wallet under a session whose `typedDataSign` grant allows it.
+   * Each signature counts against the grant's `maxUses` and window, even if it is never used.
+   */
+  async signTypedData(params: SignRemoteTypedDataParams): Promise<string> {
+    return this.#run(RemoteAccessOperation.signTypedData, async () => {
+      this.#requireSession(params.walletId, params.sessionId);
+      const response = await this.#client.signTypedData({
+        network: params.network.id.toString(),
+        walletId: params.walletId,
+        sessionId: params.sessionId,
+        typedData: normalizeJsonBigInts(params.typedData)
+      });
+      return response.signature;
     });
   }
 

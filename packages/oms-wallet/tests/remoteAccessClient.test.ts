@@ -256,6 +256,64 @@ describe('RemoteAccessClient', () => {
     expect(feeOptionSelection(prepared.feeOptions[0], 0)).toEqual({ token: 'usdc', index: 0 });
   });
 
+  it('signs typed data under a session, sending it again after a reservation conflict', async () => {
+    const requests: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        requests.push({ url: input.toString(), body: JSON.parse(init?.body as string) });
+        return requests.length === 1
+          ? waasErrorResponse('PreconditionFailed')
+          : jsonResponse({ signature: `0x${'44'.repeat(65)}` });
+      })
+    );
+    const typedData = {
+      domain: { name: 'Orders', chainId: 137n },
+      types: { Order: [{ name: 'amount', type: 'uint256' }] },
+      primaryType: 'Order',
+      message: { amount: 5n }
+    };
+
+    await expect(
+      createClient().signTypedData({
+        walletId: 'wallet-1',
+        sessionId: 'session-1',
+        network: Networks.polygon,
+        typedData
+      })
+    ).resolves.toBe(`0x${'44'.repeat(65)}`);
+    expect(requests).toHaveLength(2);
+    expect(requests[1].url).toContain('/SignTypedData');
+    expect(requests[1].body).toEqual({
+      network: '137',
+      walletId: 'wallet-1',
+      sessionId: 'session-1',
+      typedData: {
+        domain: { name: 'Orders', chainId: '137' },
+        types: { Order: [{ name: 'amount', type: 'uint256' }] },
+        primaryType: 'Order',
+        message: { amount: '5' }
+      }
+    });
+  });
+
+  it('requires a session to sign typed data', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(
+      createClient().signTypedData({
+        walletId: 'wallet-1',
+        sessionId: ' ',
+        network: Networks.polygon,
+        typedData: {}
+      })
+    ).rejects.toMatchObject({
+      code: 'OMS_VALIDATION_ERROR',
+      operation: 'remoteAccess.signTypedData'
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('revokes a registered credential by its WaaS credential id', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       expect(input.toString()).toContain('/RevokeCredential');
