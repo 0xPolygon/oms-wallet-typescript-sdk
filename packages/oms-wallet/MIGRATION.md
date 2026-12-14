@@ -3,6 +3,66 @@
 This document records breaking changes and the steps to migrate between published
 versions of `@polygonlabs/oms-wallet`.
 
+## 0.6.0
+
+### Requires WaaS v1.3.0
+
+The SDK trusts only the WaaS v1.3.0 enclave measurements (PCR0) for Production and Staging, and
+sign-in and wallet import require `Sequence/2` attestations, which earlier releases do not emit.
+Against an older WaaS release they fail with `OMS_ATTESTATION_VERIFICATION_FAILED`. Upgrade once
+v1.3.0 runs in the environment you use.
+
+### Session auth has `oauth2` and `guest` variants
+
+`OMSWalletSessionAuth` gains `{ type: 'oauth2', issuer, provider, providerLabel, email }` for X and
+other OAuth 2.0 providers, and `{ type: 'guest', email: undefined }` for guest sessions. Exhaustive
+`switch` statements on `auth.type` need the new cases, and `provider`, `providerLabel` and `issuer`
+are only on `oidc` and `oauth2`:
+
+```typescript
+// Before
+const label = auth.type === 'email' ? auth.email : auth.providerLabel
+
+// After
+const label =
+  auth.type === 'email'
+    ? auth.email
+    : auth.type === 'guest'
+      ? 'Guest'
+      : auth.providerLabel
+```
+
+### Smart session grants
+
+- A `nativeTransfer` grant's `to` is optional and may be a list of recipients that share one native
+  budget; omitted, the session may send to any recipient. `authorizeRemoteAccess` still accepts a
+  single address, but grants read back from `listAccess`, `getRemoteAccessSession` and usage reads
+  carry `to` as a list or leave it out.
+- `SmartSessionGrant` gains the `contractCall` and `typedDataSign` kinds, and grants of a kind this
+  SDK version does not know are read as `{ kind: 'unknown', wireKind }` instead of failing the whole
+  read. Narrow on `kind` before reading `limit`, `token` or `to`. An `unknown` grant cannot be passed
+  to `authorizeRemoteAccess`.
+
+### Wallet creation is not resent on `PreconditionFailed`
+
+`createWallet`, `claimWallet` and wallet import are no longer resent when WaaS answers
+`PreconditionFailed` (7206), because WaaS may already have stored the wallet. They fail with the new
+`OMS_WALLET_OUTCOME_UNCONFIRMED`; call `listWallets` before trying again. A 7206 on any other request
+that remains after the SDK's resends is now `retryable: true`.
+
+### Guard errors
+
+On wallets co-signed by a WaaS guard, preparing, signing and Execute can fail with the new
+`OMS_GUARD_REJECTED` (7315) or `OMS_GUARD_UNAVAILABLE` (7316, retryable). A first Execute refused by
+the guard is final and carries no `txnId`; before, `GuardUnavailable` was resent and reported as
+`OMS_TRANSACTION_EXECUTION_UNCONFIRMED`.
+
+### Wallet import seals with X-Wing
+
+`importWallet` seals the private key with HPKE X-Wing (ML-KEM-768 with X25519) and fails rather than
+falling back if WaaS refuses that suite. Code that calls `getWalletImportRecipientKey` and
+`importEncryptedWallet` itself passes its own `cipherSuite` and is unchanged.
+
 ## 0.4.0
 
 ### Active wallet replaces `walletAddress`

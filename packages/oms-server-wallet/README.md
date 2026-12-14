@@ -27,7 +27,7 @@ Both modes have the same wallet API: transfers, contract calls, signing, waits, 
 npm install @polygonlabs/oms-server-wallet-sdk@0.3.0
 ```
 
-Moving from 0.2.0? See [MIGRATION.md](./MIGRATION.md).
+Moving from 0.2.0 or 0.3.0? See [MIGRATION.md](./MIGRATION.md).
 
 ## API keys
 
@@ -142,7 +142,7 @@ const wallet = wallets.forSubject(authenticatedUserId);
 
 Every WaaS response is verified against AWS Nitro attestation (root certificate, COSE signature, PCR0 allowlist, freshness, nonce, and request/response body binding). There is no skip-attestation switch.
 
-Sign-in responses (`CommitVerifier`, `CompleteAuth`) must carry a `Sequence/2` attestation, which also binds the request's signature header: WaaS ties the session to the credential that signed the request, so this proves the enclave answered this SDK's credential. Other responses accept `Sequence/1` or `Sequence/2`.
+Every WaaS response must carry a `Sequence/2` attestation, which also binds the request's signature header: WaaS ties the session to the credential that signed the request, so this proves the enclave answered this SDK's credential.
 
 - **Staging & production keys (`sk_live_*`, `sk_sdbx_*`, `sk_stg_*`)**: default to the SDK's stage-pinned PCR0 measurements. Passing `attestation: { trustedPcr0s }` **replaces** those defaults (empty or malformed lists fail closed). All-zero debug PCR0s are unconditionally rejected.
 - **Local & dev keys (`sk_dev_*`, `sk_local_*`)**: require explicit `attestation: { allowDebugEnclave: true }` to accept an all-zero debug enclave measurement, or explicit non-debug `trustedPcr0s`.
