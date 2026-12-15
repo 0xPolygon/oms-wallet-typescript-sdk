@@ -71,9 +71,10 @@ VITE_X_CLIENT_ID=...
 ```
 
 The **Development sandbox with X** environment then adds X to the sign-in and link buttons. X
-returns to the page the flow started on, which must be one of the X app's callback URLs: open the
-example at `http://127.0.0.1:8085/callback` (`pnpm --filter react-example exec vite --host 127.0.0.1
---port 8085`), the URL that app registers.
+returns to `<origin>/callback`, which must be one of the X app's callback URLs. The X app registers
+`http://127.0.0.1:8085/callback`, so serve the example there with
+`pnpm --filter react-example exec vite --host 127.0.0.1 --port 8085` and open
+`http://127.0.0.1:8085/`.
 
 Google redirect sign-in uses the SDK default Google client id. Apple redirect sign-in uses the SDK default Apple Services ID.
 

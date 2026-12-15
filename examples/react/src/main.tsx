@@ -97,11 +97,11 @@ function oidcProviderParams(provider: OidcRedirectProvider) {
     };
   }
   if (!X_CLIENT_ID) throw new Error('X sign-in is not configured for this environment.');
-  // X returns to this page, so its URL must be one of the X app's registered callback URLs.
+  // X redirects only to the X app's registered callback URL; the example handles the return on any path.
   return {
     provider: xOAuthProvider({
       clientId: X_CLIENT_ID,
-      providerRedirectUri: `${window.location.origin}${window.location.pathname}`
+      providerRedirectUri: `${window.location.origin}/callback`
     })
   };
 }
