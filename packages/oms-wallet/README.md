@@ -942,8 +942,7 @@ Provider configs are the source of truth for OIDC scopes. If `scopes` is omitted
 
 ### Sign In with X
 
-X is an OAuth 2.0 provider without ID tokens, so WaaS reads the account from X's user endpoint
-(identity type `oauth2`). Use your own X app: register the redirect URI as its callback URL and
+X is an OAuth 2.0 provider without ID tokens (identity type `oauth2`). Use your own X app: register the redirect URI as its callback URL and
 configure the app's client ID and secret for the project. `xOAuthProvider` returns a custom
 provider config:
 
