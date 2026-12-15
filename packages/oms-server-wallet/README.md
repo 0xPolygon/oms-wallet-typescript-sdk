@@ -24,7 +24,7 @@ Both modes have the same wallet API: transfers, contract calls, signing, waits, 
 ## Installation
 
 ```sh
-npm install @polygonlabs/oms-server-wallet-sdk@0.3.0
+npm install @polygonlabs/oms-server-wallet-sdk@0.4.0
 ```
 
 Moving from 0.2.0 or 0.3.0? See [MIGRATION.md](./MIGRATION.md).
@@ -175,13 +175,13 @@ The request is a frozen copy of exactly what will be signed: the digest, the sub
 
 An operation's ID is the `idempotencyKey` you choose (`getOperation(idempotencyKey)`). Keys are 8–100 letters, digits, `_` or `-`. Retrying the same step with the same key and input is safe: `prepare*` returns the stored operation, and `execute` with the same `reviewId` returns its current state instead of submitting again.
 
-Quotes are short-lived. Measured on WaaS v1.2.0:
+Quotes are short-lived. WaaS v1.3.0 sets these lifetimes:
 
 | Chain | Quote lifetime |
 | --- | --- |
-| EVM (Polygon, Amoy and other EVM networks) | about 15 minutes |
-| Tron | about 15 minutes |
-| Solana | about 60 seconds (the blockhash lifetime) |
+| EVM (Polygon, Amoy and other EVM networks) | 15 minutes |
+| Tron | 15 minutes |
+| Solana | 60 seconds (the blockhash lifetime) |
 
 Model one business payout as a series of **attempts**, each with its own key, for example `payout-123-a1`, `payout-123-a2`:
 
