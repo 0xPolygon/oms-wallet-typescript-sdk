@@ -49,7 +49,7 @@ source, so no prior `pnpm build` is needed.
 
 | Example | What it shows | Run | Typecheck / build |
 |---|---|---|---|
-| [`examples/react`](examples/react) ([live demo](https://0xpolygon.github.io/oms-wallet-typescript-sdk/react-example/)) | Email, Google, and Apple sign-in, signing, transactions, balances, wallet management, Privy wallet import, Solana, and Tron | `pnpm dev:example` | `pnpm build:example` |
+| [`examples/react`](examples/react) ([live demo](https://0xpolygon.github.io/oms-wallet-typescript-sdk/react-example/)) | Email, Google, and Apple sign-in, guest sign-in, Sign in with X (local dev server only), linked accounts, signing, transactions, balances, wallet management, Privy wallet import, Solana, and Tron | `pnpm dev:example` | `pnpm build:example` |
 | [`examples/wagmi`](examples/wagmi) ([live demo](https://0xpolygon.github.io/oms-wallet-typescript-sdk/wagmi-example/)) | The wagmi connector with the MetaMask connector and the Trails widget | `pnpm dev:wagmi-example` | `pnpm build:wagmi-example` |
 | [`examples/privacy`](examples/privacy) | Private send and recover with `@polygonlabs/oms-wallet-privacy` (mainnets, real funds) | `pnpm dev:privacy-example` | `pnpm build:privacy-example` |
 | [`examples/trails-actions`](examples/trails-actions) ([live demo](https://0xpolygon.github.io/oms-wallet-typescript-sdk/trails-actions-example/)) | Trails swap, Earn deposit, and Earn withdrawal flows | `pnpm dev:trails-actions-example` | `pnpm build:trails-actions-example` |

@@ -19,7 +19,8 @@ How testing works in this repo. `AGENTS.md` points here so agents know how to ve
 
 ## Unit tests
 
-- **Scope:** SDK behavior with stubbed/mocked network boundaries. Tests assert public wallet/indexer
+- **Scope:** SDK behavior against an in-memory WaaS (`tests/fixtures/fakeWaas.ts`) and other stubbed
+  network boundaries. Tests assert public wallet/indexer
   behavior, request payloads, error mapping, OIDC state handling, pagination, transaction status,
   and type-level API contracts — not internal implementation details.
 - **Location:** `tests/**/*.test.ts` (shared helpers live in `tests/fixtures/` and are not collected as tests)

@@ -96,7 +96,8 @@ Completed auth requests ask for the maximum session lifetime, 180 days, by defau
 
 ## Authentication Flow
 
-OMS supports email-based OTP, OIDC ID-token auth, and OIDC authorization-code redirect auth.
+OMS supports email-based OTP, OIDC ID-token auth, and OIDC authorization-code redirect auth. It
+also supports [Sign in with X](#sign-in-with-x) (OAuth 2.0) and [guest sessions](#guest-mode).
 
 ### Email OTP Auth
 
@@ -245,9 +246,9 @@ to present its own wallet picker after the token is verified.
 
 ### Session State
 
-Email and OIDC auth both persist the active wallet session in the configured SDK storage. The versioned session record is scoped to the publishable key project and API environment. A client rejects and clears a stored session when either scope differs. Browser storage defaults to `localStorage` when available; non-browser runtimes fall back to in-memory storage unless you provide a custom `StorageManager`. Browser signing defaults to a non-extractable WebCrypto P-256 credential using `ecdsa-p256-sha256`. Completed auth requests ask the wallet API for a 180-day session lifetime unless you pass a shorter one.
+Every sign-in method persists the active wallet session in the configured SDK storage. The versioned session record is scoped to the publishable key project and API environment. A client rejects and clears a stored session when either scope differs. Browser storage defaults to `localStorage` when available; non-browser runtimes fall back to in-memory storage unless you provide a custom `StorageManager`. Browser signing defaults to a non-extractable WebCrypto P-256 credential using `ecdsa-p256-sha256`. Completed auth requests ask the wallet API for a 180-day session lifetime unless you pass a shorter one.
 
-Pass `sessionLifetimeSeconds` to `startEmailAuth`, `signInWithOidcIdToken`, `startOidcRedirectAuth`, `completeOidcRedirectAuth`, or `signInWithOidcRedirect` to request a different session lifetime. Values must be integer seconds from `1` through `15552000` (180 days), exported as `MAX_SESSION_LIFETIME_SECONDS`; the default, also 180 days, is exported as `DEFAULT_SESSION_LIFETIME_SECONDS`. The wallet API also ends a session after 10 days without use. On wallet API versions without sliding expiry, the requested lifetime is clamped to the server maximum (30 days) and there is no idle timeout, so the 180-day default gives a fixed 30-day session there. For OIDC redirects, values passed at start are stored with the pending redirect state and used on callback completion unless completion overrides them.
+Pass `sessionLifetimeSeconds` to `startEmailAuth`, `signInWithOidcIdToken`, `startOidcRedirectAuth`, `completeOidcRedirectAuth`, or `signInWithOidcRedirect` to request a different session lifetime. Values must be integer seconds from `1` through `15552000` (180 days), exported as `MAX_SESSION_LIFETIME_SECONDS`; the default, also 180 days, is exported as `DEFAULT_SESSION_LIFETIME_SECONDS`. The wallet API also ends a session after 10 days without use. For OIDC redirects, values passed at start are stored with the pending redirect state and used on callback completion unless completion overrides them.
 
 Use `omsWallet.wallet.activeWallet` for the active wallet. It has the same shape as the entries `listWallets()` returns and is `undefined` when signed out. Narrow on `type` to get the address type for that wallet family; Ethereum addresses are typed as viem `Address`. Use `omsWallet.wallet.session` for credential expiry and structured auth metadata. It is defined exactly when `activeWallet` is.
 
@@ -265,11 +266,14 @@ if (!activeWallet) {
 
 const session = omsWallet.wallet.session
 const accountEmail = session?.auth.email
-const authLabel = session?.auth.type === 'oidc'
-  ? session.auth.providerLabel ?? session.auth.provider ?? session.auth.issuer
-  : session?.auth.type === 'email'
-    ? 'Email'
-    : 'Unknown'
+const authLabel =
+  session?.auth.type === 'oidc' || session?.auth.type === 'oauth2'
+    ? session.auth.providerLabel ?? session.auth.provider ?? session.auth.issuer
+    : session?.auth.type === 'email'
+      ? 'Email'
+      : session?.auth.type === 'guest'
+        ? 'Guest'
+        : 'Signed out'
 ```
 
 `activeWallet` and `session` return frozen objects, and the same object until the value changes, so you can compare reads by reference.
@@ -334,7 +338,7 @@ Tabs of one origin share the session: a sign-in, wallet switch, or sign-out in o
 in the others, which receive the matching change. A session that ended on its own in another tab is
 noticed when the tab is shown or at its next wallet call.
 
-When the local expiry has passed and the wallet API confirms the session ended (or does not support extending it), the SDK makes the session inactive before protected wallet operations and throws `OMSWalletSessionError` with code `OMS_SESSION_EXPIRED`. The same happens when the wallet API reports that the session credential no longer exists or has expired, or, when the SDK checks the expiry, that the credential was revoked. It keeps the expired session metadata in storage until the app starts a new auth flow or calls `signOut()`, so the `expired` change is replayed after a page refresh.
+When the local expiry has passed and the wallet API confirms the session ended, the SDK makes the session inactive before protected wallet operations and throws `OMSWalletSessionError` with code `OMS_SESSION_EXPIRED`. The same happens when the wallet API reports that the session credential no longer exists or has expired, or, when the SDK checks the expiry, that the credential was revoked. It keeps the expired session metadata in storage until the app starts a new auth flow or calls `signOut()`, so the `expired` change is replayed after a page refresh.
 
 To end the session, call:
 
@@ -1286,7 +1290,7 @@ Runnable examples live in the
 
 | Example | What it shows | Live demo |
 |---|---|---|
-| [`react`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/react) | Email, Google, and Apple sign-in, signing, transactions, balances, wallet management, Privy wallet import, Solana, and Tron | [Live demo](https://0xpolygon.github.io/oms-wallet-typescript-sdk/react-example/) |
+| [`react`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/react) | Email, Google, and Apple sign-in, guest sign-in, Sign in with X (local dev server only), linked accounts, signing, transactions, balances, wallet management, Privy wallet import, Solana, and Tron | [Live demo](https://0xpolygon.github.io/oms-wallet-typescript-sdk/react-example/) |
 | [`wagmi`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/wagmi) | The wagmi connector with the MetaMask connector and the Trails widget | [Live demo](https://0xpolygon.github.io/oms-wallet-typescript-sdk/wagmi-example/) |
 | [`trails-actions`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/trails-actions) | Trails swap, Earn deposit, and Earn withdrawal flows | [Live demo](https://0xpolygon.github.io/oms-wallet-typescript-sdk/trails-actions-example/) |
 | [`custom-google-redirect`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/custom-google-redirect) | Google as a custom OIDC provider with a localhost redirect URI | Local only |
@@ -1310,12 +1314,12 @@ import { OMSWallet } from '@polygonlabs/oms-wallet'
 import { privacy } from '@polygonlabs/oms-wallet-privacy'
 
 const oms = new OMSWallet({ publishableKey }).extend(privacy())
-await oms.privacy.getBalances()
+await oms.privacy.getRecoverableBalances()
 ```
 
 An extension is a function `(oms, context) => members`. `context.signReservedMessage` signs messages
 that start with `OMS Wallet reserved message:`, which `signMessage` refuses. It is available to any
-code that calls `extend`, so it keeps those signatures from code that can only ask the wallet to
+code that calls `extend`, and is refused in a guest session, so it keeps those signatures from code that can only ask the wallet to
 sign, such as a connected dApp, not from the app itself.
 
 ## Private send

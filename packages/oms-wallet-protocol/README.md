@@ -48,8 +48,8 @@ the threshold is never worked out from the number of keys.
 
 | Stage | Trusted third parties | Threshold | Release named by the header |
 | --- | --- | --- | --- |
-| Production | three | 2 | `vMAJOR.MINOR.PATCH` |
-| Staging | one | 1 | `vMAJOR.MINOR.PATCH+next` |
+| Production | none yet (three planned) | 2 | `vMAJOR.MINOR.PATCH` |
+| Staging | none yet (one planned) | 1 | `vMAJOR.MINOR.PATCH+next` |
 | Development, local | no endorsement config | | |
 
 The release suffix is part of the signed message, so neither Production nor Staging accepts the
@@ -66,5 +66,6 @@ accept and reject alike.
 | `Sequence/1` | `base64(SHA-256(METHOD + " " + PATH + "\n" + reqBody + "\n" + resBody))` |
 | `Sequence/2` | `base64(SHA-256(METHOD + " " + PATH + "\n" + OMS-Wallet-Signature + "\n" + reqBody + "\n" + resBody))` |
 
-The verifier accepts both and rejects any other version. Drop `Sequence/1` once WaaS emits
-`Sequence/2` in every environment and the pre-v2 enclave measurements are retired.
+The verifier accepts both and rejects any other version. Callers can require a minimum with
+`minimumVersion`; `@polygonlabs/oms-wallet` and `@polygonlabs/oms-server-wallet` pass
+`minimumVersion: 2`, so they reject `Sequence/1`.

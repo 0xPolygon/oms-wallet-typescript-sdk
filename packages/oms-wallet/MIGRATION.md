@@ -50,6 +50,17 @@ const label =
 `OMS_WALLET_OUTCOME_UNCONFIRMED`; call `listWallets` before trying again. A 7206 on any other request
 that remains after the SDK's resends is now `retryable: true`.
 
+### New `WalletClient` methods and error codes
+
+`WalletClient` gains `signInAsGuest`, `deleteGuestAccount`, `listAccounts`, `startEmailLink`,
+`completeEmailLink`, `linkOidcIdToken`, `startOidcRedirectLink`, `completeOidcRedirectLink` and
+`unlinkAccount`, so objects that implement it (for example typed test doubles) need them.
+`OMSWalletErrorCode` gains `OMS_STEP_UP_REQUIRED`, `OMS_GUEST_WALLET_UNREACHABLE`,
+`OMS_WALLET_OUTCOME_UNCONFIRMED`, `OMS_GUARD_REJECTED` and `OMS_GUARD_UNAVAILABLE`; exhaustive
+`switch` statements on `code` need the new cases. In a guest session, `revokeAccess` without a
+`sessionId` throws `OMSWalletValidationError`, because it would remove the only access to the guest
+wallet.
+
 ### Guard errors
 
 On wallets co-signed by a WaaS guard, preparing, signing and Execute can fail with the new

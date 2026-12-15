@@ -1447,7 +1447,6 @@ export class WalletClientImpl implements WalletClient {
     return { pending, code: callback.code };
   }
 
-  /** The identities linked to the active wallet. */
   async signInAsGuest(params: SignInAsGuestParams = {}): Promise<WalletActivationResult> {
     return this.runOperation(WalletOperation.signInAsGuest, async () => {
       const operation = WalletOperation.signInAsGuest;
@@ -1516,6 +1515,7 @@ export class WalletClientImpl implements WalletClient {
     });
   }
 
+  /** The identities linked to the active wallet. */
   async listAccounts(): Promise<LinkedAccount[]> {
     return this.runOperation(WalletOperation.listAccounts, async () => {
       await this.requireActiveSession(WalletOperation.listAccounts);
