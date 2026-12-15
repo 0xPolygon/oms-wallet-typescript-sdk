@@ -38,6 +38,14 @@ Its source and deployment instructions are in `examples/helpers/privy-import-wor
 
 The deployed example is available at `https://0xpolygon.github.io/oms-wallet-typescript-sdk/react-example/`.
 
+## Linked accounts
+
+The **Linked accounts** panel lists the identities that can sign in to the active wallet and marks
+the signed-in one. It links another email (a one-time code) or a Google account (a redirect back to
+this page), and unlinks any identity other than the signed-in one. A guest that links an email or
+Google account keeps its wallet and is then signed in as that account. Linking needs a sign-in less
+than 10 minutes old; the panel says so when WaaS asks for a fresh one.
+
 When the active wallet is a Solana wallet, the example shows a Solana operations panel
 (`src/SolanaExample.tsx`) that signs and verifies a message, reads the SOL and USDC balances, and
 sends SOL or SPL transfers with fee-option selection. The panel defaults to Solana Devnet and can
