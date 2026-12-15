@@ -1197,8 +1197,8 @@ Grant kinds:
 
 - `nativeTransfer`: native value up to `limit` in total, to the `to` recipients (one address or a
   list), or to anyone when `to` is omitted.
-- `erc20Transfer`: `transfer` calls on `token` up to `limit`, per call or, with `cumulative`, in
-  total.
+- `erc20Transfer`: `transfer` calls on `token` up to `limit` in total over the session; pass
+  `cumulative: false` to apply `limit` to each call instead.
 - `contractCall`: calls to `to` with the method `signature` pins, such as
   `transfer(address to,uint256 amount)`, whose `params` meet each constraint (`equal`, `notEqual`,
   `gte`, `lte`; `cumulative` sums a `uintN` parameter over the session).
