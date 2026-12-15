@@ -977,7 +977,10 @@ function App() {
               </div>
               <div>
                 <span>Account</span>
-                <strong>{session?.auth.email ?? 'Unknown'}</strong>
+                <strong>
+                  {session?.auth.email ??
+                    (session?.auth.type === 'guest' ? 'Guest (this device)' : '—')}
+                </strong>
               </div>
               <div>
                 <span>Expires</span>
