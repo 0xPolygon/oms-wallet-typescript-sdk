@@ -61,6 +61,20 @@ is native-mode only, and transactions are often sponsored by the account's daily
 The Amoy-only "ERC20 example" panel includes a WalletKit Dollar example using
 the demo WKUSD contract deployed on Polygon Amoy.
 
+Sign in with X is offered only on a local dev server, because X bills per active user. Put the
+X-enabled project's publishable key and the X app's client ID in `examples/react/.env.local`, which
+git ignores:
+
+```bash
+VITE_X_PUBLISHABLE_KEY=pk_dev_sdbx_...
+VITE_X_CLIENT_ID=...
+```
+
+The **Development sandbox with X** environment then adds X to the sign-in and link buttons. X
+returns to the page the flow started on, which must be one of the X app's callback URLs: open the
+example at `http://127.0.0.1:8085/callback` (`pnpm --filter react-example exec vite --host 127.0.0.1
+--port 8085`), the URL that app registers.
+
 Google redirect sign-in uses the SDK default Google client id. Apple redirect sign-in uses the SDK default Apple Services ID.
 
 Build it from the repository root:

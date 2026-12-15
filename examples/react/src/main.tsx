@@ -6,6 +6,7 @@ import {
   WalletType,
   WalletImportCipherSuite,
   OmsRelayOidcProviders,
+  xOAuthProvider,
   type FeeOptionSelection,
   type FeeOptionWithBalance,
   type AccessGrant,
@@ -43,6 +44,7 @@ import { useSessionPreferences } from '../../shared/use-session-preferences';
 import {
   DEMO_ENVIRONMENTS,
   SELECTED_DEMO_ENVIRONMENT,
+  X_CLIENT_ID,
   selectDemoEnvironment,
   type DemoEnvironmentId
 } from './config';
@@ -83,6 +85,26 @@ const INITIAL_PRIVY_IMPORT_PROGRESS: PrivyImportProgress = {
   import: 'pending'
 };
 const supportedNetworks = Object.values(Networks);
+const oidcProviders: OidcRedirectProvider[] = X_CLIENT_ID
+  ? ['google', 'apple', 'x']
+  : ['google', 'apple'];
+
+// One object per provider kind: the SDK's params type pairs each kind with its own options.
+function oidcProviderParams(provider: OidcRedirectProvider) {
+  if (provider !== 'x') {
+    return {
+      provider: provider === 'google' ? OmsRelayOidcProviders.google : OmsRelayOidcProviders.apple
+    };
+  }
+  if (!X_CLIENT_ID) throw new Error('X sign-in is not configured for this environment.');
+  // X returns to this page, so its URL must be one of the X app's registered callback URLs.
+  return {
+    provider: xOAuthProvider({
+      clientId: X_CLIENT_ID,
+      providerRedirectUri: `${window.location.origin}${window.location.pathname}`
+    })
+  };
+}
 
 function App() {
   const [step, setStep] = useState<Step>('email');
@@ -300,8 +322,7 @@ function App() {
       saveSessionPreferences();
       setPendingWalletSelection(null);
       await omsWallet.wallet.signInWithOidcRedirect({
-        provider:
-          provider === 'google' ? OmsRelayOidcProviders.google : OmsRelayOidcProviders.apple,
+        ...oidcProviderParams(provider),
         walletSelection,
         sessionLifetimeSeconds
       });
@@ -744,9 +765,9 @@ function App() {
 
   async function startOidcRedirectLink(provider: OidcRedirectProvider) {
     await runAccounts(`Redirecting to ${formatOidcProvider(provider)}...`, async () => {
-      const { authorizationUrl } = await omsWallet.wallet.startOidcRedirectLink({
-        provider: provider === 'google' ? OmsRelayOidcProviders.google : OmsRelayOidcProviders.apple
-      });
+      const { authorizationUrl } = await omsWallet.wallet.startOidcRedirectLink(
+        oidcProviderParams(provider)
+      );
       window.location.assign(authorizationUrl);
     });
   }
@@ -895,7 +916,7 @@ function App() {
           <div className="stack">
             <h2 className="section-title">Login Options</h2>
             <OidcButtons
-              providers={['google', 'apple']}
+              providers={oidcProviders}
               disabled={isBusy}
               status={redirectStatus}
               onStart={(provider) => void startOidcRedirect(provider)}
@@ -1371,13 +1392,16 @@ function App() {
                   <button type="button" onClick={loadAccounts} disabled={isBusy}>
                     Show linked accounts
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void startOidcRedirectLink('google')}
-                    disabled={isBusy}
-                  >
-                    Link Google
-                  </button>
+                  {oidcProviders.map((provider) => (
+                    <button
+                      key={provider}
+                      type="button"
+                      onClick={() => void startOidcRedirectLink(provider)}
+                      disabled={isBusy}
+                    >
+                      Link {formatOidcProvider(provider)}
+                    </button>
+                  ))}
                 </div>
 
                 {linkedAccounts.length > 0 && (
