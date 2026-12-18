@@ -135,6 +135,7 @@ import {
 } from '../credentialSigner.js';
 import {
   isCredentialEndedError,
+  isOMSWalletError,
   isUnauthorizedError,
   OMSWalletResponseError,
   OMSWalletSessionError,
@@ -156,7 +157,7 @@ import {
   KeyFormat as GeneratedKeyFormat,
   TransportPurpose as GeneratedTransportPurpose
 } from '../generated/waas.gen.js';
-import { isCredentialGoneCode } from '../internal/protocol/waasErrors.js';
+import { isCredentialGoneCode, isWalletNotFoundCode } from '../internal/protocol/waasErrors.js';
 import { TronNetworks } from '../networks.js';
 import { isOmsRelayOidcProvider, resolveOidcProviderConfig } from '../oidc.js';
 import { WalletOperation } from '../operations.js';
@@ -1464,6 +1465,8 @@ export class WalletClientImpl implements WalletClient {
         if (storedWalletId) {
           // Never a new wallet in its place: the guest's funds are in this one.
           wallet = await this.requestUseWallet(storedWalletId).catch((error: unknown) => {
+            // Any other failure says nothing about the key: the app can retry the sign-in.
+            if (!isWalletNotFoundError(error)) throw error;
             throw new OMSWalletSessionError({
               code: 'OMS_GUEST_WALLET_UNREACHABLE',
               operation,
@@ -2568,25 +2571,32 @@ export class WalletClientImpl implements WalletClient {
   }
 
   /**
-   * Signs the guest in again with its key and binds `walletIds` to the new sign-in, the active
-   * wallet last. Returns the IDs bound; a wallet the guest no longer reaches is left out.
+   * Signs the guest in again with its key and binds the active wallet to the new sign-in. With
+   * `bindOwnedWallets`, it first binds every other wallet the guest owns, and returns the IDs bound,
+   * the active wallet last.
    */
   private async refreshGuestSession(
-    walletIds: string[],
-    operation: WalletOperation
+    operation: WalletOperation,
+    bindOwnedWallets: boolean
   ): Promise<string[]> {
     const revision = this.sessionRevision;
     const activeWalletId = this.walletId;
     const { response, sent } = await this.authenticateGuest();
     this.requireCurrentSessionRevision(revision, operation);
     const bound: string[] = [];
-    for (const walletId of walletIds) {
-      if (walletId === activeWalletId) continue;
-      try {
-        await this.requestUseWallet(walletId);
-        bound.push(walletId);
-      } catch {
-        // Linked to another account since; only the active wallet must stay reachable.
+    if (bindOwnedWallets) {
+      const owned = await this.listAllWalletsFromAuthResponse(response);
+      this.requireCurrentSessionRevision(revision, operation);
+      for (const walletId of new Set(owned.map((wallet) => wallet.id))) {
+        if (walletId === activeWalletId) continue;
+        try {
+          await this.requestUseWallet(walletId);
+          bound.push(walletId);
+        } catch (error) {
+          // Linked to another account since. Any other failure fails the link: a wallet left out
+          // of it would stay with the guest key alone, which goes when the upgraded session ends.
+          if (!isWalletNotFoundError(error)) throw error;
+        }
       }
     }
     const wallet = await this.requestUseWallet(activeWalletId);
@@ -2614,7 +2624,6 @@ export class WalletClientImpl implements WalletClient {
       return Promise.resolve(false);
     }
     if (!this.guestReauthentication) {
-      const walletId = session.wallet.id;
       // Tabs share the guest key: one signs in again, the others adopt its stored session.
       const attempt = withWebLock(
         `oms-wallet-guest-reauth:${this.storageKeys.scope}`,
@@ -2623,7 +2632,7 @@ export class WalletClientImpl implements WalletClient {
           // A key that is gone would sign in as a new guest, who cannot reach this wallet.
           if (!(await this.sessionSignerMatches())) return false;
           if (this.adoptRenewedGuestSession()) return true;
-          await this.refreshGuestSession([walletId], WalletOperation.signInAsGuest);
+          await this.refreshGuestSession(WalletOperation.signInAsGuest, false);
           return true;
         }
       ).catch(() => false);
@@ -2666,8 +2675,7 @@ export class WalletClientImpl implements WalletClient {
    */
   private async linkWalletIds(operation: WalletOperation): Promise<string[]> {
     if (this.sessionAuth?.type !== 'guest') return [this.walletId];
-    const guestWalletIds = Object.values(this.loadGuestRecord()?.walletIds ?? {});
-    return this.refreshGuestSession([...new Set([...guestWalletIds, this.walletId])], operation);
+    return this.refreshGuestSession(operation, true);
   }
 
   /**
@@ -2700,7 +2708,7 @@ export class WalletClientImpl implements WalletClient {
       result = await linkAndSwitch(walletIds);
     } catch (error) {
       if (toOMSWalletError(error, operation).code !== 'OMS_STEP_UP_REQUIRED') throw error;
-      result = await linkAndSwitch(await this.refreshGuestSession(walletIds, operation));
+      result = await linkAndSwitch(await this.refreshGuestSession(operation, true));
     }
     this.requireCurrentSessionRevision(revision, operation);
     const wallet = this.activeWalletAccount!;
@@ -4849,6 +4857,12 @@ function normalizeCredentialId(value: string): string {
 }
 
 /** The WaaS error code of a failed response, or undefined when its body has none. */
+/** Whether a raw WaaS error says the caller's identity owns no such wallet: 7300 or 7301. */
+function isWalletNotFoundError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  return !isOMSWalletError(error) && typeof code === 'number' && isWalletNotFoundCode(code);
+}
+
 async function waasErrorCode(response: Response): Promise<number | undefined> {
   try {
     const body = (await response.clone().json()) as { code?: unknown } | null;

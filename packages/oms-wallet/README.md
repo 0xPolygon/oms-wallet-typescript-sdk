@@ -1105,7 +1105,9 @@ browser data, another browser or device) loses a guest wallet that was not upgra
 
 To keep the wallet, link an account with `startEmailLink`/`completeEmailLink`, `linkOidcIdToken`
 or `startOidcRedirectLink`/`completeOidcRedirectLink`. For a guest the link adds the account to
-every guest wallet, replaces the guest on them, and switches the session to that account:
+every wallet the guest owns, including ones it created or imported, replaces the guest on them, and
+switches the session to that account. If one of those wallets cannot be reached, the link fails and
+the guest is left as it was, so it can be tried again. After the upgrade,
 `session.auth` becomes its email, OIDC or X sign-in, and the user signs in with it from then on. A
 guest cannot unlink accounts and cannot use extensions that sign reserved messages, such as private
 send. `revokeAccess` without a `sessionId` refuses a guest with `OMSWalletValidationError`: the guest
@@ -1117,10 +1119,11 @@ this device. After an upgrade it only deletes what is left of the guest. With a 
 `credentialSigner`, pass `guestCredentialSigner` too: a second signer whose key sign-in and
 sign-out leave alone.
 
-`signInAsGuest` fails with `OMS_GUEST_WALLET_UNREACHABLE` when the key no longer reaches the guest
-wallet stored for that type, for example after the guest was upgraded in another tab. It never
-creates a replacement wallet: the user signs in with the linked account, or calls
-`deleteGuestAccount` to start over as a new guest.
+`signInAsGuest` fails with `OMS_GUEST_WALLET_UNREACHABLE` when WaaS reports that the key no longer
+owns the guest wallet stored for that type. It never creates a replacement wallet: the user signs
+in with the linked account, or calls `deleteGuestAccount` to start over as a new guest. Other
+failures, such as a network error, fail as usual and leave the guest key in place; retry the
+sign-in.
 
 ### Manage Access
 

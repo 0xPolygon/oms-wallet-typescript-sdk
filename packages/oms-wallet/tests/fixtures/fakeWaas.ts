@@ -192,7 +192,10 @@ export class FakeWaas {
         const wallet = this.addWallet(caller.identity, { type: body.type }, caller.email);
         return jsonResponse({ wallet });
       }
-      case 'UseWallet':
+      case 'UseWallet': {
+        const wallet = this.reachable(caller, body.walletId);
+        return wallet ? jsonResponse({ wallet }) : waasErrorResponse('AccountNotFound');
+      }
       case 'ClaimWallet': {
         const wallet = this.reachable(caller, body.walletId);
         return wallet ? jsonResponse({ wallet }) : waasErrorResponse('Unauthorized');

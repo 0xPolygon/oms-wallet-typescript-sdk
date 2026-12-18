@@ -3,8 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WalletClientImpl } from '../src/clients/walletClient';
 import { Networks } from '../src/networks';
 import { MemoryStorageManager } from '../src/storageManager';
+import { WalletType } from '../src/types/waas';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { MockSigner, testEnvironment, testStorageKeys } from './fixtures/helpers.js';
+import {
+  MockSigner,
+  testEnvironment,
+  testStorageKeys,
+  waasErrorResponse
+} from './fixtures/helpers.js';
 vi.mock('../src/attestation', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
@@ -96,7 +102,7 @@ describe('guest mode', () => {
     const waas = installWaas();
     const storage = new MemoryStorageManager();
     await createWallet({ storage }).wallet.signInAsGuest();
-    waas.fail('UseWallet', 'Unauthorized');
+    waas.fail('UseWallet', 'AccountNotFound');
 
     const { wallet } = createWallet({ storage });
     await wallet.signOut();
@@ -106,6 +112,27 @@ describe('guest mode', () => {
     });
     expect(waas.requestsOf('CreateWallet')).toHaveLength(1);
     expect(wallet.session).toBeUndefined();
+  });
+
+  it('fails a guest sign-in WaaS could not answer without giving up the guest wallet', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const first = await createWallet({ storage }).wallet.signInAsGuest();
+    let offline = true;
+    waas.on('UseWallet', () =>
+      offline ? Promise.reject(new TypeError('fetch failed')) : undefined
+    );
+
+    const { wallet } = createWallet({ storage });
+    await wallet.signOut();
+    const failure = await wallet.signInAsGuest().catch((error: unknown) => error);
+    expect(failure).toMatchObject({ operation: 'wallet.signInAsGuest' });
+    expect(failure).not.toMatchObject({ code: 'OMS_GUEST_WALLET_UNREACHABLE' });
+    expect(storage.get(testStorageKeys.guest)).not.toBeNull();
+
+    offline = false;
+    expect((await wallet.signInAsGuest()).wallet.id).toBe(first.wallet.id);
+    expect(waas.requestsOf('CreateWallet')).toHaveLength(1);
   });
 
   it('needs a guest signer next to a custom credential signer', async () => {
@@ -163,6 +190,61 @@ describe('guest mode', () => {
     // The guest key signs the linked account's session until it ends.
     await wallet.signOut();
     expect(guest!.cleared).toBe(1);
+  });
+
+  it('upgrades every wallet the guest owns, also ones it created that are not active', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+    const first = (await wallet.signInAsGuest()).wallet;
+    const created = (await wallet.createWallet({ walletType: WalletType.Solana })).wallet;
+    await wallet.useWallet({ walletId: first.id });
+
+    await wallet.startEmailLink({ email: 'user@example.com' });
+    await wallet.completeEmailLink({ code: waas.sentCodes.get('user@example.com')! });
+
+    expect(waas.requestsOf('LinkAndSwitchAccount')[0].body.walletIds).toEqual(
+      expect.arrayContaining([first.id, created.id])
+    );
+    expect(waas.ownersOf(created.id)).toContainEqual(waas.emailIdentity('user@example.com'));
+  });
+
+  it('fails a guest link when a guest wallet cannot be bound, keeping the guest', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const { wallet } = createWallet({ storage });
+    const first = (await wallet.signInAsGuest()).wallet;
+    const created = (await wallet.createWallet({ walletType: WalletType.Solana })).wallet;
+    await wallet.useWallet({ walletId: first.id });
+    waas.on('UseWallet', (request) =>
+      request.body.walletId === created.id
+        ? Promise.reject(new TypeError('fetch failed'))
+        : undefined
+    );
+
+    await expect(wallet.startEmailLink({ email: 'user@example.com' })).rejects.toMatchObject({
+      operation: 'wallet.startEmailLink'
+    });
+    expect(waas.requestsOf('LinkAndSwitchAccount')).toHaveLength(0);
+    expect(wallet.session?.auth).toEqual({ type: 'guest', email: undefined });
+    expect(storage.get(testStorageKeys.guest)).not.toBeNull();
+    expect(waas.ownersOf(created.id)).toHaveLength(1);
+  });
+
+  it('leaves out of a guest link a wallet WaaS no longer finds the guest on', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+    const first = (await wallet.signInAsGuest()).wallet;
+    const created = (await wallet.createWallet({ walletType: WalletType.Solana })).wallet;
+    await wallet.useWallet({ walletId: first.id });
+    waas.on('UseWallet', (request) =>
+      request.body.walletId === created.id ? waasErrorResponse('AccountNotFound') : undefined
+    );
+
+    await wallet.startEmailLink({ email: 'user@example.com' });
+    await wallet.completeEmailLink({ code: waas.sentCodes.get('user@example.com')! });
+
+    expect(waas.requestsOf('LinkAndSwitchAccount')[0].body.walletIds).toEqual([first.id]);
+    expect(wallet.session?.auth).toEqual({ type: 'email', email: 'user@example.com' });
   });
 
   it('refuses an email link code that does not answer the challenge', async () => {
