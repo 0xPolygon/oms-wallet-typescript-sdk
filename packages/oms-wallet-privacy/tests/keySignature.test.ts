@@ -1,10 +1,20 @@
 import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
-import { bytesToHex, hexToBytes, type Address, type Hex } from 'viem';
+import { Signature as SequenceSignature } from '@0xsequence/wallet-primitives';
+import {
+  bytesToHex,
+  decodeAbiParameters,
+  encodeAbiParameters,
+  hexToBytes,
+  recoverAddress,
+  type Address,
+  type Hex
+} from 'viem';
 
-import { KeySignatureError, innerKeySignature } from '../src/keySignature.js';
+import { KeySignatureError, innerKeySignature, sequenceDigestHash } from '../src/keySignature.js';
 import { KEY_MESSAGE } from '../src/session.js';
+import { hashMessage } from 'viem';
 
 // Real signatures over the key message from WaaS's local stack (throwaway wallets), exported by a
 // WaaS integration test: an undeployed (ERC-6492) and deployed smart-contract wallet, then after a
@@ -131,5 +141,71 @@ describe('innerKeySignature', () => {
         })
       ).rejects.toThrow(KeySignatureError);
     }
+  });
+
+  describe('guarded wallet', () => {
+    // Signed on WaaS dev with the guard configured: threshold 2 over the wallet key leaf and a
+    // nested guard leaf.
+    const guarded = JSON.parse(
+      readFileSync(new URL('./vectors/waas-guarded-key-signatures.json', import.meta.url), 'utf8')
+    ) as { chainId: number; wallet: Address; signatures: Hex[] };
+    const extract = (signature: Hex) =>
+      innerKeySignature({
+        signature,
+        wallet: guarded.wallet,
+        chainId: guarded.chainId,
+        message: KEY_MESSAGE
+      });
+    const unwrap = (signature: Hex) => {
+      const bytes = hexToBytes(signature);
+      const [factory, deployData, inner] = decodeAbiParameters(
+        [{ type: 'address' }, { type: 'bytes' }, { type: 'bytes' }],
+        bytesToHex(bytes.slice(0, bytes.length - 32))
+      );
+      return { factory, deployData, inner };
+    };
+
+    it('takes the wallet key signature, not the guard co-signature', async () => {
+      const [first, second] = guarded.signatures as [Hex, Hex];
+      expect(first).not.toBe(second);
+      const a = await extract(first);
+      const b = await extract(second);
+      expect(a).toEqual(b);
+
+      const decoded = SequenceSignature.decodeSignature(hexToBytes(unwrap(first).inner));
+      const [keyLeaf, guardLeaf] = decoded.configuration.topology as unknown as [
+        { signature: { r: bigint; s: bigint; yParity: number } },
+        { tree: [{ signature: { r: bigint; s: bigint; yParity: number } }] }
+      ];
+      const hash = sequenceDigestHash(guarded.wallet, guarded.chainId, hashMessage(KEY_MESSAGE));
+      const signer = (leaf: { r: bigint; s: bigint; yParity: number }) =>
+        recoverAddress({
+          hash,
+          signature: {
+            r: `0x${leaf.r.toString(16).padStart(64, '0')}`,
+            s: `0x${leaf.s.toString(16).padStart(64, '0')}`,
+            yParity: leaf.yParity
+          }
+        });
+      expect(a.signer).toBe(await signer(keyLeaf.signature));
+      expect(a.signer).not.toBe(await signer(guardLeaf.tree[0].signature));
+    });
+
+    it('rejects a signature the guard leaf can meet the threshold without the wallet key', async () => {
+      const { factory, deployData, inner } = unwrap(guarded.signatures[0]!);
+      const decoded = SequenceSignature.decodeSignature(hexToBytes(inner));
+      const reencoded = bytesToHex(
+        SequenceSignature.encodeSignature({
+          ...decoded,
+          configuration: { ...decoded.configuration, threshold: 1n }
+        })
+      );
+      const wrapped = `${encodeAbiParameters(
+        [{ type: 'address' }, { type: 'bytes' }, { type: 'bytes' }],
+        [factory, deployData, reencoded]
+      )}${'6492'.repeat(16)}` as Hex;
+
+      await expect(extract(wrapped)).rejects.toThrow('without the wallet key');
+    });
   });
 });

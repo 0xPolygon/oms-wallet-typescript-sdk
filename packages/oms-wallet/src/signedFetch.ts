@@ -7,11 +7,25 @@ import { RequestUtils } from './utils/requestUtils.js';
 type Fetch = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
 
 /**
- * Resends after WaaS rejects a nonce as not higher than the last one (`PreconditionFailed`, 7206),
- * which concurrent requests can cause. WaaS rejects it before running any method, so resending is
- * safe even for writes.
+ * Resends after WaaS answers `PreconditionFailed` (7206): a nonce not higher than the last one, which
+ * concurrent requests can cause, or an account or binding that changed while the request ran. Both
+ * end the request before it takes effect, except on the methods in `notResentOnPreconditionFailed`.
  */
 const MAX_NONCE_RETRIES = 2;
+
+/** Milliseconds before the first resend; each later one waits twice as long. */
+const RESEND_BACKOFF_MS = 100;
+
+/**
+ * Methods whose 7206 can follow a committed effect: WaaS stores the new wallet before it grants the
+ * caller access, and that grant can fail with 7206. Resending would create a second wallet, or report
+ * an imported key as already imported.
+ */
+const notResentOnPreconditionFailed: ReadonlySet<string> = new Set([
+  '/CreateWallet',
+  '/ClaimWallet',
+  '/ImportWallet'
+]);
 
 /**
  * How long a signed request may take, including its waits at the session request gates and its
@@ -51,8 +65,8 @@ async function buildWalletSignatureHeader(
   );
 }
 
-/** Whether a WaaS response rejects the request nonce (`PreconditionFailed`, 7206). */
-async function isNonceRejectedResponse(response: Response): Promise<boolean> {
+/** Whether WaaS answered `PreconditionFailed` (7206). */
+async function isPreconditionFailedResponse(response: Response): Promise<boolean> {
   if (response.status !== 412) return false;
   try {
     const body = (await response.clone().json()) as { code?: unknown };
@@ -106,9 +120,17 @@ export function createSignedFetch(
         ...init,
         headers: { ...headers, [WALLET_SIGNATURE_HEADER]: signatureHeader }
       });
-      if (retry >= MAX_NONCE_RETRIES || !(await isNonceRejectedResponse(response))) {
+      if (
+        retry >= MAX_NONCE_RETRIES ||
+        notResentOnPreconditionFailed.has(endpoint) ||
+        !(await isPreconditionFailedResponse(response))
+      ) {
         return response;
       }
+      await untilAborted(
+        new Promise<void>((resolve) => setTimeout(resolve, RESEND_BACKOFF_MS * 2 ** retry)),
+        init?.signal ?? undefined
+      );
     }
   };
 }
@@ -160,8 +182,7 @@ export function createDeadlineFetch(fetch: Fetch, timeoutMs = SIGNED_REQUEST_TIM
  * Sends the requests signed with one credential one at a time, in order: across every client in this
  * process (the queues are shared, by credential), and across browser contexts of one origin (tabs,
  * frames, workers) under a Web Lock named after the credential, where the browser has Web Locks. WaaS accepts a credential's nonce only when it is
- * higher than the last one it stored, with an atomic conditional write (waas v1.2.0
- * data/credential.go), so requests sent one at a time from one nonce source are never rejected for
+ * higher than the last one it stored, with an atomic conditional write, so requests sent one at a time from one nonce source are never rejected for
  * their nonce. Requests signed with different credentials cannot reject each other's nonces, so they
  * do not wait for each other. Requests from elsewhere (another process, an older SDK) can still
  * interleave, so the signed fetch keeps resending rejected nonces.
@@ -226,7 +247,7 @@ interface WebLocks {
 }
 
 /** Runs `run` holding the Web Lock `name`, or just runs it where Web Locks are unavailable. */
-async function withWebLock<T>(
+export async function withWebLock<T>(
   name: string,
   signal: AbortSignal | undefined,
   run: () => Promise<T>

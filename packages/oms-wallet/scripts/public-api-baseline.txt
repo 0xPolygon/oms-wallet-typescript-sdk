@@ -300,7 +300,7 @@ export {};
 import type { CredentialSigner } from '../credentialSigner.js';
 import type { Network } from '../networks.js';
 import type { RemoteAccessSession, SmartSessionGrantUsage } from '../types/accessGrant.js';
-import type { ExecuteRemoteTransactionParams, ExecutedRemoteTransaction, ListRemoteAccessSessionsParams, PreparedRemoteTransaction, PrepareRemoteTransactionParams, RegisteredRemoteCredential, RegisterRemoteCredentialParams, RemoteAccessSessionPage, RevokeRemoteCredentialParams } from '../types/remoteAccess.js';
+import type { ExecuteRemoteTransactionParams, ExecutedRemoteTransaction, ListRemoteAccessSessionsParams, PreparedRemoteTransaction, PrepareRemoteTransactionParams, RegisteredRemoteCredential, RegisterRemoteCredentialParams, RemoteAccessSessionPage, RevokeRemoteCredentialParams, SignRemoteTypedDataParams } from '../types/remoteAccess.js';
 import type { TransactionStatusResponse } from '../types/waas.js';
 export interface RemoteAccessClientParams {
     publishableKey: string;
@@ -314,7 +314,17 @@ export declare class RemoteAccessClient {
     registerCredential(params: RegisterRemoteCredentialParams): Promise<RegisteredRemoteCredential>;
     /** Prepares an Ethereum transaction against a specific owner-authorized session. */
     prepareTransaction(params: PrepareRemoteTransactionParams): Promise<PreparedRemoteTransaction>;
-    /** Executes a transaction previously prepared by this remote credential. */
+    /**
+     * Signs EIP-712 typed data for the wallet under a session whose `typedDataSign` grant allows it.
+     * Each signature counts against the grant's `maxUses` and window, even if it is never used.
+     */
+    signTypedData(params: SignRemoteTypedDataParams): Promise<string>;
+    /**
+     * Executes a transaction previously prepared by this remote credential. While the outcome is
+     * unknown it sends `Execute` again with the same `txnId`, which WaaS never executes twice; if it
+     * stays unknown the error is `OMS_TRANSACTION_EXECUTION_UNCONFIRMED` with `txnId`, and
+     * `getTransactionStatus` tells whether it was submitted.
+     */
     executeTransaction(params: ExecuteRemoteTransactionParams): Promise<ExecutedRemoteTransaction>;
     /** Reads WaaS transaction status without polling. */
     getTransactionStatus(params: {
@@ -391,7 +401,7 @@ export declare function deleteStoredWebCryptoCredential(id: string, credentialId
 ## errors.d.ts
 import type { OMSWalletOperation } from './operations.js';
 export declare const attestationVerificationErrorPrefix = "WaaS attestation verification failed: ";
-export type OMSWalletErrorCode = 'OMS_HTTP_ERROR' | 'OMS_INVALID_RESPONSE' | 'OMS_REQUEST_FAILED' | 'OMS_AUTH_COMMITMENT_CONSUMED' | 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED' | 'OMS_ATTESTATION_VERIFICATION_FAILED' | 'OMS_SESSION_MISSING' | 'OMS_SESSION_EXPIRED' | 'OMS_WALLET_SELECTION_STALE' | 'OMS_WALLET_SELECTION_UNAVAILABLE' | 'OMS_WALLET_SELECTION_IN_FLIGHT' | 'OMS_TRANSACTION_EXECUTION_UNCONFIRMED' | 'OMS_TRANSACTION_STATUS_LOOKUP_FAILED' | 'OMS_VALIDATION_ERROR' | 'OMS_STORAGE_ERROR';
+export type OMSWalletErrorCode = 'OMS_HTTP_ERROR' | 'OMS_INVALID_RESPONSE' | 'OMS_REQUEST_FAILED' | 'OMS_AUTH_COMMITMENT_CONSUMED' | 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED' | 'OMS_WALLET_OUTCOME_UNCONFIRMED' | 'OMS_STEP_UP_REQUIRED' | 'OMS_GUARD_REJECTED' | 'OMS_GUARD_UNAVAILABLE' | 'OMS_ATTESTATION_VERIFICATION_FAILED' | 'OMS_SESSION_MISSING' | 'OMS_SESSION_EXPIRED' | 'OMS_GUEST_WALLET_UNREACHABLE' | 'OMS_WALLET_SELECTION_STALE' | 'OMS_WALLET_SELECTION_UNAVAILABLE' | 'OMS_WALLET_SELECTION_IN_FLIGHT' | 'OMS_TRANSACTION_EXECUTION_UNCONFIRMED' | 'OMS_TRANSACTION_STATUS_LOOKUP_FAILED' | 'OMS_VALIDATION_ERROR' | 'OMS_STORAGE_ERROR';
 export interface OMSWalletUpstreamError {
     service: 'waas' | 'indexer';
     name?: string;
@@ -421,8 +431,8 @@ export declare abstract class OMSWalletError extends Error {
     readonly upstreamError?: OMSWalletUpstreamError;
     protected constructor(params: OMSWalletErrorParams);
 }
-type OMSWalletSessionErrorCode = 'OMS_SESSION_MISSING' | 'OMS_SESSION_EXPIRED';
-type OMSWalletRequestErrorCode = 'OMS_HTTP_ERROR' | 'OMS_REQUEST_FAILED' | 'OMS_AUTH_COMMITMENT_CONSUMED' | 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED';
+type OMSWalletSessionErrorCode = 'OMS_SESSION_MISSING' | 'OMS_SESSION_EXPIRED' | 'OMS_GUEST_WALLET_UNREACHABLE';
+type OMSWalletRequestErrorCode = 'OMS_HTTP_ERROR' | 'OMS_REQUEST_FAILED' | 'OMS_AUTH_COMMITMENT_CONSUMED' | 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED' | 'OMS_WALLET_OUTCOME_UNCONFIRMED' | 'OMS_STEP_UP_REQUIRED' | 'OMS_GUARD_REJECTED' | 'OMS_GUARD_UNAVAILABLE';
 type OMSWalletResponseErrorCode = 'OMS_INVALID_RESPONSE' | 'OMS_ATTESTATION_VERIFICATION_FAILED';
 type OMSWalletTransactionErrorCode = 'OMS_TRANSACTION_EXECUTION_UNCONFIRMED' | 'OMS_TRANSACTION_STATUS_LOOKUP_FAILED';
 type OMSWalletSelectionErrorCode = 'OMS_WALLET_SELECTION_STALE' | 'OMS_WALLET_SELECTION_UNAVAILABLE' | 'OMS_WALLET_SELECTION_IN_FLIGHT';
@@ -461,6 +471,12 @@ export declare class OMSWalletStorageError extends OMSWalletError {
         code?: OMSWalletStorageErrorCode;
     });
 }
+/**
+ * Rethrows a `PreconditionFailed` (7206) answer to `CreateWallet`, `ClaimWallet` or `ImportWallet`
+ * as an unconfirmed outcome: WaaS stores the wallet before it grants the caller access, and that
+ * grant can fail with 7206, so the wallet may exist.
+ */
+export declare function walletOutcomeUnconfirmed(error: unknown, action: string): unknown;
 export declare function isOMSWalletError(error: unknown): error is OMSWalletError;
 export declare function toOMSWalletError(error: unknown, operation: OMSWalletOperation, upstreamService?: OMSWalletUpstreamError['service']): OMSWalletError;
 /**
@@ -473,28 +489,27 @@ export declare function isCredentialEndedError(error: unknown): boolean;
  * also returns errors named `Unauthorized` (code 1000).
  */
 export declare function isUnauthorizedError(error: unknown): boolean;
-/** Whether WaaS does not serve the called method (`WebrpcBadRoute`, code -2). */
-export declare function isBadRouteError(error: unknown): boolean;
 export declare function errorMessage(error: unknown): string;
 export {};
 
 ## index.d.ts
 export { OMSWallet } from './omsWallet.js';
-export type { OMSWalletExtension, OMSWalletExtensionContext, OMSWalletExtensionMembers, OMSWalletParams, OMSWalletReservedMember } from './omsWallet.js';
+export type { OMSWalletAttestationPolicy, OMSWalletExtension, OMSWalletExtensionContext, OMSWalletExtensionMembers, OMSWalletParams, OMSWalletReservedMember } from './omsWallet.js';
 export { DEFAULT_SESSION_LIFETIME_SECONDS, MAX_SESSION_LIFETIME_SECONDS } from './wallet.js';
 export { RemoteAccessClient } from './clients/remoteAccessClient.js';
 export type { RemoteAccessClientParams } from './clients/remoteAccessClient.js';
-export { OmsRelayOidcProviders, type CustomOidcProviderConfig, type OmsRelayOidcProvider } from './oidc.js';
+export { OmsRelayOidcProviders, X_ISSUER, xOAuthProvider, type CustomOidcProviderConfig, type OAuthIdentityType, type OmsRelayOidcProvider } from './oidc.js';
 export { EthereumPrivateKeyCredentialSigner, WebCryptoP256CredentialSigner, type CredentialSigningAlgorithm, type CredentialSigner } from './credentialSigner.js';
 export { LocalStorageManager, MemoryStorageManager, SessionStorageManager, createDefaultStorage, type StorageManager } from './storageManager.js';
 export { Networks, SolanaNetworks, TronNetworks, findNetworkById, findNetworkByName, type Network, type SolanaNetwork, type TronNetwork } from './networks.js';
 export { AuthMode, TransactionMode, TransactionStatus, WalletImportCipherSuite, WalletKeyOrigin, WalletType, type OidcAuthMode, type AbiArg, type FeeOption, type FeeOptionSelection, type FeeToken, type TransactionStatusResponse } from './types/waas.js';
 export { OMSWalletRequestError, OMSWalletResponseError, OMSWalletError, OMSWalletSessionError, OMSWalletTransactionError, OMSWalletSelectionError, OMSWalletValidationError, OMSWalletStorageError, isOMSWalletError, type OMSWalletErrorCode, type OMSWalletUpstreamError } from './errors.js';
 export { IndexerOperation, RemoteAccessOperation, WalletOperation, type OMSWalletOperation } from './operations.js';
-export type { ExecutedRemoteTransaction, ExecuteRemoteTransactionParams, ListRemoteAccessSessionsParams, PreparedRemoteTransaction, PrepareRemoteTransactionParams, RegisteredRemoteCredential, RegisterRemoteCredentialParams, RemoteAccessSessionPage, RevokeRemoteCredentialParams } from './types/remoteAccess.js';
-export type { CompleteEmailAuthParams, CompleteEmailAuthResult, CompleteOidcIdTokenAuthResult, CompleteOidcRedirectAuthParams, CompleteOidcRedirectAuthResult, EncryptedWalletImportKeyMaterial, GetIdTokenParams, ImportEncryptedWalletParams, ImportWalletParams, IsValidMessageSignatureParams, IsValidSolanaMessageSignatureParams, IsValidTypedDataSignatureParams, IsValidTronMessageSignatureParams, IsValidTronTypedDataSignatureParams, OMSWalletEmailSessionAuth, OMSWalletOidcSessionAuth, OMSWalletOidcSessionAuthFlow, OMSWalletSessionAuth, OMSWalletExpiredSession, OMSWalletSessionChangeEvent, OMSWalletSessionChangeListener, OMSWalletSessionChangeReason, OMSWalletSession, WalletAccount, EthereumWalletAccount, SolanaWalletAccount, TronWalletAccount, PendingWalletSelection, SignInWithOidcIdTokenParams, SignMessageParams, SignSolanaMessageParams, SignInWithOidcRedirectParams, SignTypedDataParams, SignTronMessageParams, SignTronTypedDataParams, StartEmailAuthParams, StartOidcRedirectAuthParams, StartOidcRedirectAuthResult, WalletActivationResult, WalletImportRecipientKey, WalletSelectionBehavior, WalletClient } from './wallet.js';
+export type { ExecutedRemoteTransaction, ExecuteRemoteTransactionParams, ListRemoteAccessSessionsParams, PreparedRemoteTransaction, PrepareRemoteTransactionParams, SignRemoteTypedDataParams, RegisteredRemoteCredential, RegisterRemoteCredentialParams, RemoteAccessSessionPage, RevokeRemoteCredentialParams } from './types/remoteAccess.js';
+export type { CompleteEmailAuthParams, CompleteEmailAuthResult, CompleteOidcIdTokenAuthResult, CompleteOidcRedirectAuthParams, CompleteOidcRedirectAuthResult, EncryptedWalletImportKeyMaterial, GetIdTokenParams, ImportEncryptedWalletParams, ImportWalletParams, IsValidMessageSignatureParams, IsValidSolanaMessageSignatureParams, IsValidTypedDataSignatureParams, IsValidTronMessageSignatureParams, IsValidTronTypedDataSignatureParams, OMSWalletEmailSessionAuth, OMSWalletGuestSessionAuth, OMSWalletOAuth2SessionAuth, OMSWalletOidcSessionAuth, OMSWalletOidcSessionAuthFlow, OMSWalletSessionAuth, OMSWalletExpiredSession, OMSWalletSessionChangeEvent, OMSWalletSessionChangeListener, OMSWalletSessionChangeReason, OMSWalletSession, WalletAccount, EthereumWalletAccount, SolanaWalletAccount, TronWalletAccount, PendingWalletSelection, SignInWithOidcIdTokenParams, SignMessageParams, SignSolanaMessageParams, SignInWithOidcRedirectParams, SignTypedDataParams, SignTronMessageParams, SignTronTypedDataParams, StartEmailAuthParams, StartOidcRedirectAuthParams, StartOidcRedirectAuthResult, WalletActivationResult, WalletImportRecipientKey, WalletSelectionBehavior, WalletClient, SignInAsGuestParams } from './wallet.js';
 export type { BalancesResult, ContractVerificationStatus, ContractTokenBalance, GetBalancesParams, GetSolanaBalancesParams, GetTronBalancesParams, GetTransactionHistoryParams, IndexerNetworkType, MetadataOptions, NativeTokenBalance, IndexerClient, SolanaBalance, SolanaBalancesResult, SolanaFungibleTokenBalance, SolanaNativeBalance, SolanaNetworkError, SolanaVerificationSource, SolanaVerificationStatus, SortBy, TokenContractInfo, TokenBalance, TokenBalancesPage, TokenBalancesPageRequest, TokenMetadata, TokenMetadataAsset, Transaction, TransactionHistoryResult, TransactionTransfer, TronBalance, TronBalancesResult, TronNativeBalance, TronNetworkError, TronFungibleTokenBalance, TronVerificationStatus } from './clients/indexerClient.js';
-export type { AccessGrant, AccessGrantPage, AuthorizeRemoteAccessParams, AuthorizedRemoteAccess, DirectAccessGrant, ListAccessPageParams, ListAccessParams, RemoteAccessGrant, RemoteAccessSession, RemoteCredentialMetadata, RevokeAccessParams, SmartSessionGrant, SmartSessionGrantUsage, WalletCredential } from './types/accessGrant.js';
+export type { AccessGrant, AccessGrantPage, AuthorizeRemoteAccessParams, AuthorizedRemoteAccess, ContractCallParamConstraint, DirectAccessGrant, ListAccessPageParams, ListAccessParams, RemoteAccessGrant, RemoteAccessSession, RemoteCredentialMetadata, RevokeAccessParams, SmartSessionGrant, SmartSessionGrantUsage, SmartSessionRuleOperation, SmartSessionUsageWindow, TypedDataDomainPin, TypedDataFieldConstraint, WalletCredential } from './types/accessGrant.js';
+export type { CompleteEmailLinkParams, CompleteOidcRedirectLinkParams, LinkedAccount, LinkOidcIdTokenParams, OMSWalletIdentity, StartEmailLinkParams, StartOidcRedirectLinkParams, UnlinkAccountParams } from './types/accounts.js';
 export type { FeeOptionWithBalance, SendContractTransactionParams, SendDataTransactionParams, SendNativeTransactionParams, SendSolanaTransferParams, SendTransactionBase, SendTransactionParams, SendTransactionResponse, SendTronTransactionParams, CallTronContractParams, TransactionStatusPollingOptions } from './types/transactionTypes.js';
 export { FeeOptionSelector, feeOptionSelection } from './types/transactionTypes.js';
 
@@ -658,7 +673,14 @@ export interface CustomOidcProviderConfig {
     readonly scopes?: readonly string[];
     readonly authorizeParams?: Readonly<Record<string, string>>;
     readonly authMode?: OidcAuthMode;
+    /**
+     * `oauth2` for a provider that issues no ID token, such as X: WaaS reads the identity from the
+     * provider's user endpoint. Defaults to `oidc`.
+     */
+    readonly identityType?: OAuthIdentityType;
 }
+/** How WaaS verifies a redirect sign-in: an OIDC ID token, or a provider's OAuth 2.0 user endpoint. */
+export type OAuthIdentityType = 'oidc' | 'oauth2';
 export type OidcProviderConfig = CustomOidcProviderConfig | OmsRelayOidcProvider;
 export interface ResolvedOidcProviderConfig {
     readonly clientId: string;
@@ -669,12 +691,24 @@ export interface ResolvedOidcProviderConfig {
     readonly scopes?: readonly string[];
     readonly authorizeParams?: Readonly<Record<string, string>>;
     readonly authMode?: OidcAuthMode;
+    readonly identityType?: OAuthIdentityType;
 }
 /** Fixed OMS relay providers. Their OAuth configuration is not caller-editable. */
 export declare const OmsRelayOidcProviders: Readonly<{
     google: OmsRelayOidcProvider<"google">;
     apple: OmsRelayOidcProvider<"apple">;
 }>;
+export declare const X_ISSUER = "https://x.com";
+/**
+ * Sign in with X through your own X app. Register `providerRedirectUri` as the app's callback URL,
+ * and configure the app's client ID and secret for the project. X expires the authorization code
+ * 30 seconds after the redirect, so complete the sign-in as soon as the page loads. X reports an
+ * email only for accounts with a confirmed one.
+ */
+export declare function xOAuthProvider(params: {
+    clientId: string;
+    providerRedirectUri: string;
+}): CustomOidcProviderConfig;
 export declare function isOmsRelayOidcProvider(provider: OidcProviderConfig): provider is OmsRelayOidcProvider;
 export declare function resolveOidcProviderConfig(provider: OidcProviderConfig): ResolvedOidcProviderConfig;
 export {};
@@ -684,11 +718,32 @@ import type { IndexerClient } from './clients/indexerClient.js';
 import type { CredentialSigner } from './credentialSigner.js';
 import type { StorageManager } from './storageManager.js';
 import type { SignMessageParams, WalletClient } from './wallet.js';
+/**
+ * What must accept the measurement (PCR0) of the enclave that answers sign-in and wallet import:
+ *
+ * - `pinned`: it is one of the measurements this SDK version ships.
+ * - `council`: the response carries signatures over that measurement by enough of the trusted third
+ *   parties whose keys this SDK version ships: two in Production, one in Staging. Development has
+ *   none, so this policy rejects there.
+ * - `both`: each of the above.
+ */
+export type OMSWalletAttestationPolicy = 'pinned' | 'council' | 'both';
 export interface OMSWalletParams {
     publishableKey: string;
     storage?: StorageManager;
     redirectAuthStorage?: StorageManager;
     credentialSigner?: CredentialSigner;
+    /**
+     * The guest key's signer, kept apart from `credentialSigner`'s key: sign-in and sign-out leave
+     * it alone. Needed for `signInAsGuest` with a custom `credentialSigner`.
+     */
+    guestCredentialSigner?: CredentialSigner;
+    /**
+     * Defaults to `pinned`. `council` and `both` never fall back to `pinned`, and the constructor
+     * rejects them in an environment whose shipped trusted third parties are fewer than its threshold,
+     * which today is every environment.
+     */
+    attestationPolicy?: OMSWalletAttestationPolicy;
 }
 /** What `OMSWallet.extend` gives an extension besides the wallet itself. */
 export interface OMSWalletExtensionContext {
@@ -765,6 +820,15 @@ export declare const WalletOperation: {
     readonly getWalletImportRecipientKey: "wallet.getWalletImportRecipientKey";
     readonly importEncryptedWallet: "wallet.importEncryptedWallet";
     readonly getIdToken: "wallet.getIdToken";
+    readonly signInAsGuest: "wallet.signInAsGuest";
+    readonly deleteGuestAccount: "wallet.deleteGuestAccount";
+    readonly listAccounts: "wallet.listAccounts";
+    readonly startEmailLink: "wallet.startEmailLink";
+    readonly completeEmailLink: "wallet.completeEmailLink";
+    readonly linkOidcIdToken: "wallet.linkOidcIdToken";
+    readonly startOidcRedirectLink: "wallet.startOidcRedirectLink";
+    readonly completeOidcRedirectLink: "wallet.completeOidcRedirectLink";
+    readonly unlinkAccount: "wallet.unlinkAccount";
     readonly signMessage: "wallet.signMessage";
     readonly signSolanaMessage: "wallet.signSolanaMessage";
     readonly signTypedData: "wallet.signTypedData";
@@ -803,6 +867,7 @@ export type IndexerOperation = (typeof IndexerOperation)[keyof typeof IndexerOpe
 export declare const RemoteAccessOperation: {
     readonly registerCredential: "remoteAccess.registerCredential";
     readonly prepareTransaction: "remoteAccess.prepareTransaction";
+    readonly signTypedData: "remoteAccess.signTypedData";
     readonly executeTransaction: "remoteAccess.executeTransaction";
     readonly getTransactionStatus: "remoteAccess.getTransactionStatus";
     readonly revokeCredential: "remoteAccess.revokeCredential";
@@ -850,6 +915,7 @@ export declare function createDefaultStorage(): StorageManager;
 ## types/accessGrant.d.ts
 import type { Address } from 'viem';
 import type { Network } from '../networks.js';
+import type { OMSWalletIdentity } from './accounts.js';
 export interface WalletCredential {
     credentialId: string;
     /**
@@ -859,6 +925,11 @@ export interface WalletCredential {
      */
     expiresAt: string;
     isCaller: boolean;
+    /**
+     * The identity accountable for the entry: for a direct credential the identity that obtained
+     * the binding, for a session the owner that authorized it. Absent on older entries.
+     */
+    identity?: OMSWalletIdentity;
 }
 export interface RemoteCredentialMetadata {
     appUrl: string;
@@ -866,9 +937,56 @@ export interface RemoteCredentialMetadata {
     appLogoUrl: string;
     custom: Readonly<Record<string, string>>;
 }
+/** How a constraint compares a value with the one it pins. */
+export type SmartSessionRuleOperation = 'equal' | 'notEqual' | 'gte' | 'lte';
+/** A constraint on one ABI parameter of a `contractCall` grant. */
+export interface ContractCallParamConstraint {
+    /** The parameter's name in `signature`. */
+    name: string;
+    /** Its ABI type: `address`, `bool`, `bytes32` or `uintN`. */
+    type: string;
+    operation: SmartSessionRuleOperation;
+    /** Decimal for `uintN`, `0x` hex for `address` and `bytes32`, `true` or `false` for `bool`. */
+    value: string;
+    /** Sums the parameter over the session's calls instead of checking each call; `lte` only. */
+    cumulative?: boolean;
+}
+/** A constraint on one field of an EIP-712 message signed under a `typedDataSign` grant. */
+export interface TypedDataFieldConstraint {
+    /** Dotted path into the message. */
+    path: string;
+    operation: SmartSessionRuleOperation;
+    value: string;
+    /** Sums the field over the grant's signatures (per window, with one); `lte` only. */
+    cumulative?: boolean;
+}
+/**
+ * The EIP-712 domain a `typedDataSign` grant pins. An omitted field means the domain has no such
+ * field; it is not a wildcard.
+ */
+export interface TypedDataDomainPin {
+    name?: string;
+    version?: string;
+    chainId: number;
+    verifyingContract?: Address;
+    /** 32 bytes as `0x` hex. */
+    salt?: `0x${string}`;
+}
+/** Anchored windows of `duration` seconds from `start`, each allowing `maxUses` signatures. */
+export interface SmartSessionUsageWindow {
+    /** The first window's start, which is also the earliest signing time. */
+    start: string;
+    /** Seconds. */
+    duration: number;
+    maxUses: number;
+}
 export type SmartSessionGrant = {
     kind: 'nativeTransfer';
-    to: Address;
+    /**
+     * The recipients the session may send to, sharing one native budget. Omitted, any recipient.
+     * A single address is accepted when authorizing; sessions read back always carry a list.
+     */
+    to?: Address | ReadonlyArray<Address>;
     limit: bigint;
 } | {
     kind: 'erc20Transfer';
@@ -876,6 +994,32 @@ export type SmartSessionGrant = {
     to?: Address;
     limit: bigint;
     cumulative?: boolean;
+} | {
+    kind: 'contractCall';
+    to: Address;
+    /** The pinned method as an ABI signature, for example `transfer(address to,uint256 amount)`. */
+    signature: string;
+    params?: ReadonlyArray<ContractCallParamConstraint>;
+} | {
+    kind: 'typedDataSign';
+    domain: TypedDataDomainPin;
+    /** The EIP-712 `types` object, without `EIP712Domain`. */
+    types: Readonly<Record<string, ReadonlyArray<{
+        name: string;
+        type: string;
+    }>>>;
+    primaryType: string;
+    fields?: ReadonlyArray<TypedDataFieldConstraint>;
+    /** Lifetime signature count. */
+    maxUses?: number;
+    window?: SmartSessionUsageWindow;
+} | {
+    /**
+     * A grant kind this SDK version does not know, read from WaaS. It cannot be passed to
+     * `authorizeRemoteAccess`.
+     */
+    kind: 'unknown';
+    wireKind: string;
 };
 export interface DirectAccessGrant extends WalletCredential {
     type: 'direct';
@@ -925,11 +1069,71 @@ export interface RemoteAccessSession {
 }
 export interface SmartSessionGrantUsage {
     grant: SmartSessionGrant;
+    /** The cumulative amount used, for a grant with a cumulative limit or constraint. */
     used?: bigint;
+    /** Signatures made under a `typedDataSign` grant. */
+    uses?: number;
+    /** The current window of a `typedDataSign` grant with one. */
+    window?: {
+        index: number;
+        uses: number;
+        used?: bigint;
+    };
 }
 export interface RevokeAccessParams {
     credentialId: string;
     sessionId?: string;
+}
+
+## types/accounts.d.ts
+import type { CustomOidcProviderConfig, OmsRelayOidcProvider } from '../oidc.js';
+/** An identity WaaS authenticates: an email, an OIDC or OAuth 2.0 subject, or a device key. */
+export interface OMSWalletIdentity {
+    /** `email`, `oidc`, `oauth2`, `device`, or another type a newer WaaS reports. */
+    readonly type: string;
+    /** The issuer of an `oidc` or `oauth2` identity. */
+    readonly issuer?: string;
+    readonly subject: string;
+}
+/** An identity linked to a wallet. Every linked identity has full owner rights on it. */
+export interface LinkedAccount {
+    readonly identity: OMSWalletIdentity;
+    readonly walletId: string;
+    readonly email?: string;
+    /** When the identity was linked; WaaS reports the zero time for accounts older than the field. */
+    readonly linkedAt: string;
+    /** Whether this is the signed-in identity. */
+    readonly isCaller: boolean;
+}
+export interface StartEmailLinkParams {
+    email: string;
+}
+export interface CompleteEmailLinkParams {
+    code: string;
+}
+export interface LinkOidcIdTokenParams {
+    idToken: string;
+    issuer: string;
+    audience: string;
+}
+export type StartOidcRedirectLinkParams = {
+    loginHint?: string;
+} & ({
+    provider: OmsRelayOidcProvider;
+    omsRelayReturnUri?: string;
+    authorizeParams?: never;
+} | {
+    provider: CustomOidcProviderConfig;
+    omsRelayReturnUri?: never;
+    authorizeParams?: Record<string, string>;
+});
+export interface CompleteOidcRedirectLinkParams {
+    callbackUrl?: string;
+    cleanUrl?: boolean;
+    replaceUrl?: (url: string) => void;
+}
+export interface UnlinkAccountParams {
+    identity: OMSWalletIdentity;
 }
 
 ## types/remoteAccess.d.ts
@@ -960,6 +1164,13 @@ export interface PrepareRemoteTransactionParams {
     to: Address;
     value?: bigint;
     data?: Hex;
+}
+/** EIP-712 typed data, signed under a session's `typedDataSign` grant. */
+export interface SignRemoteTypedDataParams {
+    walletId: string;
+    sessionId: string;
+    network: Network;
+    typedData: unknown;
 }
 export interface PreparedRemoteTransaction {
     txnId: string;
@@ -1062,6 +1273,13 @@ export type SendTronTransactionParams = {
     /** Amount in sun (1 TRX = 1,000,000 sun). Defaults to `0n`. */
     value?: bigint;
     data?: Hex;
+    /**
+     * The most TRX, in sun, the transaction may burn: its bandwidth, any account activation and its
+     * whole `fee_limit`. WaaS lowers a call's `fee_limit` to fit, refuses a cap that cannot fit, and
+     * refuses Execute if current prices no longer fit it. The SDK sends nothing unless the quote
+     * confirms a worst case within the cap.
+     */
+    maxBurn?: bigint;
     selectFeeOption?: FeeOptionSelector;
     waitForStatus?: boolean;
     statusPolling?: TransactionStatusPollingOptions;
@@ -1080,6 +1298,13 @@ export type CallTronContractParams = {
      */
     method: string;
     args?: Array<AbiArg>;
+    /**
+     * The most TRX, in sun, the transaction may burn: its bandwidth, any account activation and its
+     * whole `fee_limit`. WaaS lowers a call's `fee_limit` to fit, refuses a cap that cannot fit, and
+     * refuses Execute if current prices no longer fit it. The SDK sends nothing unless the quote
+     * confirms a worst case within the cap.
+     */
+    maxBurn?: bigint;
     selectFeeOption?: FeeOptionSelector;
     waitForStatus?: boolean;
     statusPolling?: TransactionStatusPollingOptions;
@@ -1109,6 +1334,10 @@ export declare const WalletImportCipherSuite: Readonly<{
     readonly X25519Sha256ChaCha20Poly1305: "x25519-sha256-chacha20poly1305";
     readonly P256Sha256Aes256Gcm: "p256-sha256-aes256gcm";
     readonly P256Sha256ChaCha20Poly1305: "p256-sha256-chacha20poly1305";
+    /** X-Wing (ML-KEM-768 with X25519), post-quantum hybrid. `importWallet` seals with it. */
+    readonly MlKem768X25519Sha256Aes256Gcm: "mlkem768-x25519-sha256-aes256gcm";
+    /** X-Wing (ML-KEM-768 with X25519), post-quantum hybrid. */
+    readonly MlKem768X25519Sha256ChaCha20Poly1305: "mlkem768-x25519-sha256-chacha20poly1305";
 }>;
 export type WalletImportCipherSuite = (typeof WalletImportCipherSuite)[keyof typeof WalletImportCipherSuite];
 export declare const TransactionMode: Readonly<{
@@ -1157,6 +1386,7 @@ import type { Abi, Address, ContractFunctionName } from 'viem';
 import type { Network } from './networks.js';
 import type { CustomOidcProviderConfig, OmsRelayOidcProvider } from './oidc.js';
 import type { AccessGrant, AccessGrantPage, AuthorizeRemoteAccessParams, AuthorizedRemoteAccess, ListAccessPageParams, ListAccessParams, RemoteAccessSession, RemoteCredentialMetadata, RevokeAccessParams, SmartSessionGrantUsage, WalletCredential } from './types/accessGrant.js';
+import type { CompleteEmailLinkParams, CompleteOidcRedirectLinkParams, LinkedAccount, LinkOidcIdTokenParams, StartEmailLinkParams, StartOidcRedirectLinkParams, UnlinkAccountParams } from './types/accounts.js';
 import type { FeeOptionSelector, SendContractTransactionParams, SendDataTransactionParams, SendNativeTransactionParams, SendSolanaTransferParams, SendTransactionParams, SendTronTransactionParams, CallTronContractParams, SendTransactionResponse, TransactionStatusPollingOptions } from './types/transactionTypes.js';
 import type { AbiArg, TransactionMode, TransactionStatusResponse, WalletImportCipherSuite, WalletKeyOrigin, WalletType } from './types/waas.js';
 interface OidcRedirectAuthParamsBase {
@@ -1316,7 +1546,28 @@ export interface OMSWalletOidcSessionAuth {
     readonly providerLabel: string | undefined;
     readonly email: string | undefined;
 }
-export type OMSWalletSessionAuth = OMSWalletEmailSessionAuth | OMSWalletOidcSessionAuth;
+/** Signed in through an OAuth 2.0 provider that issues no ID token, such as X. */
+export interface OMSWalletOAuth2SessionAuth {
+    readonly type: 'oauth2';
+    readonly issuer: string;
+    readonly provider: string | undefined;
+    readonly providerLabel: string | undefined;
+    /** The provider's confirmed email; X has none for phone-only accounts. */
+    readonly email: string | undefined;
+}
+/**
+ * Signed in as a guest: the wallet belongs to a key kept on this device, with no email or provider
+ * account. Losing the key loses the wallet; link an account to keep it.
+ */
+export interface OMSWalletGuestSessionAuth {
+    readonly type: 'guest';
+    readonly email: undefined;
+}
+export type OMSWalletSessionAuth = OMSWalletEmailSessionAuth | OMSWalletOidcSessionAuth | OMSWalletOAuth2SessionAuth | OMSWalletGuestSessionAuth;
+export interface SignInAsGuestParams {
+    /** The guest wallet to make active; the guest gets one of each type. Defaults to Ethereum. */
+    walletType?: WalletType;
+}
 export interface OMSWalletSession {
     /**
      * The current session expiry. WaaS extends it with use, up to the lifetime requested at sign-in,
@@ -1495,6 +1746,32 @@ export interface WalletClient {
     }): Promise<WalletImportRecipientKey>;
     importEncryptedWallet(params: ImportEncryptedWalletParams): Promise<WalletActivationResult>;
     getIdToken(params?: GetIdTokenParams): Promise<string>;
+    /**
+     * Signs in as a guest with a key kept on this device, and makes its wallet of `walletType`
+     * active, creating it the first time. Signing in again with the same key reaches the same
+     * wallets. The guest key survives sign-out; `deleteGuestAccount` removes it. Link an account
+     * (`startEmailLink`, `linkOidcIdToken`, `startOidcRedirectLink`) to upgrade the guest: that
+     * account then owns the guest wallets and becomes the session's identity.
+     */
+    signInAsGuest(params?: SignInAsGuestParams): Promise<WalletActivationResult>;
+    /**
+     * Deletes the guest key and the guest's wallet IDs from this device, signing out a guest
+     * session. A guest that was not upgraded loses its wallets for good.
+     */
+    deleteGuestAccount(): Promise<void>;
+    /** The identities linked to the active wallet. */
+    listAccounts(): Promise<LinkedAccount[]>;
+    /**
+     * Links an email to the active wallet: sends it a code to pass to `completeEmailLink`. Linking
+     * and unlinking need a sign-in less than 10 minutes old (`OMS_STEP_UP_REQUIRED` otherwise).
+     */
+    startEmailLink(params: StartEmailLinkParams): Promise<void>;
+    completeEmailLink(params: CompleteEmailLinkParams): Promise<void>;
+    linkOidcIdToken(params: LinkOidcIdTokenParams): Promise<void>;
+    startOidcRedirectLink(params: StartOidcRedirectLinkParams): Promise<StartOidcRedirectAuthResult>;
+    /** Resolves `false` when the URL is not the callback of a redirect `startOidcRedirectLink` began. */
+    completeOidcRedirectLink(params?: CompleteOidcRedirectLinkParams): Promise<boolean>;
+    unlinkAccount(params: UnlinkAccountParams): Promise<void>;
     signMessage(params: SignMessageParams): Promise<string>;
     signSolanaMessage(params: SignSolanaMessageParams): Promise<string>;
     signTypedData(params: SignTypedDataParams): Promise<string>;

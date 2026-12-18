@@ -10,8 +10,8 @@ Adds `oms.privacy` to an `OMSWallet`:
 
 ```ts
 const oms = new OMSWallet({ publishableKey }).extend(privacy());
-const quote = await oms.privacy.quoteShield({ network: Networks.polygon, token, amount });
-await oms.privacy.shield(quote);
+const quote = await oms.privacy.quotePrivateSend({ network: Networks.polygon, token, amount, to });
+await oms.privacy.privateSend(quote);
 ```
 
 ```typescript
@@ -32,60 +32,13 @@ export interface PrivacyOptions {
 
 ### `PrivacyActions.networks`
 
-Networks with private balances.
+Networks that support private sends.
 
 ```typescript
 readonly networks: ReadonlyArray<Network>;
 ```
 
-## Balances
-
-### `PrivacyActions.getBalances`
-
-Private balances of the active wallet with a non-zero amount.
-
-```typescript
-getBalances(params?: GetPrivateBalancesParams): Promise<PrivateBalance[]>;
-```
-
-### `GetPrivateBalancesParams`
-
-```typescript
-export interface GetPrivateBalancesParams {
-    networks?: ReadonlyArray<Network>;
-}
-```
-
-### `PrivateBalance`
-
-A token in a private balance. The native token is `0x0000000000000000000000000000000000000000`.
-
-```typescript
-export interface PrivateBalance {
-    readonly network: Network;
-    readonly token: Address;
-    readonly amount: bigint;
-    readonly recoverable: bigint;
-}
-```
-
 ## Quotes
-
-### `PrivacyActions.quoteShield`
-
-Quotes moving tokens from the wallet into its private balance; `shield` runs it.
-
-```typescript
-quoteShield(params: QuoteShieldParams): Promise<PrivacyQuote<"shield">>;
-```
-
-### `PrivacyActions.quoteUnshield`
-
-Quotes moving tokens from the private balance to an address; `unshield` runs it.
-
-```typescript
-quoteUnshield(params: QuoteUnshieldParams): Promise<PrivacyQuote<"unshield">>;
-```
 
 ### `PrivacyActions.quotePrivateSend`
 
@@ -94,27 +47,6 @@ Quotes sending tokens from the wallet to an address without an on-chain link bet
 
 ```typescript
 quotePrivateSend(params: QuotePrivateSendParams): Promise<PrivacyQuote<"privateSend">>;
-```
-
-### `QuoteShieldParams`
-
-```typescript
-export interface QuoteShieldParams {
-    network: Network;
-    token: Address;
-    amount: bigint;
-}
-```
-
-### `QuoteUnshieldParams`
-
-```typescript
-export interface QuoteUnshieldParams {
-    network: Network;
-    token: Address;
-    amount: bigint;
-    to?: Address;
-}
 ```
 
 ### `QuotePrivateSendParams`
@@ -130,9 +62,9 @@ export interface QuotePrivateSendParams {
 
 ### `PrivacyQuote`
 
-The terms of one shield, unshield or private send for the active wallet. Pass it to the matching
-call before `expiresAt`; each quote can be used once. Quotes are frozen and only come from the
-`quote*` calls.
+The terms of one private send for the active wallet. Pass it to `privateSend` before
+`expiresAt`; each quote can be used once. Quotes are frozen and only come from
+`quotePrivateSend`.
 
 ```typescript
 export interface PrivacyQuote<K extends PrivacyQuoteKind = PrivacyQuoteKind> {
@@ -142,7 +74,7 @@ export interface PrivacyQuote<K extends PrivacyQuoteKind = PrivacyQuoteKind> {
     readonly amount: bigint;
     readonly fee: bigint;
     readonly total: bigint;
-    readonly to?: Address;
+    readonly to: Address;
     readonly expiresAt: string;
 }
 ```
@@ -150,16 +82,10 @@ export interface PrivacyQuote<K extends PrivacyQuoteKind = PrivacyQuoteKind> {
 ### `PrivacyQuoteKind`
 
 ```typescript
-export type PrivacyQuoteKind = "shield" | "unshield" | "privateSend";
+export type PrivacyQuoteKind = "privateSend";
 ```
 
-## Shield and private send
-
-### `PrivacyActions.shield`
-
-```typescript
-shield(quote: PrivacyQuote<"shield">, options?: DepositOptions): Promise<ShieldResult>;
-```
+## Private send
 
 ### `PrivacyActions.privateSend`
 
@@ -241,14 +167,6 @@ export interface NetworkFee {
 }
 ```
 
-### `ShieldResult`
-
-```typescript
-export interface ShieldResult {
-    readonly transactions: ReadonlyArray<PrivacyTransaction>;
-}
-```
-
 ### `PrivateSendResult`
 
 ```typescript
@@ -259,23 +177,7 @@ export interface PrivateSendResult {
 }
 ```
 
-## Unshield, delivery and recovery
-
-### `PrivacyActions.unshield`
-
-Sends no wallet transaction: the privacy service submits the withdrawal.
-
-```typescript
-unshield(quote: PrivacyQuote<"unshield">): Promise<UnshieldResult>;
-```
-
-### `UnshieldResult`
-
-```typescript
-export interface UnshieldResult {
-    readonly txnHash: Hex;
-}
-```
+## Delivery and recovery
 
 ### `PrivacyActions.getDeliveryStatus`
 
@@ -297,6 +199,35 @@ export interface GetDeliveryStatusParams {
 export interface DeliveryStatus {
     readonly status: "pending" | "delivered" | "failed";
     readonly txnHash?: Hex;
+}
+```
+
+### `PrivacyActions.getRecoverableBalances`
+
+Recoverable funds of the active wallet with a non-zero amount.
+
+```typescript
+getRecoverableBalances(params?: GetRecoverableBalancesParams): Promise<RecoverableBalance[]>;
+```
+
+### `GetRecoverableBalancesParams`
+
+```typescript
+export interface GetRecoverableBalancesParams {
+    networks?: ReadonlyArray<Network>;
+}
+```
+
+### `RecoverableBalance`
+
+Funds from private sends that were deposited but not delivered. The native token is
+`0x0000000000000000000000000000000000000000`. `recover` pays them back to the wallet.
+
+```typescript
+export interface RecoverableBalance {
+    readonly network: Network;
+    readonly token: Address;
+    readonly amount: bigint;
 }
 ```
 
@@ -330,10 +261,10 @@ export interface RecoverResult {
 ### `OMSWalletPrivacyError`
 
 An error from `oms.privacy`. `txnIds` lists every wallet transaction the operation had created
-when it failed, so for `shield` and `privateSend` an app can tell "no wallet transaction was sent"
-(empty) from "a deposit may have been sent" and reconcile with `wallet.getTransactionStatus` and
-`oms.privacy.getBalances`. `unshield` and `recover` send no wallet transaction, so their `txnIds`
-is always empty; the message says whether the withdrawal may have been submitted.
+when it failed, so for `privateSend` an app can tell "no wallet transaction was sent" (empty) from
+"a deposit may have been sent" and reconcile with `wallet.getTransactionStatus` and
+`oms.privacy.getRecoverableBalances`. `recover` sends no wallet transaction, so its `txnIds` is
+always empty; the message says whether the withdrawal may have been submitted.
 `cause` is only set to an `OMSWalletError` from the wallet.
 
 ```typescript
@@ -357,7 +288,7 @@ export declare function isOMSWalletPrivacyError(error: unknown): error is OMSWal
 ### `OMSWalletPrivacyErrorCode`
 
 ```typescript
-export type OMSWalletPrivacyErrorCode = "OMS_PRIVACY_UNSUPPORTED_NETWORK" | "OMS_PRIVACY_INVALID_PARAMS" | "OMS_PRIVACY_QUOTE_INVALID" | "OMS_PRIVACY_NO_WALLET" | "OMS_PRIVACY_WALLET_CHANGED" | "OMS_PRIVACY_WALLET_ERROR" | "OMS_PRIVACY_INSUFFICIENT_BALANCE" | "OMS_PRIVACY_NOTHING_TO_RECOVER" | "OMS_PRIVACY_NETWORK_FEE" | "OMS_PRIVACY_UNAUTHORIZED_TRANSACTION" | "OMS_PRIVACY_TRANSACTION_FAILED" | "OMS_PRIVACY_DELIVERY_FAILED" | "OMS_PRIVACY_DELIVERY_TIMEOUT" | "OMS_PRIVACY_KEY_MISMATCH" | "OMS_PRIVACY_SERVICE_ERROR";
+export type OMSWalletPrivacyErrorCode = "OMS_PRIVACY_UNSUPPORTED_NETWORK" | "OMS_PRIVACY_INVALID_PARAMS" | "OMS_PRIVACY_QUOTE_INVALID" | "OMS_PRIVACY_NO_WALLET" | "OMS_PRIVACY_WALLET_CHANGED" | "OMS_PRIVACY_WALLET_ERROR" | "OMS_PRIVACY_GUEST_SESSION" | "OMS_PRIVACY_NOTHING_TO_RECOVER" | "OMS_PRIVACY_NETWORK_FEE" | "OMS_PRIVACY_UNAUTHORIZED_TRANSACTION" | "OMS_PRIVACY_TRANSACTION_FAILED" | "OMS_PRIVACY_DELIVERY_FAILED" | "OMS_PRIVACY_DELIVERY_TIMEOUT" | "OMS_PRIVACY_KEY_MISMATCH" | "OMS_PRIVACY_SERVICE_ERROR";
 ```
 
 ### `OMSWalletPrivacyErrorParams`

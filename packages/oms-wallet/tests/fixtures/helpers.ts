@@ -63,7 +63,7 @@ export function jsonResponse(body: unknown, status = 200): Response {
 /**
  * A WaaS error body: `KeyExpired` (7203) by default, or `InvalidSignature` (7201), `KeyNotFound`
  * (7202), `UsageLimitExceeded` (7205), `PreconditionFailed` (7206), `Unauthorized` (7207),
- * `WebrpcBadRoute` (-2).
+ * `WalletNotFound` (7300), `AccountNotFound` (7301), `WebrpcBadRoute` (-2).
  */
 export function waasErrorResponse(
   name:
@@ -77,6 +77,11 @@ export function waasErrorResponse(
     | 'TransactionNotFound'
     | 'InvalidFeeOption'
     | 'GuardRejected'
+    | 'GuardUnavailable'
+    | 'TransactionBroadcastFailed'
+    | 'StepUpRequired'
+    | 'WalletNotFound'
+    | 'AccountNotFound'
     | 'WebrpcBadRoute' = 'KeyExpired'
 ) {
   const { code, status } = {
@@ -90,6 +95,11 @@ export function waasErrorResponse(
     TransactionNotFound: { code: 7308, status: 404 },
     InvalidFeeOption: { code: 7310, status: 400 },
     GuardRejected: { code: 7315, status: 403 },
+    GuardUnavailable: { code: 7316, status: 503 },
+    TransactionBroadcastFailed: { code: 7311, status: 502 },
+    StepUpRequired: { code: 7209, status: 401 },
+    WalletNotFound: { code: 7300, status: 404 },
+    AccountNotFound: { code: 7301, status: 404 },
     WebrpcBadRoute: { code: -2, status: 404 }
   }[name];
   return jsonResponse({ code, name, message: name, status }, status);
@@ -122,7 +132,8 @@ export function createWalletWithSession(
     projectId: 'project-id',
     environment: testEnvironment(),
     storage: options.storage ?? new MemoryStorageManager(),
-    credentialSigner: options.signer ?? new MockSigner()
+    credentialSigner: options.signer ?? new MockSigner(),
+    trustedPcr0s: null
   });
   const expiresAt = options.expiresAt ?? '2099-01-01T00:00:00Z';
   (wallet as any).persistSession(testWalletAccount('wallet-id', walletAddress, walletType), {

@@ -28,19 +28,12 @@ export interface PrivacyBackend {
   /** Throws if the backend would use other contracts than `contracts` on `chainId`. */
   checkContracts(chainId: number, contracts: PrivacyContracts): void;
   readAllowance(chainId: number, token: Address, owner: Address, spender: Address): Promise<bigint>;
-  /** The privacy fee for `amount`, and data `privateSend` or `unshield` needs to charge it. */
+  /** The privacy fee for `amount`, and data `privateSend` needs to charge it. */
   quoteFee(params: {
-    kind: 'privateSend' | 'unshield';
     chainId: number;
     token: Address;
     amount: bigint;
   }): Promise<{ fee: bigint; data: unknown }>;
-  /** The unsigned deposit call for a shield. Approvals are sent by the caller. */
-  buildShieldDeposit(params: {
-    chainId: number;
-    token: Address;
-    amount: bigint;
-  }): Promise<BackendWalletCall>;
   /**
    * Deposits and schedules delivery. Wallet transactions go through `send`, which returns the
    * on-chain hash or throws.
@@ -49,15 +42,6 @@ export interface PrivacyBackend {
     params: { chainId: number; token: Address; amount: bigint; to: Address; feeData: unknown },
     send: (call: BackendWalletCall) => Promise<Hex>
   ): Promise<{ deliveryId: string }>;
-  /** `beforeSubmit` throws to stop; it runs right before the withdrawal is handed to the service. */
-  unshield(params: {
-    chainId: number;
-    token: Address;
-    amount: bigint;
-    to: Address;
-    feeData: unknown;
-    beforeSubmit: () => void;
-  }): Promise<{ txnHash: Hex }>;
   /** `beforeSubmit` throws to stop; it runs right before the recovery is handed to the service. */
   recover(params: {
     chainId: number;
@@ -65,7 +49,6 @@ export interface PrivacyBackend {
     to: Address;
     beforeSubmit: () => void;
   }): Promise<{ txnHashes: Hex[] }>;
-  balances(chainIds: ReadonlyArray<number>): Promise<BackendBalance[]>;
   recoverableBalances(chainIds: ReadonlyArray<number>): Promise<BackendBalance[]>;
   deliveryStatus(deliveryId: string): Promise<DeliveryStatus>;
   destroy(): Promise<void>;

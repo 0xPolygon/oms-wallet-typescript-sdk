@@ -28,23 +28,25 @@ export function validateWalletImportReference(reference: string | undefined): vo
   }
 }
 
+/** X-Wing public keys are the raw ML-KEM-768 key followed by the X25519 key. */
+const xWingPublicKeyLength = 1216;
+
+/** Seals with HPKE X-Wing, HKDF-SHA256 and AES-256-GCM (`mlkem768-x25519-sha256-aes256gcm`). */
 export async function sealWalletImportPrivateKey(
   publicKey: string,
   privateKey: Uint8Array
 ): Promise<{ encapsulatedKey: string; ciphertext: string }> {
-  const { Aes256Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 } = await import('@hpke/core');
-  const cipherSuite = new CipherSuite({
-    kem: new DhkemP256HkdfSha256(),
-    kdf: new HkdfSha256(),
-    aead: new Aes256Gcm()
-  });
-  const recipientPublicKey = await crypto.subtle.importKey(
-    'spki',
-    toArrayBuffer(base64DecodeBytes(publicKey)),
-    { name: 'ECDH', namedCurve: 'P-256' },
-    true,
-    []
-  );
+  const rawPublicKey = base64DecodeBytes(publicKey);
+  if (rawPublicKey.length !== xWingPublicKeyLength) {
+    throw new Error('recipient publicKey is not an X-Wing public key');
+  }
+  const [{ Aes256Gcm, CipherSuite, HkdfSha256 }, { XWing }] = await Promise.all([
+    import('@hpke/core'),
+    import('@hpke/hybridkem-x-wing')
+  ]);
+  const kem = new XWing();
+  const cipherSuite = new CipherSuite({ kem, kdf: new HkdfSha256(), aead: new Aes256Gcm() });
+  const recipientPublicKey = await kem.deserializePublicKey(toArrayBuffer(rawPublicKey));
   const sealed = await cipherSuite.seal({ recipientPublicKey }, privateKey);
   return {
     encapsulatedKey: base64EncodeBytes(new Uint8Array(sealed.enc)),

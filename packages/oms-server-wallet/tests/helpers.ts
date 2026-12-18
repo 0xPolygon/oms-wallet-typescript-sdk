@@ -102,6 +102,8 @@ export class FakeWaas implements RpcTransport {
   chainSponsored = true;
   /** Sun charged for an unsponsored Tron transaction. */
   tronFee = '345000';
+  /** `maxBurn` a Tron quote reports; by default the cap the request set. `null` omits it. */
+  tronQuotedMaxBurn: string | null | undefined;
   /** Refuse the next Execute with this code before claiming the transaction. */
   executeRefusal: number | undefined;
   /** Where a claimed transaction is when its status is read. */
@@ -169,7 +171,7 @@ export class FakeWaas implements RpcTransport {
     if (method === 'UseWallet')
       return { wallet: this.all().find((wallet) => wallet.id === body.walletId) };
     if (method === 'PrepareSolanaTransfer' || method.startsWith('PrepareTron'))
-      return this.prepareChain(method === 'PrepareSolanaTransfer' ? 'solana' : 'tron');
+      return this.prepareChain(method === 'PrepareSolanaTransfer' ? 'solana' : 'tron', body);
     if (method === 'Execute' && this.chainTxns.has(body.txnId as string))
       return this.executeChain(body);
     if (method === 'TransactionStatus' && this.chainTxns.has(body.txnId as string)) {
@@ -238,7 +240,7 @@ export class FakeWaas implements RpcTransport {
     }
     throw new Error(`Unhandled fake RPC: ${method}`);
   }
-  private prepareChain(family: 'solana' | 'tron') {
+  private prepareChain(family: 'solana' | 'tron', body: Record<string, unknown>) {
     const txnId = `${family === 'solana' ? 'sol' : 'trx'}-txn-${this.chainTxns.size + 1}`;
     const feeOptions =
       this.chainSponsored || family === 'solana'
@@ -272,7 +274,10 @@ export class FakeWaas implements RpcTransport {
       status: 'quoted',
       sponsored: txn.sponsored,
       feeOptions,
-      expiresAt: new Date(txn.expiresAt).toISOString()
+      expiresAt: new Date(txn.expiresAt).toISOString(),
+      ...(family === 'tron' && this.tronQuotedMaxBurn !== null && body.maxBurn
+        ? { maxBurn: this.tronQuotedMaxBurn ?? body.maxBurn }
+        : {})
     };
   }
   private executeChain(body: Record<string, unknown>) {
@@ -331,7 +336,12 @@ export function sdkHarness<TApproval extends ApprovalMode = 'allow-immediate'>(
         approval: (overrideApproval ?? approval) as M,
         signing
       },
-      { transport: remote, clock: options.clock, creationRecheckDelaysMs: [0, 0, 0] }
+      {
+        transport: remote,
+        clock: options.clock,
+        creationRecheckDelaysMs: [0, 0, 0],
+        executeResendDelaysMs: [0, 0, 0]
+      }
     );
   return { store, remote, executor, create, client: create() };
 }

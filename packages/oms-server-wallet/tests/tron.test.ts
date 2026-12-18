@@ -139,6 +139,50 @@ describe('Tron transfers, calls and fees', () => {
     expect(calls(h, 'Execute')).toHaveLength(0);
   });
 
+  it('sends maxBurn and executes a quote that fits it', async () => {
+    const h = sdkHarness();
+    const op = await h.client.tron.sendTransfer({
+      idempotencyKey: 'trx-burn-1',
+      ...transfer,
+      maxBurn: '500000'
+    });
+    expect(calls(h, 'PrepareTronTransaction')[0].body).toMatchObject({ maxBurn: '500000' });
+    expect(op).toMatchObject({ status: 'pending', maxBurn: '500000' });
+    await h.client.tron.sendCall({ idempotencyKey: 'trx-burn-2', ...call, maxBurn: '700000' });
+    expect(calls(h, 'PrepareTronContractCall')[0].body).toMatchObject({ maxBurn: '700000' });
+  });
+
+  it.each([
+    ['WaaS omits the applied cap', null, 'INVALID_RESPONSE'],
+    ['WaaS reports a cap above it', '500001', 'FEE_LIMIT_EXCEEDED']
+  ])('refuses a maxBurn quote when %s, with nothing sent', async (_, quoted, code) => {
+    const h = sdkHarness();
+    h.remote.tronQuotedMaxBurn = quoted;
+    await expect(
+      h.client.tron.sendTransfer({ idempotencyKey: 'trx-burn-3', ...transfer, maxBurn: '500000' })
+    ).rejects.toMatchObject({ code });
+    expect(await h.client.tron.getOperation('trx-burn-3')).toMatchObject({
+      status: 'failed',
+      error: code
+    });
+    expect(calls(h, 'Execute')).toHaveLength(0);
+  });
+
+  it.each(['0', '-1', '1.5', 'abc', 5])(
+    'rejects maxBurn %s before any request',
+    async (maxBurn) => {
+      const h = sdkHarness();
+      await expect(
+        h.client.tron.sendTransfer({
+          idempotencyKey: 'trx-burn-4',
+          ...transfer,
+          maxBurn: maxBurn as string
+        })
+      ).rejects.toMatchObject({ code: 'INVALID_FEE' });
+      expect(h.remote.calls).toHaveLength(0);
+    }
+  );
+
   it('records a fee re-priced above the quote at Execute as failed, with nothing sent', async () => {
     const h = sdkHarness();
     h.remote.chainSponsored = false;

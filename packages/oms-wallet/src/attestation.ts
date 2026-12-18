@@ -1,3 +1,6 @@
+import type { AttestationVersion } from './internal/protocol/attestation.js';
+import type { AttestationPolicy, EndorsementConfig } from './internal/protocol/endorsement.js';
+
 import { attestationVerificationErrorPrefix } from './errors.js';
 import {
   ATTESTATION_BOUND_HEADER,
@@ -7,6 +10,7 @@ import {
   randomAttestationNonce,
   verifyAttestationDocument
 } from './internal/protocol/attestation.js';
+import { ATTESTATION_ENDORSEMENT_HEADER } from './internal/protocol/endorsement.js';
 import { untilAborted } from './signedFetch.js';
 
 type Fetch = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
@@ -22,9 +26,20 @@ class AttestationVerificationError extends Error {
  * Verifies the attestation of every response `fetch` returns. `fetch` must be the one that sends the
  * request as it is: a `Sequence/2` attestation binds the request's signature header, so the
  * header checked is the one sent. Verification stops when the request's signal aborts, so a stalled
- * check cannot hold the signed-request queue past the request's deadline.
+ * check cannot hold the signed-request queue past the request's deadline. `minimumVersion` is the
+ * oldest `user_data` format accepted.
+ *
+ * `endorsement` selects what trusts the enclave's PCR0; without it the policy is `pinned`, which
+ * requires the PCR0 in `trustedPcr0s` and ignores the response's endorsement header.
  */
-export function createAttestedFetch(fetch: Fetch, trustedPcr0s: ReadonlyArray<string>): Fetch {
+export function createAttestedFetch(
+  fetch: Fetch,
+  trustedPcr0s: ReadonlyArray<string>,
+  options: {
+    minimumVersion?: AttestationVersion;
+    endorsement?: { policy: AttestationPolicy; config: EndorsementConfig | undefined };
+  } = {}
+): Fetch {
   const trustedMeasurements = normalizeTrustedPcr0s(trustedPcr0s);
 
   return async (input: RequestInfo, init?: RequestInit): Promise<Response> => {
@@ -56,7 +71,11 @@ export function createAttestedFetch(fetch: Fetch, trustedPcr0s: ReadonlyArray<st
           requestBody: typeof requestInit.body === 'string' ? requestInit.body : '',
           responseBody,
           nonce,
-          trustedPcr0s: trustedMeasurements
+          trustedPcr0s: trustedMeasurements,
+          minimumVersion: options.minimumVersion,
+          policy: options.endorsement?.policy,
+          endorsementHeader: response.headers.get(ATTESTATION_ENDORSEMENT_HEADER),
+          endorsement: options.endorsement?.config
         }),
         signal
       );

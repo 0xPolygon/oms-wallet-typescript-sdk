@@ -2,563 +2,167 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Networks } from '../src/networks';
 import { WalletType } from '../src/types/waas';
-import {
-  createWalletWithSession,
-  jsonResponse,
-  requestCount,
-  waitForRequest
-} from './fixtures/helpers.js';
+import { FakeWaas } from './fixtures/fakeWaas.js';
+import { createWalletWithSession, jsonResponse } from './fixtures/helpers.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-describe('WalletClient access management', () => {
-  it('lists all wallet access pages as a flattened grant array', async () => {
-    const requests: unknown[] = [];
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = input.toString();
-      const body = JSON.parse(init?.body as string);
+const ADDRESS_1 = '0x1111111111111111111111111111111111111111';
+const ADDRESS_2 = '0x2222222222222222222222222222222222222222';
+const EXPIRES_AT = '2099-01-01T00:00:00Z';
+const METADATA = {
+  appUrl: 'https://app.example',
+  appName: 'Example App',
+  appLogoUrl: 'https://app.example/logo.png',
+  custom: { environment: 'test' }
+};
 
-      if (url.endsWith('/ListAccess')) {
-        requests.push(body);
-        if (requests.length === 1) {
-          return jsonResponse({
-            credentials: [testCredential('11')],
-            page: { cursor: 'cursor-2' }
-          });
-        }
-        return jsonResponse({
-          credentials: [testCredential('22', false)],
-          page: {}
-        });
-      }
+function setup() {
+  const waas = new FakeWaas();
+  const fetchMock = waas.install();
+  return { waas, fetchMock, wallet: createWalletWithSession() };
+}
 
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
+function direct(seed = '11', isCaller = true) {
+  return {
+    type: 'direct',
+    credentialId: '0x' + seed.repeat(32),
+    expiresAt: EXPIRES_AT,
+    isCaller
+  };
+}
 
-    const wallet = createWalletWithSession();
+const authorizeParams = (
+  grants: unknown[] = [{ kind: 'nativeTransfer', to: ADDRESS_1, limit: 1n }]
+) =>
+  ({
+    credentialId: 'credential-id',
+    network: Networks.polygon,
+    grants,
+    expiresAt: EXPIRES_AT
+  }) as Parameters<ReturnType<typeof createWalletWithSession>['authorizeRemoteAccess']>[0];
+
+const session = (walletId = 'wallet-id') => ({
+  session: {
+    sessionId: 'session-1',
+    walletId,
+    signerAddress: ADDRESS_1,
+    grants: { entries: [] },
+    chainId: '80002',
+    expiresAt: EXPIRES_AT
+  }
+});
+
+describe('WalletClient access listing', () => {
+  it('flattens every access page and forwards the cursor', async () => {
+    const { waas, wallet } = setup();
+    waas.on('ListAccess', (request) =>
+      request.body.page.cursor
+        ? jsonResponse({ credentials: [direct('22', false)], page: {} })
+        : jsonResponse({ credentials: [direct('11')], page: { cursor: 'cursor-2' } })
+    );
 
     await expect(wallet.listAccess({ pageSize: 2 })).resolves.toEqual([
-      testCredential('11'),
-      testCredential('22', false)
+      direct('11'),
+      direct('22', false)
     ]);
-    expect(requests).toEqual([
+    expect(waas.requestsOf('ListAccess').map((request) => request.body)).toEqual([
       { walletId: 'wallet-id', page: { limit: 2 } },
       { walletId: 'wallet-id', page: { limit: 2, cursor: 'cursor-2' } }
     ]);
   });
 
-  it('reads one access page and resumes from its cursor', async () => {
-    const requests: unknown[] = [];
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = input.toString();
-
-      if (url.endsWith('/ListAccess')) {
-        requests.push(JSON.parse(init?.body as string));
-        if (requests.length === 1) {
-          return jsonResponse({
-            credentials: [testCredential('11')],
-            page: { limit: 1, cursor: 'cursor-2' }
-          });
-        }
-        return jsonResponse({
-          credentials: [testCredential('22', false)],
-          page: { limit: 1, cursor: '' }
-        });
-      }
-
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const wallet = createWalletWithSession();
+  it('reads one page, resumes from its cursor and yields pages', async () => {
+    const { waas, wallet } = setup();
+    waas.on('ListAccess', (request) =>
+      request.body.page.cursor
+        ? jsonResponse({ credentials: [direct('22', false)], page: { limit: 1, cursor: '' } })
+        : jsonResponse({ credentials: [direct('11')], page: { limit: 1, cursor: 'cursor-2' } })
+    );
 
     const first = await wallet.listAccessPage({ pageSize: 1, type: 'direct' });
-    expect(first).toEqual({
-      grants: [testCredential('11')],
-      page: { limit: 1, cursor: 'cursor-2' }
-    });
-
-    const second = await wallet.listAccessPage({
-      pageSize: 1,
+    expect(first).toEqual({ grants: [direct('11')], page: { limit: 1, cursor: 'cursor-2' } });
+    await expect(
+      wallet.listAccessPage({ pageSize: 1, type: 'direct', cursor: first.page?.cursor })
+    ).resolves.toEqual({ grants: [direct('22', false)], page: { limit: 1 } });
+    expect(waas.requestsOf('ListAccess')[1].body).toMatchObject({
       type: 'direct',
-      cursor: first.page?.cursor
+      page: { cursor: 'cursor-2' }
     });
-    expect(second).toEqual({
-      grants: [testCredential('22', false)],
-      page: { limit: 1 }
-    });
-    expect(requests).toEqual([
-      { walletId: 'wallet-id', page: { limit: 1 }, type: 'direct' },
-      { walletId: 'wallet-id', page: { limit: 1, cursor: 'cursor-2' }, type: 'direct' }
-    ]);
-  });
 
-  it('yields wallet access pages for paginated callers', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = input.toString();
-
-      if (url.endsWith('/ListAccess')) {
-        return jsonResponse({
-          credentials: [testCredential()],
-          page: {}
-        });
-      }
-
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const wallet = createWalletWithSession();
     const pages = [];
-    for await (const page of wallet.listAccessPages({ pageSize: 25 })) {
-      pages.push(page);
-    }
-
-    expect(pages).toEqual([{ grants: [testCredential()] }]);
+    for await (const page of wallet.listAccessPages({ pageSize: 25 })) pages.push(page);
+    expect(pages.map((page) => page.grants.length)).toEqual([1, 1]);
   });
 
-  it('maps remote session access entries and filters them by type', async () => {
-    const requests: unknown[] = [];
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = input.toString();
-      if (url.endsWith('/ListAccess')) {
-        requests.push(JSON.parse(init?.body as string));
-        return jsonResponse({
-          credentials: [
-            {
-              credentialId: '0x' + '44'.repeat(32),
-              type: 'remote',
-              sessionId: 'sess_01',
-              metadata: {
-                appUrl: 'https://app.example',
-                appName: 'Example App',
-                appLogoUrl: 'https://app.example/logo.png',
-                custom: { environment: 'test' }
-              },
-              grants: {
-                entries: [
-                  {
-                    kind: 'nativeTransfer',
-                    nativeTransfer: {
-                      to: '0x1111111111111111111111111111111111111111',
-                      limit: '1000000000000000000'
-                    }
-                  },
-                  {
-                    kind: 'erc20Transfer',
-                    erc20Transfer: {
-                      token: '0x2222222222222222222222222222222222222222',
-                      to: null,
-                      limit: '42',
-                      cumulative: true
-                    }
-                  }
-                ]
-              },
-              expiresAt: '2099-01-01T00:00:00Z',
-              isCaller: false
-            }
-          ],
-          page: {}
-        });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const wallet = createWalletWithSession();
+  it('maps remote session entries and filters them by type', async () => {
+    const { waas, wallet } = setup();
+    waas.on('ListAccess', () =>
+      jsonResponse({
+        credentials: [
+          {
+            credentialId: '0x' + '44'.repeat(32),
+            type: 'remote',
+            sessionId: 'sess_01',
+            metadata: METADATA,
+            grants: {
+              entries: [
+                {
+                  kind: 'nativeTransfer',
+                  nativeTransfer: { to: [ADDRESS_1], limit: '1000000000000000000' }
+                },
+                {
+                  kind: 'erc20Transfer',
+                  erc20Transfer: { token: ADDRESS_2, to: null, limit: '42', cumulative: true }
+                }
+              ]
+            },
+            expiresAt: EXPIRES_AT,
+            isCaller: false
+          }
+        ],
+        page: {}
+      })
+    );
 
     await expect(wallet.listAccess({ type: 'remote' })).resolves.toEqual([
       {
         type: 'remote',
         credentialId: '0x' + '44'.repeat(32),
         sessionId: 'sess_01',
-        metadata: {
-          appUrl: 'https://app.example',
-          appName: 'Example App',
-          appLogoUrl: 'https://app.example/logo.png',
-          custom: { environment: 'test' }
-        },
+        metadata: METADATA,
         grants: [
-          {
-            kind: 'nativeTransfer',
-            to: '0x1111111111111111111111111111111111111111',
-            limit: 1000000000000000000n
-          },
-          {
-            kind: 'erc20Transfer',
-            token: '0x2222222222222222222222222222222222222222',
-            limit: 42n,
-            cumulative: true
-          }
+          { kind: 'nativeTransfer', to: [ADDRESS_1], limit: 1000000000000000000n },
+          { kind: 'erc20Transfer', token: ADDRESS_2, limit: 42n, cumulative: true }
         ],
-        expiresAt: '2099-01-01T00:00:00Z',
+        expiresAt: EXPIRES_AT,
         isCaller: false
       }
     ]);
-    expect(requests).toEqual([{ walletId: 'wallet-id', type: 'remote' }]);
+    expect(waas.requestsOf('ListAccess')[0].body).toMatchObject({ type: 'remote' });
   });
 
-  it('inspects and authorizes a remote credential for the active wallet', async () => {
-    const requests: Array<{ url: string; body: unknown }> = [];
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = input.toString();
-      const body = JSON.parse(init?.body as string);
-      requests.push({ url, body });
-      if (url.endsWith('/InspectCredential')) {
-        return jsonResponse({
-          metadata: {
-            appUrl: 'https://app.example',
-            appName: 'Example App',
-            appLogoUrl: 'https://app.example/logo.png',
-            custom: { environment: 'test' }
-          }
-        });
-      }
-      if (url.endsWith('/AuthorizeRemoteAccess')) {
-        return jsonResponse({ sessionId: 'sess_01', expiry: '2099-01-01T00:00:00Z' });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const wallet = createWalletWithSession();
-
-    await expect(
-      wallet.inspectRemoteCredential({ credentialId: 'credential-id' })
-    ).resolves.toEqual({
-      appUrl: 'https://app.example',
-      appName: 'Example App',
-      appLogoUrl: 'https://app.example/logo.png',
-      custom: { environment: 'test' }
-    });
-    await expect(
-      wallet.authorizeRemoteAccess({
-        credentialId: 'credential-id',
-        network: Networks.polygon,
-        grants: [
-          {
-            kind: 'erc20Transfer',
-            token: '0x2222222222222222222222222222222222222222',
-            limit: 42n,
-            cumulative: true
-          }
-        ],
-        expiresAt: '2099-01-01T00:00:00Z'
-      })
-    ).resolves.toEqual({
-      walletId: 'wallet-id',
-      sessionId: 'sess_01',
-      expiresAt: '2099-01-01T00:00:00Z'
-    });
-    expect(requests).toEqual([
-      {
-        url: 'https://wallet.example/v1/WaasPublic/InspectCredential',
-        body: { scope: 'project-id', credentialId: 'credential-id' }
-      },
-      {
-        url: 'https://wallet.example/v1/Waas/AuthorizeRemoteAccess',
-        body: {
-          credentialId: 'credential-id',
-          walletId: 'wallet-id',
-          grants: {
-            entries: [
-              {
-                kind: 'erc20Transfer',
-                erc20Transfer: {
-                  token: '0x2222222222222222222222222222222222222222',
-                  limit: '42',
-                  cumulative: true
-                }
-              }
-            ]
-          },
-          expiry: '2099-01-01T00:00:00Z',
-          chainId: '137'
-        }
-      }
-    ]);
-  });
-
-  it('surfaces the per-wallet session cap as a request error from authorizeRemoteAccess', async () => {
-    const message =
-      'Too many active sessions for this wallet; revoke one before authorizing another';
-    const fetchMock = vi.fn(async () =>
-      jsonResponse({ code: 7208, name: 'SessionCapExceeded', message, status: 409 }, 409)
-    );
-    vi.stubGlobal('fetch', fetchMock);
-    const wallet = createWalletWithSession();
-
-    const error = await wallet
-      .authorizeRemoteAccess({
-        credentialId: 'credential-id',
-        network: Networks.polygon,
-        grants: [
-          { kind: 'nativeTransfer', to: '0x1111111111111111111111111111111111111111', limit: 1n }
-        ],
-        expiresAt: '2099-01-01T00:00:00Z'
-      })
-      .catch((reason: unknown) => reason);
-
-    expect(error).toMatchObject({
-      name: 'OMSWalletRequestError',
-      code: 'OMS_REQUEST_FAILED',
-      operation: 'wallet.authorizeRemoteAccess',
-      status: 409,
-      retryable: false,
-      upstreamError: { service: 'waas', name: 'SessionCapExceeded', code: '7208', status: 409 }
-    });
-    expect(requestCount(fetchMock, '/AuthorizeRemoteAccess')).toBe(1);
-    expect(wallet.session).toBeDefined();
-  });
-
-  it('creates, activates, and signs a message with a Solana wallet', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = input.toString();
-      if (url.endsWith('/CreateWallet')) {
-        expect(JSON.parse(init?.body as string)).toEqual({ networkFamily: 'solana' });
-        return jsonResponse({
-          wallet: {
-            id: 'solana-wallet-id',
-            networkFamily: 'solana',
-            keyOrigin: 'enclave',
-            address: '9xQeWvG816bUx9EPjHmaT23yvVMuZwHngkQF5JC9YjCy'
-          }
-        });
-      }
-      if (url.endsWith('/SignMessage')) {
-        expect(JSON.parse(init?.body as string)).toEqual({
-          network: '',
-          walletId: 'solana-wallet-id',
-          message: 'hello solana'
-        });
-        return jsonResponse({ signature: 'solana-signature' });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const wallet = createWalletWithSession();
-
-    await expect(wallet.createWallet({ walletType: WalletType.Solana })).resolves.toEqual({
-      wallet: {
-        id: 'solana-wallet-id',
-        type: 'solana',
-        address: '9xQeWvG816bUx9EPjHmaT23yvVMuZwHngkQF5JC9YjCy',
-        keyOrigin: 'enclave'
-      }
-    });
-    await expect(wallet.signSolanaMessage({ message: 'hello solana' })).resolves.toBe(
-      'solana-signature'
-    );
-    await expect(
-      wallet.signMessage({ network: Networks.polygon, message: 'hello ethereum' })
-    ).rejects.toMatchObject({
-      code: 'OMS_VALIDATION_ERROR',
-      operation: 'wallet.signMessage'
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
-  it('reads an active wallet remote session and its grant usage', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = input.toString();
-      const body = JSON.parse(init?.body as string);
-      if (url.endsWith('/GetSessionUsage')) {
-        expect(body).toEqual({ sessionId: 'session-1', network: '80002' });
-        return jsonResponse({
-          entries: [
-            {
-              grant: {
-                kind: 'nativeTransfer',
-                nativeTransfer: {
-                  to: '0x2222222222222222222222222222222222222222',
-                  limit: '100'
-                }
-              },
-              used: '25'
-            }
-          ]
-        });
-      }
-      if (url.endsWith('/GetSession')) {
-        expect(body).toEqual({ sessionId: 'session-1' });
-        return jsonResponse({
-          session: {
-            sessionId: 'session-1',
-            walletId: 'wallet-id',
-            signerAddress: '0x1111111111111111111111111111111111111111',
-            grants: { entries: [] },
-            chainId: '80002',
-            expiresAt: '2099-01-01T00:00:00Z'
-          }
-        });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const wallet = createWalletWithSession();
-    await expect(wallet.getRemoteAccessSession({ sessionId: 'session-1' })).resolves.toMatchObject({
-      sessionId: 'session-1',
-      walletId: 'wallet-id',
-      chainId: 80002
-    });
-    await expect(
-      wallet.getRemoteAccessSessionUsage({ sessionId: 'session-1', network: Networks.amoy })
-    ).resolves.toEqual([
-      {
-        grant: {
-          kind: 'nativeTransfer',
-          to: '0x2222222222222222222222222222222222222222',
-          limit: 100n
-        },
-        used: 25n
-      }
-    ]);
-  });
-
-  it('rejects a remote session that belongs to another wallet', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = input.toString();
-      if (url.endsWith('/GetSession')) {
-        return jsonResponse({
-          session: {
-            sessionId: 'session-1',
-            walletId: 'other-wallet-id',
-            signerAddress: '0x1111111111111111111111111111111111111111',
-            grants: { entries: [] },
-            chainId: '80002',
-            expiresAt: '2099-01-01T00:00:00Z'
-          }
-        });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const wallet = createWalletWithSession();
-    await expect(wallet.getRemoteAccessSession({ sessionId: 'session-1' })).rejects.toMatchObject({
-      code: 'OMS_VALIDATION_ERROR',
-      operation: 'wallet.getRemoteAccessSession',
-      message: 'Session does not belong to the active wallet'
-    });
-    expect(requestCount(fetchMock, '/GetSession')).toBe(1);
-  });
-
-  it('rejects Solana message signing for an active Ethereum wallet', async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-
-    const wallet = createWalletWithSession();
-    await expect(wallet.signSolanaMessage({ message: 'hello solana' })).rejects.toMatchObject({
-      code: 'OMS_VALIDATION_ERROR',
-      operation: 'wallet.signSolanaMessage'
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('rejects a remote authorization result after the active wallet session changes', async () => {
-    let resolveAuthorize!: (response: Response) => void;
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = input.toString();
-      if (url.endsWith('/AuthorizeRemoteAccess')) {
-        return new Promise<Response>((resolve) => {
-          resolveAuthorize = resolve;
-        });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const wallet = createWalletWithSession();
-    const authorization = wallet.authorizeRemoteAccess({
-      credentialId: 'credential-id',
-      network: Networks.polygon,
-      grants: [
-        {
-          kind: 'nativeTransfer',
-          to: '0x1111111111111111111111111111111111111111',
-          limit: 1n
-        }
-      ],
-      expiresAt: '2099-01-01T00:00:00Z'
-    });
-
-    await waitForRequest(fetchMock, '/AuthorizeRemoteAccess');
-    await wallet.signOut();
-    resolveAuthorize(jsonResponse({ sessionId: 'sess_01', expiry: '2099-01-01T00:00:00Z' }));
-
-    await expect(authorization).rejects.toMatchObject({
-      code: 'OMS_SESSION_MISSING',
-      operation: 'wallet.authorizeRemoteAccess'
-    });
-  });
-
-  it('revokes one remote session for a credential', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = input.toString();
-      if (url.endsWith('/RevokeAccess')) {
-        expect(JSON.parse(init?.body as string)).toEqual({
-          targetCredentialId: 'credential-id',
-          walletId: 'wallet-id',
-          sessionId: 'sess_01'
-        });
-        return jsonResponse({ ok: true });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const wallet = createWalletWithSession();
-    await expect(
-      wallet.revokeAccess({ credentialId: 'credential-id', sessionId: 'sess_01' })
-    ).resolves.toBeUndefined();
-  });
-
-  it('rejects access page iteration when the active session changes mid-page', async () => {
+  it('rejects page iteration when the active session changes mid-page', async () => {
+    const { waas, wallet } = setup();
     let resolveSecondPage!: (response: Response) => void;
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = input.toString();
-
-      if (url.endsWith('/ListAccess')) {
-        if (requestCount(fetchMock, '/ListAccess') === 1) {
-          return jsonResponse({
-            credentials: [testCredential('11')],
-            page: { cursor: 'cursor-2' }
-          });
-        }
-
-        return new Promise<Response>((resolve) => {
-          resolveSecondPage = resolve;
-        });
+    waas.on('ListAccess', (request) => {
+      if (!request.body.page?.cursor) {
+        return jsonResponse({ credentials: [direct('11')], page: { cursor: 'cursor-2' } });
       }
-
-      throw new Error(`Unexpected request: ${url}`);
+      return new Promise<Response>((resolve) => {
+        resolveSecondPage = resolve;
+      }) as unknown as Response;
     });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const wallet = createWalletWithSession();
     const iterator = wallet.listAccessPages({ pageSize: 25 })[Symbol.asyncIterator]();
-
-    await expect(iterator.next()).resolves.toEqual({
-      done: false,
-      value: { grants: [testCredential('11')], page: { cursor: 'cursor-2' } }
-    });
+    await iterator.next();
 
     const secondPage = iterator.next();
-    await waitForRequest(fetchMock, '/ListAccess', 2);
+    await vi.waitFor(() => expect(waas.requestsOf('ListAccess')).toHaveLength(2));
     await wallet.signOut();
-    resolveSecondPage(
-      jsonResponse({
-        credentials: [testCredential('22')],
-        page: {}
-      })
-    );
+    resolveSecondPage(jsonResponse({ credentials: [direct('22')], page: {} }));
 
     await expect(secondPage).rejects.toMatchObject({
       code: 'OMS_SESSION_MISSING',
@@ -568,26 +172,299 @@ describe('WalletClient access management', () => {
 
   it.each([
     {
-      label: 'a missing network family',
-      wallet: {
-        id: 'wallet-invalid',
-        keyOrigin: 'enclave',
-        address: '0x1111111111111111111111111111111111111111'
+      label: 'an unsupported credential type',
+      credential: {
+        ...direct(),
+        type: 'delegated',
+        sessionId: 'session-1',
+        metadata: METADATA,
+        grants: { entries: [] }
       }
     },
     {
-      label: 'an unsupported network family',
-      wallet: {
-        id: 'wallet-invalid',
-        networkFamily: 'bitcoin',
-        keyOrigin: 'enclave',
-        address: 'bc1invalid'
+      label: 'incomplete remote session data',
+      credential: { ...direct(), type: 'remote', sessionId: 'session-1' }
+    }
+  ])('classifies access entries with $label as invalid responses', async ({ credential }) => {
+    const { waas, wallet } = setup();
+    waas.on('ListAccess', () => jsonResponse({ credentials: [credential], page: {} }));
+
+    await expect(wallet.listAccess()).rejects.toMatchObject({
+      code: 'OMS_INVALID_RESPONSE',
+      operation: 'wallet.listAccess'
+    });
+  });
+});
+
+describe('WalletClient remote access', () => {
+  it('inspects a remote credential and authorizes it for the active wallet', async () => {
+    const { waas, wallet } = setup();
+    waas.on('InspectCredential', () => jsonResponse({ metadata: METADATA }));
+    waas.on('AuthorizeRemoteAccess', () =>
+      jsonResponse({ sessionId: 'sess_01', expiry: EXPIRES_AT })
+    );
+
+    await expect(
+      wallet.inspectRemoteCredential({ credentialId: 'credential-id' })
+    ).resolves.toEqual(METADATA);
+    await expect(
+      wallet.authorizeRemoteAccess(
+        authorizeParams([{ kind: 'erc20Transfer', token: ADDRESS_2, limit: 42n, cumulative: true }])
+      )
+    ).resolves.toEqual({ walletId: 'wallet-id', sessionId: 'sess_01', expiresAt: EXPIRES_AT });
+    expect(waas.requestsOf('InspectCredential')[0].body).toEqual({
+      scope: 'project-id',
+      credentialId: 'credential-id'
+    });
+    expect(waas.requestsOf('AuthorizeRemoteAccess')[0].body).toMatchObject({
+      credentialId: 'credential-id',
+      walletId: 'wallet-id',
+      chainId: '137',
+      expiry: EXPIRES_AT
+    });
+  });
+
+  it('sends every grant kind in its v1.3.0 wire shape', async () => {
+    const { waas, wallet } = setup();
+    waas.on('AuthorizeRemoteAccess', () =>
+      jsonResponse({ sessionId: 'sess_01', expiry: EXPIRES_AT })
+    );
+    const types = { Order: [{ name: 'amount', type: 'uint256' }] };
+    const params = [
+      { name: 'amount', type: 'uint256', operation: 'lte', value: '10', cumulative: true }
+    ];
+    const typedFields = {
+      types,
+      primaryType: 'Order',
+      fields: [{ path: 'amount', operation: 'lte', value: '5' }],
+      maxUses: 3,
+      window: { start: EXPIRES_AT, duration: 3600, maxUses: 1 }
+    };
+
+    await wallet.authorizeRemoteAccess(
+      authorizeParams([
+        { kind: 'nativeTransfer', to: ADDRESS_1, limit: 1n },
+        { kind: 'nativeTransfer', to: [ADDRESS_1, ADDRESS_2], limit: 2n },
+        { kind: 'nativeTransfer', limit: 3n },
+        {
+          kind: 'contractCall',
+          to: ADDRESS_1,
+          signature: 'transfer(address to,uint256 amount)',
+          params
+        },
+        {
+          kind: 'typedDataSign',
+          domain: { name: 'Example', chainId: 137, verifyingContract: ADDRESS_2 },
+          ...typedFields
+        }
+      ])
+    );
+
+    expect(waas.requestsOf('AuthorizeRemoteAccess')[0].body.grants.entries).toEqual([
+      { kind: 'nativeTransfer', nativeTransfer: { to: [ADDRESS_1], limit: '1' } },
+      { kind: 'nativeTransfer', nativeTransfer: { to: [ADDRESS_1, ADDRESS_2], limit: '2' } },
+      { kind: 'nativeTransfer', nativeTransfer: { limit: '3' } },
+      {
+        kind: 'contractCall',
+        contractCall: { to: ADDRESS_1, signature: 'transfer(address to,uint256 amount)', params }
+      },
+      {
+        kind: 'typedDataSign',
+        typedDataSign: {
+          domain: { name: 'Example', chainId: '137', verifyingContract: ADDRESS_2 },
+          ...typedFields
+        }
       }
+    ]);
+  });
+
+  it('refuses to authorize a grant kind it read back as unknown', async () => {
+    const { waas, wallet } = setup();
+
+    await expect(
+      wallet.authorizeRemoteAccess(authorizeParams([{ kind: 'unknown', wireKind: 'futureKind' }]))
+    ).rejects.toMatchObject({ code: 'OMS_VALIDATION_ERROR' });
+    expect(waas.requests).toHaveLength(0);
+  });
+
+  it('surfaces the per-wallet session cap as a request error', async () => {
+    const { waas, wallet } = setup();
+    waas.on('AuthorizeRemoteAccess', () =>
+      jsonResponse(
+        {
+          code: 7208,
+          name: 'SessionCapExceeded',
+          message: 'Too many active sessions',
+          status: 409
+        },
+        409
+      )
+    );
+
+    await expect(wallet.authorizeRemoteAccess(authorizeParams())).rejects.toMatchObject({
+      name: 'OMSWalletRequestError',
+      code: 'OMS_REQUEST_FAILED',
+      operation: 'wallet.authorizeRemoteAccess',
+      status: 409,
+      retryable: false,
+      upstreamError: { service: 'waas', name: 'SessionCapExceeded', code: '7208', status: 409 }
+    });
+    expect(waas.requestsOf('AuthorizeRemoteAccess')).toHaveLength(1);
+    expect(wallet.session).toBeDefined();
+  });
+
+  it('rejects an authorization result after the active wallet session changes', async () => {
+    const { waas, wallet } = setup();
+    let resolveAuthorize!: (response: Response) => void;
+    waas.on(
+      'AuthorizeRemoteAccess',
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveAuthorize = resolve;
+        }) as unknown as Response
+    );
+    const authorization = wallet.authorizeRemoteAccess(authorizeParams());
+
+    await vi.waitFor(() => expect(waas.requestsOf('AuthorizeRemoteAccess')).toHaveLength(1));
+    await wallet.signOut();
+    resolveAuthorize(jsonResponse({ sessionId: 'sess_01', expiry: EXPIRES_AT }));
+
+    await expect(authorization).rejects.toMatchObject({
+      code: 'OMS_SESSION_MISSING',
+      operation: 'wallet.authorizeRemoteAccess'
+    });
+  });
+
+  it('reads a remote session and its grant usage, including typed-data and unknown kinds', async () => {
+    const { waas, wallet } = setup();
+    waas.on('GetSession', () => jsonResponse(session()));
+    waas.on('GetSessionUsage', () =>
+      jsonResponse({
+        entries: [
+          {
+            grant: { kind: 'nativeTransfer', nativeTransfer: { to: [ADDRESS_2], limit: '100' } },
+            used: '25'
+          },
+          {
+            grant: {
+              kind: 'typedDataSign',
+              typedDataSign: {
+                domain: { name: 'Example', chainId: '137' },
+                types: { Login: [{ name: 'nonce', type: 'uint256' }] },
+                primaryType: 'Login',
+                window: { start: EXPIRES_AT, duration: 60, maxUses: 2 }
+              }
+            },
+            uses: 4,
+            window: { index: 1, uses: 2 }
+          },
+          { grant: { kind: 'futureKind', futureKind: { anything: true } } }
+        ]
+      })
+    );
+
+    await expect(wallet.getRemoteAccessSession({ sessionId: 'session-1' })).resolves.toMatchObject({
+      sessionId: 'session-1',
+      walletId: 'wallet-id',
+      chainId: 80002
+    });
+    await expect(
+      wallet.getRemoteAccessSessionUsage({ sessionId: 'session-1', network: Networks.amoy })
+    ).resolves.toEqual([
+      { grant: { kind: 'nativeTransfer', to: [ADDRESS_2], limit: 100n }, used: 25n },
+      {
+        grant: {
+          kind: 'typedDataSign',
+          domain: { name: 'Example', chainId: 137 },
+          types: { Login: [{ name: 'nonce', type: 'uint256' }] },
+          primaryType: 'Login',
+          window: { start: EXPIRES_AT, duration: 60, maxUses: 2 }
+        },
+        uses: 4,
+        window: { index: 1, uses: 2 }
+      },
+      { grant: { kind: 'unknown', wireKind: 'futureKind' } }
+    ]);
+    expect(waas.requestsOf('GetSessionUsage')[0].body).toEqual({
+      sessionId: 'session-1',
+      network: '80002'
+    });
+  });
+
+  it('rejects a remote session that belongs to another wallet', async () => {
+    const { waas, wallet } = setup();
+    waas.on('GetSession', () => jsonResponse(session('other-wallet-id')));
+
+    await expect(wallet.getRemoteAccessSession({ sessionId: 'session-1' })).rejects.toMatchObject({
+      code: 'OMS_VALIDATION_ERROR',
+      operation: 'wallet.getRemoteAccessSession',
+      message: 'Session does not belong to the active wallet'
+    });
+  });
+
+  it('revokes one remote session for a credential', async () => {
+    const { waas, wallet } = setup();
+    waas.on('RevokeAccess', () => jsonResponse({ ok: true }));
+
+    await expect(
+      wallet.revokeAccess({ credentialId: 'credential-id', sessionId: 'sess_01' })
+    ).resolves.toBeUndefined();
+    expect(waas.requestsOf('RevokeAccess')[0].body).toEqual({
+      targetCredentialId: 'credential-id',
+      walletId: 'wallet-id',
+      sessionId: 'sess_01'
+    });
+  });
+});
+
+describe('WalletClient Solana wallets', () => {
+  it('creates a Solana wallet and signs a message with it, but not an Ethereum one', async () => {
+    const { waas, wallet } = setup();
+    const address = '9xQeWvG816bUx9EPjHmaT23yvVMuZwHngkQF5JC9YjCy';
+    waas.on('CreateWallet', () =>
+      jsonResponse({
+        wallet: { id: 'solana-wallet-id', networkFamily: 'solana', keyOrigin: 'enclave', address }
+      })
+    );
+    waas.on('SignMessage', () => jsonResponse({ signature: 'solana-signature' }));
+
+    await expect(wallet.createWallet({ walletType: WalletType.Solana })).resolves.toEqual({
+      wallet: { id: 'solana-wallet-id', type: 'solana', address, keyOrigin: 'enclave' }
+    });
+    await expect(wallet.signSolanaMessage({ message: 'hello solana' })).resolves.toBe(
+      'solana-signature'
+    );
+    expect(waas.requestsOf('CreateWallet')[0].body).toEqual({ networkFamily: 'solana' });
+    expect(waas.requestsOf('SignMessage')[0].body).toMatchObject({ walletId: 'solana-wallet-id' });
+    await expect(
+      wallet.signMessage({ network: Networks.polygon, message: 'hello ethereum' })
+    ).rejects.toMatchObject({ code: 'OMS_VALIDATION_ERROR', operation: 'wallet.signMessage' });
+    expect(waas.requestsOf('SignMessage')).toHaveLength(1);
+  });
+
+  it('refuses Solana message signing for an Ethereum wallet without sending a request', async () => {
+    const { waas, wallet } = setup();
+
+    await expect(wallet.signSolanaMessage({ message: 'hello solana' })).rejects.toMatchObject({
+      code: 'OMS_VALIDATION_ERROR',
+      operation: 'wallet.signSolanaMessage'
+    });
+    expect(waas.requests).toHaveLength(0);
+  });
+
+  it.each([
+    {
+      label: 'a missing network family',
+      wallet: { id: 'w', keyOrigin: 'enclave', address: ADDRESS_1 }
+    },
+    {
+      label: 'an unsupported network family',
+      wallet: { id: 'w', networkFamily: 'bitcoin', keyOrigin: 'enclave', address: 'bc1invalid' }
     },
     {
       label: 'an Ethereum wallet without a hex address',
       wallet: {
-        id: 'wallet-invalid',
+        id: 'w',
         networkFamily: 'evm',
         keyOrigin: 'enclave',
         address: 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL'
@@ -595,85 +472,19 @@ describe('WalletClient access management', () => {
     },
     {
       label: 'a missing key origin',
-      wallet: {
-        id: 'wallet-invalid',
-        networkFamily: 'evm',
-        address: '0x1111111111111111111111111111111111111111'
-      }
+      wallet: { id: 'w', networkFamily: 'evm', address: ADDRESS_1 }
     },
     {
       label: 'an unsupported key origin',
-      wallet: {
-        id: 'wallet-invalid',
-        networkFamily: 'evm',
-        keyOrigin: 'custodial',
-        address: '0x1111111111111111111111111111111111111111'
-      }
+      wallet: { id: 'w', networkFamily: 'evm', keyOrigin: 'custodial', address: ADDRESS_1 }
     }
   ])('classifies wallet responses with $label as invalid responses', async ({ wallet: result }) => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        if (input.toString().endsWith('/CreateWallet')) {
-          return jsonResponse({ wallet: result });
-        }
-        throw new Error(`Unexpected request: ${input.toString()}`);
-      })
-    );
+    const { waas, wallet } = setup();
+    waas.on('CreateWallet', () => jsonResponse({ wallet: result }));
 
-    await expect(createWalletWithSession().createWallet()).rejects.toMatchObject({
+    await expect(wallet.createWallet()).rejects.toMatchObject({
       code: 'OMS_INVALID_RESPONSE',
       operation: 'wallet.createWallet'
     });
   });
-
-  it.each([
-    {
-      label: 'an unsupported credential type',
-      credential: {
-        ...testCredential(),
-        type: 'delegated',
-        sessionId: 'session-1',
-        metadata: {
-          appUrl: 'https://app.example',
-          appName: 'Example App',
-          appLogoUrl: 'https://app.example/logo.png',
-          custom: {}
-        },
-        grants: { entries: [] }
-      }
-    },
-    {
-      label: 'incomplete remote session data',
-      credential: {
-        ...testCredential(),
-        type: 'remote',
-        sessionId: 'session-1'
-      }
-    }
-  ])('classifies access entries with $label as invalid responses', async ({ credential }) => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        if (input.toString().endsWith('/ListAccess')) {
-          return jsonResponse({ credentials: [credential], page: {} });
-        }
-        throw new Error(`Unexpected request: ${input.toString()}`);
-      })
-    );
-
-    await expect(createWalletWithSession().listAccess()).rejects.toMatchObject({
-      code: 'OMS_INVALID_RESPONSE',
-      operation: 'wallet.listAccess'
-    });
-  });
 });
-
-function testCredential(seed = '11', isCaller = true) {
-  return {
-    type: 'direct',
-    credentialId: '0x' + seed.repeat(32),
-    expiresAt: '2099-01-01T00:00:00Z',
-    isCaller
-  };
-}

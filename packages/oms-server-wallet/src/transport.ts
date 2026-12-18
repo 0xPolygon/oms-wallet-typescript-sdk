@@ -125,7 +125,10 @@ export class WaasTransport implements RpcTransport {
         requestBody: body,
         responseBody,
         nonce,
-        trustedPcr0s: this.pcrs
+        trustedPcr0s: this.pcrs,
+        // Only `Sequence/2` binds the signature header, so only it proves the enclave answered the
+        // credential that signed the request. Every trusted enclave release emits it.
+        minimumVersion: 2
       });
     } catch {
       throw new WalletError(

@@ -54,7 +54,7 @@ Repo-local agent skills live under `.agents/skills/` (agent-neutral); `.claude/s
 - `packages/oms-wallet-wagmi-connector/`: ESM-only `@polygonlabs/oms-wallet-wagmi-connector` package for using an
   active OMS Wallet SDK instance as a wagmi connector.
 - `packages/oms-wallet-privacy/`: ESM-only `@polygonlabs/oms-wallet-privacy` package. An `OMSWallet.extend`
-  extension that adds `oms.privacy` (shield, unshield, private send, recover) over a third-party privacy
+  extension that adds `oms.privacy` (private send, recover) over a third-party privacy
   provider. Only `src/internal/hinkal/` may import the provider or ethers (ESLint `no-restricted-imports`);
   everything else uses the internal `PrivacyBackend` interface, and `scripts/check-public-api.mjs` (run by its
   build) fails if the public declarations name the provider or import anything but the SDK and viem.
@@ -67,9 +67,9 @@ Repo-local agent skills live under `.agents/skills/` (agent-neutral); `.claude/s
   (`test:package`) installs the packed archive into a clean consumer; `scripts/live-acceptance.ts` (`test:live`)
   is a manual funded run.
 - `packages/oms-wallet-protocol/`: private, never-published package holding WaaS wire-protocol code shared by both
-  SDKs (attestation `Sequence/1` and `Sequence/2`, request signing and nonces, publishable- and secret-key routing with trusted
-  PCR0s, encoding, base58/Solana/Tron addresses, the EVM network table (`EVM_NETWORKS`, which the client's `Networks`
-  must match) and Solana/Tron network names, WaaS error codes). `scripts/sync.mjs`
+  SDKs (attestation `Sequence/1` and `Sequence/2`, PCR0 endorsements, request signing and nonces, publishable- and
+  secret-key routing with trusted PCR0s, encoding, base58/Solana/Tron addresses, the EVM network table (`EVM_NETWORKS`,
+  which the client's `Networks` must match) and Solana/Tron network names, WaaS error codes). `scripts/sync.mjs`
   copies `src/` into `src/internal/protocol/` of `packages/oms-wallet` and `packages/oms-server-wallet`.
 - `packages/oms-wallet/tests/`: Vitest coverage for wallet, OIDC, transactions, signing, access, indexer, and errors.
 - `packages/oms-wallet/type-tests/`: Compile-time API tests.
@@ -77,7 +77,7 @@ Repo-local agent skills live under `.agents/skills/` (agent-neutral); `.claude/s
 - `examples/custom-google-redirect/`: Local-only Vite React demo for Google as a custom OIDC provider with a localhost redirect URI.
 - `examples/custom-auth0-id-token/`: Local-only Vite React demo that passes an Auth0-issued ID token to OMS Wallet.
 - `examples/wagmi/`: Vite React wagmi demo using the OMS Wallet connector and MetaMask connector.
-- `examples/privacy/`: Vite React demo of `@polygonlabs/oms-wallet-privacy` (shield, private send, unshield, recover). Mainnets only; actions move real funds.
+- `examples/privacy/`: Vite React demo of `@polygonlabs/oms-wallet-privacy` (private send, recover). Mainnets only; actions move real funds.
 - `examples/trails-actions/`: Vite React demo for Trails swap, Earn deposit, and Earn withdrawal flows.
 - `examples/node/`: Interactive Node OTP/signing example.
 - `examples/node-contract-deploy-example/`: Interactive Node ERC-20 deployment example.
@@ -109,7 +109,7 @@ Repo-local agent skills live under `.agents/skills/` (agent-neutral); `.claude/s
 - `pnpm check:exports`: Run `publint` against the publishable packages to validate their `exports`/`main`/`module`/`types` resolve and are correctly formatted for npm consumers.
 - `pnpm lint`: Run eslint, markdownlint, prettier `--check`, and the typecheck in parallel. CI runs this.
 - `pnpm format`: Auto-fix markdown, eslint, and prettier issues.
-- `pnpm run typecheck` (or `pnpm --filter <pkg> typecheck`): Typecheck via `tsc -b` (source + SDK type-tests).
+- `pnpm run typecheck` (or `pnpm --filter <pkg> typecheck`): Typecheck via `tsc -b` (source, SDK type-tests and the Vitest test files).
 - `pnpm test`: Run the release-helper tests, then every workspace package's `test` script (SDK, connector, smart-session example, Privy import Worker).
 - `pnpm test:release`: Run the release-helper tests (`scripts/*.test.mjs`: staged publishing and snapshot preparation).
 - `pnpm --filter @polygonlabs/oms-wallet test:types`: Compile `type-tests/oidcProviderTypes.ts`; useful for public type/API changes.
@@ -196,7 +196,7 @@ example code.
   - **Vitest** — `ssr.resolve.conditions: ["@polygonlabs/source"]`.
   - **Vite (browser examples)** — `resolve.conditions: ["@polygonlabs/source", ...defaultClientConditions]`, importing `defaultClientConditions` from `vite`. rolldown-vite replaces rather than appends `resolve.conditions`, so the defaults must be preserved alongside the source condition; spreading Vite's exported defaults keeps the mode-sensitive `development`/`production` condition (a hardcoded list drops it, so dev builds get production bundles of deps like Lit).
   - Consumers compile the SDK's source, so their `lib` must satisfy the SDK's needs (the generated WaaS client uses `Error.cause` → `lib` must include `ES2022`). External npm consumers are unaffected (they use `dist`).
-- **TypeScript is configured as the Nx three-tier `tsconfig` pattern**, adapted for this repo: `tsconfig.base.json` at the root owns the shared `compilerOptions`; the root `tsconfig.json` is a solution hub; each package has a hub `tsconfig.json` plus `tsconfig.lib.json` (build/typecheck). The SDK keeps its dual CJS + ESM emit (`tsconfig.lib.json` = CJS, `tsconfig.esm.json` = ESM) and a `tsconfig.spec.json` for its compile-time type-tests. **Deviations from the team template, driven by this repo:** the base does **not** extend `@tsconfig/node-ts` (its `erasableSyntaxOnly` rejects the enums in the generated Webrpc client, which can't be regenerated here) and does **not** set `declarationMap`; `customConditions` lives in the consumer configs, not the base (a CJS/`node10` config can't carry it). The vitest test files are run by Vitest (esbuild) and are **not** yet `tsc`-clean, so they are excluded from the `tsc` typecheck surface — `pnpm run typecheck` (`tsc -b`) covers source + the SDK type-tests. Bringing the tests to `tsc`-clean is a tracked follow-up.
+- **TypeScript is configured as the Nx three-tier `tsconfig` pattern**, adapted for this repo: `tsconfig.base.json` at the root owns the shared `compilerOptions`; the root `tsconfig.json` is a solution hub; each package has a hub `tsconfig.json` plus `tsconfig.lib.json` (build/typecheck). The SDK keeps its dual CJS + ESM emit (`tsconfig.lib.json` = CJS, `tsconfig.esm.json` = ESM) and a `tsconfig.spec.json` for its compile-time type-tests and Vitest test files. **Deviations from the team template, driven by this repo:** the base does **not** extend `@tsconfig/node-ts` (its `erasableSyntaxOnly` rejects the enums in the generated Webrpc client, which can't be regenerated here) and does **not** set `declarationMap`; `customConditions` lives in the consumer configs, not the base (a CJS/`node10` config can't carry it). Vitest runs the test files with esbuild, and `pnpm run typecheck` (`tsc -b`) also type-checks them through `tsconfig.spec.json`.
 
 ## Example App Styling
 

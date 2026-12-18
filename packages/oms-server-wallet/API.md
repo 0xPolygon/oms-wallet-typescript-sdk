@@ -908,6 +908,7 @@ export interface TronTransferInput {
     readonly asset: "native" | string;
     readonly amount: string;
     readonly maxQuotedFee?: TronMaxQuotedFee;
+    readonly maxBurn?: TronMaxBurn;
 }
 ```
 
@@ -935,6 +936,7 @@ export type TronCallInput = {
     readonly network: TronNetwork;
     readonly to: string;
     readonly maxQuotedFee?: TronMaxQuotedFee;
+    readonly maxBurn?: TronMaxBurn;
 } & ({
     readonly method: string;
     readonly args?: readonly TronAbiArg[];
@@ -958,6 +960,18 @@ the quoted fee, not on energy actually burned. Omit it to require full sponsorsh
 
 ```typescript
 export type TronMaxQuotedFee = string;
+```
+
+### `TronMaxBurn`
+
+Most TRX, in sun, the transaction may burn: its bandwidth, any account activation and its whole
+`fee_limit`. WaaS lowers a call's `fee_limit` to fit, refuses a cap that cannot fit, and refuses
+Execute if current prices no longer fit it. The SDK accepts only a quote whose `maxBurn` is at
+most this (`FEE_LIMIT_EXCEEDED` otherwise). Unlike `maxQuotedFee`, it also bounds what a
+sponsored transaction burns from the wallet's own TRX.
+
+```typescript
+export type TronMaxBurn = string;
 ```
 
 ### `TronAbiArg`
@@ -1015,6 +1029,7 @@ export type TronOperation = OperationBase & {
         readonly args: readonly TronAbiArg[];
     };
     readonly maxQuotedFee?: TronMaxQuotedFee;
+    readonly maxBurn?: TronMaxBurn;
     readonly fee?: FeeOption;
 } & OperationState<ChainQuote>;
 ```
@@ -1026,6 +1041,7 @@ Solana or Tron transaction quote returned by WaaS.
 ```typescript
 export interface ChainQuote extends Quote {
     readonly feeOptions: readonly FeeOption[];
+    readonly maxBurn?: string;
 }
 ```
 

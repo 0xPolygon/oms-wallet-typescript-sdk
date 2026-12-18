@@ -96,7 +96,8 @@ Completed auth requests ask for the maximum session lifetime, 180 days, by defau
 
 ## Authentication Flow
 
-OMS supports email-based OTP, OIDC ID-token auth, and OIDC authorization-code redirect auth.
+OMS supports email-based OTP, OIDC ID-token auth, and OIDC authorization-code redirect auth. It
+also supports [Sign in with X](#sign-in-with-x) (OAuth 2.0) and [guest sessions](#guest-mode).
 
 ### Email OTP Auth
 
@@ -245,9 +246,9 @@ to present its own wallet picker after the token is verified.
 
 ### Session State
 
-Email and OIDC auth both persist the active wallet session in the configured SDK storage. The versioned session record is scoped to the publishable key project and API environment. A client rejects and clears a stored session when either scope differs. Browser storage defaults to `localStorage` when available; non-browser runtimes fall back to in-memory storage unless you provide a custom `StorageManager`. Browser signing defaults to a non-extractable WebCrypto P-256 credential using `ecdsa-p256-sha256`. Completed auth requests ask the wallet API for a 180-day session lifetime unless you pass a shorter one.
+Every sign-in method persists the active wallet session in the configured SDK storage. The versioned session record is scoped to the publishable key project and API environment. A client rejects and clears a stored session when either scope differs. Browser storage defaults to `localStorage` when available; non-browser runtimes fall back to in-memory storage unless you provide a custom `StorageManager`. Browser signing defaults to a non-extractable WebCrypto P-256 credential using `ecdsa-p256-sha256`. Completed auth requests ask the wallet API for a 180-day session lifetime unless you pass a shorter one.
 
-Pass `sessionLifetimeSeconds` to `startEmailAuth`, `signInWithOidcIdToken`, `startOidcRedirectAuth`, `completeOidcRedirectAuth`, or `signInWithOidcRedirect` to request a different session lifetime. Values must be integer seconds from `1` through `15552000` (180 days), exported as `MAX_SESSION_LIFETIME_SECONDS`; the default, also 180 days, is exported as `DEFAULT_SESSION_LIFETIME_SECONDS`. The wallet API also ends a session after 10 days without use. On wallet API versions without sliding expiry, the requested lifetime is clamped to the server maximum (30 days) and there is no idle timeout, so the 180-day default gives a fixed 30-day session there. For OIDC redirects, values passed at start are stored with the pending redirect state and used on callback completion unless completion overrides them.
+Pass `sessionLifetimeSeconds` to `startEmailAuth`, `signInWithOidcIdToken`, `startOidcRedirectAuth`, `completeOidcRedirectAuth`, or `signInWithOidcRedirect` to request a different session lifetime. Values must be integer seconds from `1` through `15552000` (180 days), exported as `MAX_SESSION_LIFETIME_SECONDS`; the default, also 180 days, is exported as `DEFAULT_SESSION_LIFETIME_SECONDS`. The wallet API also ends a session after 10 days without use. For OIDC redirects, values passed at start are stored with the pending redirect state and used on callback completion unless completion overrides them.
 
 Use `omsWallet.wallet.activeWallet` for the active wallet. It has the same shape as the entries `listWallets()` returns and is `undefined` when signed out. Narrow on `type` to get the address type for that wallet family; Ethereum addresses are typed as viem `Address`. Use `omsWallet.wallet.session` for credential expiry and structured auth metadata. It is defined exactly when `activeWallet` is.
 
@@ -265,11 +266,14 @@ if (!activeWallet) {
 
 const session = omsWallet.wallet.session
 const accountEmail = session?.auth.email
-const authLabel = session?.auth.type === 'oidc'
-  ? session.auth.providerLabel ?? session.auth.provider ?? session.auth.issuer
-  : session?.auth.type === 'email'
-    ? 'Email'
-    : 'Unknown'
+const authLabel =
+  session?.auth.type === 'oidc' || session?.auth.type === 'oauth2'
+    ? session.auth.providerLabel ?? session.auth.provider ?? session.auth.issuer
+    : session?.auth.type === 'email'
+      ? 'Email'
+      : session?.auth.type === 'guest'
+        ? 'Guest'
+        : 'Signed out'
 ```
 
 `activeWallet` and `session` return frozen objects, and the same object until the value changes, so you can compare reads by reference.
@@ -334,7 +338,7 @@ Tabs of one origin share the session: a sign-in, wallet switch, or sign-out in o
 in the others, which receive the matching change. A session that ended on its own in another tab is
 noticed when the tab is shown or at its next wallet call.
 
-When the local expiry has passed and the wallet API confirms the session ended (or does not support extending it), the SDK makes the session inactive before protected wallet operations and throws `OMSWalletSessionError` with code `OMS_SESSION_EXPIRED`. The same happens when the wallet API reports that the session credential no longer exists or has expired, or, when the SDK checks the expiry, that the credential was revoked. It keeps the expired session metadata in storage until the app starts a new auth flow or calls `signOut()`, so the `expired` change is replayed after a page refresh.
+When the local expiry has passed and the wallet API confirms the session ended, the SDK makes the session inactive before protected wallet operations and throws `OMSWalletSessionError` with code `OMS_SESSION_EXPIRED`. The same happens when the wallet API reports that the session credential no longer exists or has expired, or, when the SDK checks the expiry, that the credential was revoked. It keeps the expired session metadata in storage until the app starts a new auth flow or calls `signOut()`, so the `expired` change is replayed after a page refresh.
 
 To end the session, call:
 
@@ -350,10 +354,24 @@ await omsWallet.wallet.signOut()
 authenticated account ([claimable wallets](#claimable-wallets) are not listed until claimed). Every returned wallet includes `keyOrigin`, which is `WalletKeyOrigin.Enclave` for a key
 created by WaaS and `WalletKeyOrigin.Imported` for an imported key.
 
-Wallet import verifies AWS Nitro enclave attestations against the measurements managed by each OMS
-environment. Development uses Nitro debug mode, whose all-zero PCR0 does not identify a specific
-enclave image; use only disposable test keys there. Staging and Production accept only the release
-measurements shipped by the SDK.
+Sign-in and wallet import verify AWS Nitro enclave attestations against the measurements managed
+by each OMS environment, and both require a `Sequence/2` attestation. Development uses Nitro debug
+mode, whose all-zero PCR0 does not identify a specific enclave image; use only disposable test keys
+there. Staging and Production accept only the release measurements shipped by the SDK.
+
+`attestationPolicy` on `OMSWallet` selects what must accept the enclave's measurement (PCR0), for
+sign-in and wallet import alike:
+
+| `attestationPolicy` | Accepts the enclave when |
+|---|---|
+| `'pinned'` (default) | its PCR0 is one of the measurements shipped by the SDK |
+| `'council'` | enough of the trusted third parties whose public keys ship with the SDK signed that PCR0 for a release: two in Production, one in Staging. WaaS returns their signatures in the `X-Attestation-Endorsement` response header |
+| `'both'` | both of the above hold |
+
+Development has no trusted third parties, and this SDK version ships no trusted third party keys
+for Production or Staging either, so the `OMSWallet` constructor rejects `'council'` and `'both'`
+with `OMSWalletValidationError`. They never fall back to `'pinned'`. `'pinned'` does not read the
+endorsement header.
 
 ```typescript
 import {
@@ -378,7 +396,9 @@ console.log(wallet.keyOrigin === WalletKeyOrigin.Imported)
 
 The high-level method validates the key locally, fetches an attested recipient key, verifies the
 Nitro certificate chain, PCR0, freshness, nonce, signature, and request/response binding, and HPKE
-encrypts the private key before sending it. EVM and Tron keys (both secp256k1) can be 32 raw bytes
+encrypts the private key before sending it, with the post-quantum hybrid X-Wing KEM (ML-KEM-768 with
+X25519) and AES-256-GCM (`mlkem768-x25519-sha256-aes256gcm`). If WaaS refuses that suite, the import
+fails; it does not fall back to a classical suite. EVM and Tron keys (both secp256k1) can be 32 raw bytes
 or hexadecimal text; Solana keys can be a 32-byte seed, 64-byte keypair, or unambiguous base58 text. Pass raw bytes when
 a valid base58 encoding is itself exactly 32 or 64 characters, because those string lengths are
 rejected as ambiguous. Imported keys are never stored by the SDK. Import also works while a manual
@@ -386,7 +406,8 @@ wallet selection is pending, provided its wallet type matches the pending select
 
 Custody systems that perform HPKE themselves can call `getWalletImportRecipientKey` followed by
 `importEncryptedWallet`. These advanced methods expose base64 key material and all WaaS-supported
-`WalletImportCipherSuite` values; the SDK still verifies attestation on both requests.
+`WalletImportCipherSuite` values; the SDK still verifies attestation on both requests. For the X-Wing
+suites, `publicKey` is the raw 1,216-byte X-Wing key (base64), not SPKI DER.
 
 For a Privy server-wallet migration, request Privy's supported suite and send the returned public
 key to an application-backend endpoint that calls Privy's wallet export API. Never call Privy with
@@ -428,8 +449,15 @@ The backend's Privy export request uses `encryption_type: "HPKE"` and
 `recipient_public_key: recipient.publicKey`. Privy exports an individual wallet private key; derive
 the intended child key before import when migrating from a mnemonic or HD root.
 
+Sign-in verifies enclave attestations too: the `CommitVerifier` and `CompleteAuth` requests behind
+email, OIDC ID-token, and OIDC redirect sign-in must return a `Sequence/2` attestation, which binds
+the request's signature header. WaaS ties the new session to the credential that signed the
+request, so this proves the enclave answered this client's credential and not one a relay put in
+its place.
+
 For cross-origin browser use, the WaaS deployment must include `X-Attestation-Document` in
-`Access-Control-Expose-Headers` so the SDK can read and verify it.
+`Access-Control-Expose-Headers` so the SDK can read and verify it, and `X-Attestation-Endorsement`
+too for the `'council'` and `'both'` policies.
 
 ### Sign and Verify EVM Messages
 
@@ -651,6 +679,11 @@ Every Tron account gets a daily free bandwidth allowance (600 points, about two 
 so prepared Tron transactions are often `sponsored` even without a relayer. When the allowance is
 spent, WaaS quotes the TRX to burn as a single native fee option, which a fee selector receives like
 any other fee option.
+
+Pass `maxBurn` (sun, `bigint`) to `sendTronTransaction` or `callTronContract` to cap what the sealed
+transaction can burn, sponsored or not: bandwidth, any account activation and its whole `fee_limit`.
+WaaS fits the transaction under the cap and reports the bound it applied. The SDK refuses a quote
+that reports no bound or one above the cap before Execute, so nothing is sent.
 
 Use `getTronBalances` for TRX and TRC-20 balances. Omit `networks` to query both Tron Mainnet and
 Nile, or pass either network explicitly. Results have the same structure as `getSolanaBalances`
@@ -907,6 +940,29 @@ await omsWallet.wallet.signInWithOidcRedirect({ provider: acmeProvider })
 
 Provider configs are the source of truth for OIDC scopes. If `scopes` is omitted or empty, the SDK does not send a `scope` authorization parameter. OIDC auth mode defaults to PKCE; pass `authMode` when a provider needs a different authorization-code mode.
 
+### Sign In with X
+
+X is an OAuth 2.0 provider without ID tokens (identity type `oauth2`). Use your own X app: register the redirect URI as its callback URL and
+configure the app's client ID and secret for the project. `xOAuthProvider` returns a custom
+provider config:
+
+```typescript
+import { xOAuthProvider } from '@polygonlabs/oms-wallet'
+
+await omsWallet.wallet.signInWithOidcRedirect({
+  provider: xOAuthProvider({
+    clientId: 'x-client-id',
+    providerRedirectUri: 'https://app.example/auth/x',
+  }),
+})
+```
+
+X expires the authorization code 30 seconds after the redirect, so call `completeOidcRedirectAuth`
+as soon as the callback page loads. The session's `auth` is `{ type: 'oauth2', issuer:
+'https://x.com', provider: 'x', ... }`; its `email` is `undefined` for accounts without a confirmed
+email. Set `identityType: 'oauth2'` on a `CustomOidcProviderConfig` for another provider WaaS
+supports this way.
+
 ### Custom Storage and Signing
 
 The default storage backend is browser `localStorage` when available, otherwise in-memory storage for wallet metadata only. The default browser signer stores its non-extractable key reference separately through WebCrypto-compatible browser storage. Provide a custom `StorageManager` when Node.js, tests, or another custom runtime needs persistence:
@@ -926,7 +982,7 @@ OIDC redirect auth uses separate transient storage for verifier/state data. In b
 
 Creating `OMSWallet` again for the same project and environment returns the same wallet whenever the instances already share their stored session: in a browser with the default storage and signer, or with the same `storage`, `credentialSigner` and `redirectAuthStorage` objects. Both instances then see the same active wallet, session, sign-out and expiry events, so React StrictMode, hot reloads and per-screen construction cannot leave copies that drift apart. A new publishable key for the same project and environment (a rotated key) keeps the session, and later requests send the new key.
 
-Instances whose session lives only in memory stay separate sessions: the defaults in Node, or instances given different storage objects, such as one per user on a server. Passing one `storage` object to a second instance with a different `credentialSigner` or `redirectAuthStorage` throws `OMSWalletValidationError`, because the two would overwrite each other's session. Outside a browser the default signer keeps its key in memory, so instances sharing a `storage` must also share a `credentialSigner`.
+Instances whose session lives only in memory stay separate sessions: the defaults in Node, or instances given different storage objects, such as one per user on a server. Passing one `storage` object to a second instance with a different `credentialSigner` or `redirectAuthStorage` throws `OMSWalletValidationError`, because the two would overwrite each other's session; so does a different `attestationPolicy`, because the shared wallet has only one. Outside a browser the default signer keeps its key in memory, so instances sharing a `storage` must also share a `credentialSigner`.
 
 Stored sessions are kept per project and wallet API origin, so several projects, or one project in several environments, can be used on one origin.
 
@@ -974,14 +1030,19 @@ Solana and Tron networks are string identifiers rather than `Network` values: `S
 
 Public methods throw `OMSWalletError` subclasses with stable SDK fields such as `code`, `operation`, `status`, and `retryable`. When a failure comes from a remote OMS service response or transport failure, the error also includes `upstreamError` with normalized wallet API or indexer details for logging and service-specific troubleshooting. For `OMSWalletError` values, branch application logic on the SDK-level `code`. `upstreamError.code` is a string; numeric WebRPC codes are stringified (for example `'7313'`). When the service explains the error, `upstreamError.cause` holds its reason, for example `'wallet is not activated on chain: it must receive TRX or a token before it can send'` behind the generic message `'The request was invalid'`. `operation` values are exported as the `WalletOperation`, `IndexerOperation`, and `RemoteAccessOperation` constants, typed `OMSWalletOperation`.
 
-For transaction writes, `OMS_TRANSACTION_EXECUTION_UNCONFIRMED` means the SDK has a `txnId` from preparation, but the execute request failed before the SDK could confirm whether the transaction was submitted, after sending Execute again with the same `txnId` up to three times (WaaS never executes one `txnId` twice). The SDK resends only when the last attempt got no final WaaS answer: a transport failure or timeout, `'7311'` (`TransactionBroadcastFailed`), or a 5xx. Any other WaaS answer stops the resends, and so does the SDK seeing, before starting one, that the session that sent the first request has ended or that the active wallet has changed; a resend answered with an error leaves the write unconfirmed, with that `upstreamError`, because the earlier send may still land. For EVM relayer transactions WaaS sends the stored bundle again if the relayer never accepted it; for Solana and Tron a resend returns the transaction's current status without broadcasting again, so the write then resolves through status polling. An EVM resend that WaaS sends to the relayer restarts WaaS's 2-minute grace window, so a transaction the relayer never accepted can stay `pending` for up to 2 minutes after the last such resend before it turns `failed`. Do not call the send method again, or prepare a replacement while the status is `pending`: that prepares a new transaction; check `getTransactionStatus` with the `txnId`. If the wallet API rejects the session credential on the first Execute (WaaS `KeyNotFound` 7202 or `KeyExpired` 7203), the write fails with `OMS_SESSION_EXPIRED` instead; nothing was submitted. If the wallet API refuses the transaction because simulation shows it would revert (WaaS `TransactionSimulationFailed`, `upstreamError.code` `'7314'`), the write fails with `OMSWalletRequestError` (`OMS_REQUEST_FAILED`, status 400) instead: the transaction was closed as failed and never submitted. First Execute requests the wallet API refuses before submitting anything also fail with `OMS_REQUEST_FAILED`: `upstreamError.code` `'7201'` (invalid request signature), `'7205'` (credential usage limit exceeded), `'7206'` (nonce still rejected after the resends below), or `'7207'` (`Unauthorized`), and so do execute requests on any network refused before WaaS claims the transaction with `'7200'` (`InvalidRequest`, for example session grants or an insufficient balance), `'7308'` (`TransactionNotFound`) or `'7310'` (`InvalidFeeOption`, for example a cost above the quote), and execute requests the SDK never sent because signing failed or the request deadline passed first. A first Execute refused with `'7315'` (`GuardRejected`, the guard co-signer refused it) is also final and has no `txnId`; it fails as `OMS_HTTP_ERROR` with upstream name `WebrpcEndpointError`, because the bundled WaaS client predates that code. Signed wallet API requests fail after 30 seconds, counting their wait for other session requests, their signing and the whole response; the call returns by then even if the signer has not finished, and a signature that finishes later is never sent. `OMS_TRANSACTION_STATUS_LOOKUP_FAILED` means the transaction was submitted but status polling failed, so retry status lookup with the returned `txnId`. `retryable` describes the failed SDK operation, not the whole user intent.
+For transaction writes, `OMS_TRANSACTION_EXECUTION_UNCONFIRMED` means the SDK has a `txnId` from preparation, but the execute request failed before the SDK could confirm whether the transaction was submitted, after sending Execute again with the same `txnId` up to three times (WaaS never executes one `txnId` twice). The SDK resends only when the last attempt got no final WaaS answer: a transport failure or timeout, `'7311'` (`TransactionBroadcastFailed`), or a 5xx. Any other WaaS answer stops the resends, and so does the SDK seeing, before starting one, that the session that sent the first request has ended or that the active wallet has changed; a resend answered with an error leaves the write unconfirmed, with that `upstreamError`, because the earlier send may still land. For EVM relayer transactions WaaS sends the stored bundle again if the relayer never accepted it; for Solana and Tron a resend returns the transaction's current status without broadcasting again, so the write then resolves through status polling. An EVM resend that WaaS sends to the relayer restarts WaaS's 2-minute grace window, so a transaction the relayer never accepted can stay `pending` for up to 2 minutes after the last such resend before it turns `failed`. Do not call the send method again, or prepare a replacement while the status is `pending`: that prepares a new transaction; check `getTransactionStatus` with the `txnId`. If the wallet API rejects the session credential on the first Execute (WaaS `KeyNotFound` 7202 or `KeyExpired` 7203), the write fails with `OMS_SESSION_EXPIRED` instead; nothing was submitted. If the wallet API refuses the transaction because simulation shows it would revert (WaaS `TransactionSimulationFailed`, `upstreamError.code` `'7314'`), the write fails with `OMSWalletRequestError` (`OMS_REQUEST_FAILED`, status 400) instead: the transaction was closed as failed and never submitted. First Execute requests the wallet API refuses before submitting anything also fail with `OMS_REQUEST_FAILED`: `upstreamError.code` `'7201'` (invalid request signature), `'7205'` (credential usage limit exceeded), `'7206'` (still answered after the resends below), or `'7207'` (`Unauthorized`), and so do execute requests on any network refused before WaaS claims the transaction with `'7200'` (`InvalidRequest`, for example session grants or an insufficient balance), `'7308'` (`TransactionNotFound`) or `'7310'` (`InvalidFeeOption`, for example a cost above the quote), and execute requests the SDK never sent because signing failed or the request deadline passed first. A first Execute refused by the wallet's guard co-signer is also final and has no `txnId`: `OMS_GUARD_REJECTED` (`'7315'`) or `OMS_GUARD_UNAVAILABLE` (`'7316'`, retryable). Preparing and signing on a guarded wallet fail with the same codes. Signed wallet API requests fail after 30 seconds, counting their wait for other session requests, their signing and the whole response; the call returns by then even if the signer has not finished, and a signature that finishes later is never sent. `OMS_TRANSACTION_STATUS_LOOKUP_FAILED` means the transaction was submitted but status polling failed, so retry status lookup with the returned `txnId`. `retryable` describes the failed SDK operation, not the whole user intent.
 
-Requests signed with one credential are sent one at a time, in order, by every client in the process and across tabs where the browser supports Web Locks, so the wallet API does not reject them for a stale nonce. Requests signed elsewhere with the same credential (another process or device, or an older SDK version) can still interleave. When the wallet API rejects a signed request's nonce (WaaS `PreconditionFailed`, 7206), the SDK signs the request again with a fresh nonce and resends it, up to 2 times, before the error surfaces. The wallet API rejects the nonce before running the method, so this applies to transaction writes too.
+Requests signed with one credential are sent one at a time, in order, by every client in the process and across tabs where the browser supports Web Locks, so the wallet API does not reject them for a stale nonce. Requests signed elsewhere with the same credential (another process or device, or an older SDK version) can still interleave. When the wallet API answers a signed request with `PreconditionFailed` (7206), because its nonce was not the highest or the account changed while it ran, the SDK signs the request again with a fresh nonce and resends it, up to 2 times, before the error surfaces as retryable. The wallet API answers 7206 before the method takes effect, so this applies to transaction writes too. `createWallet`, `claimWallet` and wallet import are the exception: WaaS stores the wallet before it grants the session access, and that grant can answer 7206, so the SDK does not resend them and fails with `OMS_WALLET_OUTCOME_UNCONFIRMED`; call `listWallets` before trying again.
 
 Wallet import reports an already-managed address as `OMS_WALLET_ADDRESS_ALREADY_IMPORTED` and a
 missing, malformed, stale, or untrusted enclave attestation as
-`OMS_ATTESTATION_VERIFICATION_FAILED`. Do not retry or send key material after an attestation
+`OMS_ATTESTATION_VERIFICATION_FAILED`, as well as a missing, malformed, or insufficiently signed
+endorsement under the `'council'` and `'both'` policies. Do not retry or send key material after an attestation
 failure until the SDK trust policy or backend attestation has been corrected.
+
+Sign-in reports a missing, malformed, stale, untrusted, or `Sequence/1` attestation as
+`OMS_ATTESTATION_VERIFICATION_FAILED`. A failed `CompleteAuth` check ends the email attempt, since
+the code may already have been used; start sign-in again.
 
 ```typescript
 import { OMSWalletError } from '@polygonlabs/oms-wallet'
@@ -994,6 +1055,80 @@ try {
   }
 }
 ```
+
+### Linked Accounts
+
+A wallet can have several linked identities: emails, OIDC accounts, X accounts. Each has full
+owner rights and can sign in on any device and reach the wallet. Linking and unlinking act on the
+active wallet and need a sign-in less than 10 minutes old; otherwise they fail with
+`OMS_STEP_UP_REQUIRED` and the user signs in again first.
+
+```typescript
+const accounts = await omsWallet.wallet.listAccounts()
+
+// Email: a code goes to the address being linked.
+await omsWallet.wallet.startEmailLink({ email: 'second@example.com' })
+await omsWallet.wallet.completeEmailLink({ code: '123456' })
+
+// An ID token the app obtained.
+await omsWallet.wallet.linkOidcIdToken({ idToken, issuer, audience })
+
+// A redirect provider. On the callback page, `completeOidcRedirectLink` resolves `true` once it
+// linked the account; `completeOidcRedirectAuth` ignores the callback.
+const { authorizationUrl } = await omsWallet.wallet.startOidcRedirectLink({
+  provider: xOAuthProvider({ clientId, providerRedirectUri }),
+})
+window.location.assign(authorizationUrl)
+await omsWallet.wallet.completeOidcRedirectLink()
+
+await omsWallet.wallet.unlinkAccount({ identity: accounts[1].identity })
+```
+
+The signed-in identity stays signed in after linking. It cannot unlink itself. Unlinking stops an
+identity from signing in to the wallet again, but a sign-in of it already under way keeps working
+until it ends: to cut it off, unlink first, then revoke each `listAccess()` entry whose `identity`
+is the unlinked one.
+
+### Guest Mode
+
+A guest signs in with a key kept on this device, without an email or provider account. The project
+needs device sign-in enabled. The first sign-in creates the guest wallet; later sign-ins with the
+same key reach it again, also after sign-out. One guest wallet per wallet type.
+
+```typescript
+const { wallet } = await omsWallet.wallet.signInAsGuest()
+omsWallet.wallet.session?.auth // { type: 'guest', email: undefined }
+```
+
+When the guest's credential ends, the SDK signs in again with the guest key and the session
+continues; the request WaaS rejected fails with its request error, so retry it. If signing in again
+fails, for example on a network error, the session ends with `expired` like any other, and the guest
+key stays, so `signInAsGuest` returns to the same wallet. Losing the key (clearing browser data,
+another browser or device) loses a guest wallet that was not upgraded.
+
+To keep the wallet, link an account with `startEmailLink`/`completeEmailLink`, `linkOidcIdToken`
+or `startOidcRedirectLink`/`completeOidcRedirectLink`. For a guest the link adds the account to
+every wallet the guest owns, including ones it created or imported, replaces the guest on them, and
+switches the session to that account. If one of those wallets cannot be reached, the link fails and
+the guest is left as it was, so it can be tried again. After the upgrade,
+`session.auth` becomes its email, OIDC or X sign-in, and the user signs in with it from then on.
+The guest key signs the upgraded session and is deleted when that session ends, by `signOut` or
+expiry; the next `signInAsGuest` then starts a new guest. A guest cannot unlink accounts and cannot use extensions that sign reserved messages, such as private
+send. `revokeAccess` without a `sessionId` refuses a guest with `OMSWalletValidationError`: the guest
+key's own binding is the only thing that reaches the guest wallet, so revoking it would lose the
+wallet. Revoking a guest's remote sessions works as usual.
+
+`deleteGuestAccount()` signs a guest out and deletes the guest key and the guest's wallet IDs from
+this device. After an upgrade it only deletes what is left of the guest. With a custom
+`credentialSigner`, pass `guestCredentialSigner` too: a second signer whose key sign-in and
+sign-out leave alone.
+
+`signInAsGuest` fails with `OMS_GUEST_WALLET_UNREACHABLE` when WaaS reports that the key no longer
+owns the guest wallet saved on this device for that type. It never creates a replacement wallet:
+the user signs in with an account linked to that wallet, or the app calls `deleteGuestAccount` to
+start over as a new guest. Other
+failures, such as a network error, fail as usual and leave the guest key in place; retry the
+sign-in.
 
 ### Manage Access
 
@@ -1065,6 +1200,22 @@ A wallet can have up to 100 active remote sessions by default. Beyond that, `aut
 fails with `OMSWalletRequestError` (`OMS_REQUEST_FAILED`, status 409, `upstreamError.code` `'7208'`,
 not retryable); revoke an existing session with `revokeAccess` and authorize again.
 
+Grant kinds:
+
+- `nativeTransfer`: native value up to `limit` in total, to the `to` recipients (one address or a
+  list), or to anyone when `to` is omitted.
+- `erc20Transfer`: `transfer` calls on `token` up to `limit` in total over the session; pass
+  `cumulative: false` to apply `limit` to each call instead.
+- `contractCall`: calls to `to` with the method `signature` pins, such as
+  `transfer(address to,uint256 amount)`, whose `params` meet each constraint (`equal`, `notEqual`,
+  `gte`, `lte`; `cumulative` sums a `uintN` parameter over the session).
+- `typedDataSign`: EIP-712 signatures for the pinned `domain`, `types` and `primaryType`, whose
+  message `fields` meet each constraint, up to `maxUses` in all and, with `window`, up to
+  `window.maxUses` per window of `window.duration` seconds from `window.start`.
+
+A grant kind this SDK version does not know is read back as `{ kind: 'unknown', wireKind }`;
+`authorizeRemoteAccess` refuses it.
+
 A backend uses `RemoteAccessClient` with its own persistent credential signer. Registration returns
 the WaaS credential ID that the owner authorizes; it is distinct from the signer's public address.
 The backend must store the owner's returned `walletId` and `sessionId` out of band.
@@ -1124,6 +1275,14 @@ await remoteAccess.executeTransaction({
 })
 
 const status = await remoteAccess.getTransactionStatus({ txnId: prepared.txnId })
+
+// Under a typedDataSign grant: every signature counts against the grant's uses.
+const signature = await remoteAccess.signTypedData({
+  walletId,
+  sessionId,
+  network: Networks.amoy,
+  typedData,
+})
 ```
 
 The signer must allocate strictly increasing nonces across concurrent backend instances. A
@@ -1138,7 +1297,7 @@ Runnable examples live in the
 
 | Example | What it shows | Live demo |
 |---|---|---|
-| [`react`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/react) | Email, Google, and Apple sign-in, signing, transactions, balances, wallet management, Privy wallet import, Solana, and Tron | [Live demo](https://0xpolygon.github.io/oms-wallet-typescript-sdk/react-example/) |
+| [`react`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/react) | Email, Google, and Apple sign-in, guest sign-in, Sign in with X (local dev server only), linked accounts, signing, transactions, balances, wallet management, Privy wallet import, Solana, and Tron | [Live demo](https://0xpolygon.github.io/oms-wallet-typescript-sdk/react-example/) |
 | [`wagmi`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/wagmi) | The wagmi connector with the MetaMask connector and the Trails widget | [Live demo](https://0xpolygon.github.io/oms-wallet-typescript-sdk/wagmi-example/) |
 | [`trails-actions`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/trails-actions) | Trails swap, Earn deposit, and Earn withdrawal flows | [Live demo](https://0xpolygon.github.io/oms-wallet-typescript-sdk/trails-actions-example/) |
 | [`custom-google-redirect`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/custom-google-redirect) | Google as a custom OIDC provider with a localhost redirect URI | Local only |
@@ -1162,19 +1321,19 @@ import { OMSWallet } from '@polygonlabs/oms-wallet'
 import { privacy } from '@polygonlabs/oms-wallet-privacy'
 
 const oms = new OMSWallet({ publishableKey }).extend(privacy())
-await oms.privacy.getBalances()
+await oms.privacy.getRecoverableBalances()
 ```
 
 An extension is a function `(oms, context) => members`. `context.signReservedMessage` signs messages
 that start with `OMS Wallet reserved message:`, which `signMessage` refuses. It is available to any
-code that calls `extend`, so it keeps those signatures from code that can only ask the wallet to
+code that calls `extend`, and is refused in a guest session, so it keeps those signatures from code that can only ask the wallet to
 sign, such as a connected dApp, not from the app itself.
 
-## Private balances
+## Private send
 
 [`@polygonlabs/oms-wallet-privacy`](https://www.npmjs.com/package/@polygonlabs/oms-wallet-privacy)
-adds `oms.privacy`: shield tokens into a private balance, unshield them, and send privately. See its
-README.
+adds `oms.privacy`: send tokens so that the recipient's transfer has no on-chain link to the sender.
+See its README.
 
 ## Wagmi connector
 

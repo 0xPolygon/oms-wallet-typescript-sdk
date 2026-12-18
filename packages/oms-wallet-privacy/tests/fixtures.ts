@@ -48,6 +48,7 @@ export interface SentTransaction {
 /** A wallet that records transactions and behaves like WaaS: prepare, choose fee, execute. */
 export class FakeWallet {
   activeWallet: WalletAccount | undefined = account(WALLET);
+  session: { auth: { type: string } } | undefined = { auth: { type: 'email' } };
   readonly sent: SentTransaction[] = [];
   feeOptions: FeeOptionWithBalance[] = [
     feeOption(USDC, 10n, 10_000_000n),
@@ -75,6 +76,10 @@ export class FakeWallet {
             }) as OMSWalletSessionChangeEvent
       );
     }
+  }
+
+  emit(event: unknown): void {
+    for (const listener of this.listeners) listener(event as OMSWalletSessionChangeEvent);
   }
 
   get listenerCount(): number {
@@ -135,7 +140,6 @@ export class FakeBackend implements PrivacyBackend {
   keyFingerprint = 'fingerprint-1';
   allowance = 0n;
   fee = 7n;
-  balanceList: BackendBalance[] = [];
   recoverableList: BackendBalance[] = [];
   deliveryStatuses: Array<'pending' | 'delivered' | 'failed'> = ['delivered'];
   /** Calls the backend makes through `send` during a private send. */
@@ -143,11 +147,6 @@ export class FakeBackend implements PrivacyBackend {
     approve(USDC, CONTRACTS.sendSpender, total),
     { to: CONTRACTS.pool, data: `${CONTRACTS.depositSelector}00`, value: 0n }
   ];
-  depositCall: (token: Address, amount: bigint) => BackendWalletCall = (token, amount) => ({
-    to: CONTRACTS.pool,
-    data: `${CONTRACTS.depositSelector}00`,
-    value: token === zeroAddress ? amount : 0n
-  });
   failWith: Partial<Record<keyof PrivacyBackend, Error>> = {};
   destroyed = false;
   readonly calls: string[] = [];
@@ -169,13 +168,11 @@ export class FakeBackend implements PrivacyBackend {
     this.check('readAllowance');
     return this.allowance;
   }
-  async quoteFee(): Promise<{ fee: bigint; data: unknown }> {
+  async quoteFee(
+    _params: Parameters<PrivacyBackend['quoteFee']>[0]
+  ): Promise<{ fee: bigint; data: unknown }> {
     this.check('quoteFee');
     return { fee: this.fee, data: { feeTerms: true } };
-  }
-  async buildShieldDeposit(params: { token: Address; amount: bigint }): Promise<BackendWalletCall> {
-    this.check('buildShieldDeposit');
-    return this.depositCall(params.token, params.amount);
   }
   async privateSend(
     params: { amount: bigint; feeData: unknown },
@@ -191,12 +188,6 @@ export class FakeBackend implements PrivacyBackend {
     if (this.failWith.deliveryStatus) throw new Error('provider scheduling failure');
     return { deliveryId: 'delivery-1' };
   }
-  async unshield(params: { beforeSubmit: () => void }): Promise<{ txnHash: Hex }> {
-    this.check('unshield');
-    await this.beforeSubmitDelay?.();
-    params.beforeSubmit();
-    return { txnHash: `0x${'ab'.repeat(32)}` };
-  }
   async recover(params: { to: Address; beforeSubmit: () => void }): Promise<{ txnHashes: Hex[] }> {
     this.check('recover');
     await this.beforeSubmitDelay?.();
@@ -205,12 +196,8 @@ export class FakeBackend implements PrivacyBackend {
     return { txnHashes: [`0x${'cd'.repeat(32)}`] };
   }
   recoveredTo: Address | undefined;
-  /** Runs inside unshield/recover before the submission check, like the adapter's chain switch. */
+  /** Runs inside recover before the submission check, like the adapter's chain switch. */
   beforeSubmitDelay: (() => Promise<void>) | undefined;
-  async balances(): Promise<BackendBalance[]> {
-    this.check('balances');
-    return this.balanceList;
-  }
   async recoverableBalances(): Promise<BackendBalance[]> {
     this.check('recoverableBalances');
     return this.recoverableList;

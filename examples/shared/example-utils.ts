@@ -8,7 +8,7 @@ import {
   type WalletActivationResult
 } from '@polygonlabs/oms-wallet';
 
-export type OidcRedirectProvider = 'google' | 'apple';
+export type OidcRedirectProvider = 'google' | 'apple' | 'x';
 
 export function hasOidcCallbackParams(search: string = window.location.search): boolean {
   const params = new URLSearchParams(search);
@@ -16,6 +16,7 @@ export function hasOidcCallbackParams(search: string = window.location.search): 
 }
 
 export function formatOidcProvider(provider: OidcRedirectProvider): string {
+  if (provider === 'x') return 'X';
   return provider === 'google' ? 'Google' : 'Apple';
 }
 
@@ -31,6 +32,10 @@ export function formatSessionAuth(
       const flow = auth.flow === 'id-token' ? 'ID token' : 'Redirect';
       return `${provider} (${flow})`;
     }
+    case 'oauth2':
+      return auth.providerLabel ?? auth.provider ?? auth.issuer;
+    case 'guest':
+      return 'Guest';
     default:
       return fallback;
   }

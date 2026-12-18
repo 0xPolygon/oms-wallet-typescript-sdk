@@ -2,25 +2,24 @@ import type { Address } from 'viem';
 
 import type { Network } from '@polygonlabs/oms-wallet';
 
-export type PrivacyQuoteKind = 'shield' | 'unshield' | 'privateSend';
+export type PrivacyQuoteKind = 'privateSend';
 
 /**
- * The terms of one shield, unshield or private send for the active wallet. Pass it to the matching
- * call before `expiresAt`; each quote can be used once. Quotes are frozen and only come from the
- * `quote*` calls.
+ * The terms of one private send for the active wallet. Pass it to `privateSend` before
+ * `expiresAt`; each quote can be used once. Quotes are frozen and only come from
+ * `quotePrivateSend`.
  */
 export interface PrivacyQuote<K extends PrivacyQuoteKind = PrivacyQuoteKind> {
   readonly kind: K;
   readonly network: Network;
   readonly token: Address;
-  /** What the recipient (or the private balance, for a shield) receives, in base units. */
+  /** What the recipient receives, in base units. */
   readonly amount: bigint;
   /** The privacy fee, in the same token. Network fees are separate and reported per transaction. */
   readonly fee: bigint;
-  /** `amount + fee`: what leaves the wallet (shield, private send) or the private balance. */
+  /** `amount + fee`: what leaves the wallet. */
   readonly total: bigint;
-  /** Recipient of an unshield or private send. */
-  readonly to?: Address;
+  readonly to: Address;
   /** ISO 8601. */
   readonly expiresAt: string;
 }
@@ -46,7 +45,7 @@ export function createQuote<K extends PrivacyQuoteKind>(
     amount: fields.amount,
     fee: fields.fee,
     total: fields.amount + fields.fee,
-    ...(fields.to === undefined ? {} : { to: fields.to }),
+    to: fields.to,
     expiresAt: fields.expiresAt
   });
   internals.set(quote, { ...data, used: false });

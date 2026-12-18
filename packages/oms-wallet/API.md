@@ -30,7 +30,23 @@ export interface OMSWalletParams {
     storage?: StorageManager;
     redirectAuthStorage?: StorageManager;
     credentialSigner?: CredentialSigner;
+    guestCredentialSigner?: CredentialSigner;
+    attestationPolicy?: OMSWalletAttestationPolicy;
 }
+```
+
+### `OMSWalletAttestationPolicy`
+
+What must accept the measurement (PCR0) of the enclave that answers sign-in and wallet import:
+
+- `pinned`: it is one of the measurements this SDK version ships.
+- `council`: the response carries signatures over that measurement by enough of the trusted third
+  parties whose keys this SDK version ships: two in Production, one in Staging. Development has
+  none, so this policy rejects there.
+- `both`: each of the above.
+
+```typescript
+export type OMSWalletAttestationPolicy = "pinned" | "council" | "both";
 ```
 
 ### `OMSWalletExtension`
@@ -163,6 +179,27 @@ signInWithOidcRedirect(params: SignInWithOidcRedirectParams): Promise<void>;
 signOut(): Promise<void>;
 ```
 
+### `WalletClient.signInAsGuest`
+
+Signs in as a guest with a key kept on this device, and makes its wallet of `walletType`
+active, creating it the first time. Signing in again with the same key reaches the same
+wallets. The guest key survives sign-out; `deleteGuestAccount` removes it. Link an account
+(`startEmailLink`, `linkOidcIdToken`, `startOidcRedirectLink`) to upgrade the guest: that
+account then owns the guest wallets and becomes the session's identity.
+
+```typescript
+signInAsGuest(params?: SignInAsGuestParams): Promise<WalletActivationResult>;
+```
+
+### `WalletClient.deleteGuestAccount`
+
+Deletes the guest key and the guest's wallet IDs from this device, signing out a guest
+session. A guest that was not upgraded loses its wallets for good.
+
+```typescript
+deleteGuestAccount(): Promise<void>;
+```
+
 ### `WalletClient.listWallets`
 
 ```typescript
@@ -222,6 +259,55 @@ importEncryptedWallet(params: ImportEncryptedWalletParams): Promise<WalletActiva
 
 ```typescript
 getIdToken(params?: GetIdTokenParams): Promise<string>;
+```
+
+### `WalletClient.listAccounts`
+
+The identities linked to the active wallet.
+
+```typescript
+listAccounts(): Promise<LinkedAccount[]>;
+```
+
+### `WalletClient.startEmailLink`
+
+Links an email to the active wallet: sends it a code to pass to `completeEmailLink`. Linking
+and unlinking need a sign-in less than 10 minutes old (`OMS_STEP_UP_REQUIRED` otherwise).
+
+```typescript
+startEmailLink(params: StartEmailLinkParams): Promise<void>;
+```
+
+### `WalletClient.completeEmailLink`
+
+```typescript
+completeEmailLink(params: CompleteEmailLinkParams): Promise<void>;
+```
+
+### `WalletClient.linkOidcIdToken`
+
+```typescript
+linkOidcIdToken(params: LinkOidcIdTokenParams): Promise<void>;
+```
+
+### `WalletClient.startOidcRedirectLink`
+
+```typescript
+startOidcRedirectLink(params: StartOidcRedirectLinkParams): Promise<StartOidcRedirectAuthResult>;
+```
+
+### `WalletClient.completeOidcRedirectLink`
+
+Resolves `false` when the URL is not the callback of a redirect `startOidcRedirectLink` began.
+
+```typescript
+completeOidcRedirectLink(params?: CompleteOidcRedirectLinkParams): Promise<boolean>;
+```
+
+### `WalletClient.unlinkAccount`
+
+```typescript
+unlinkAccount(params: UnlinkAccountParams): Promise<void>;
 ```
 
 ### `WalletClient.listAccess`
@@ -409,6 +495,14 @@ export type SignInWithOidcRedirectParams = {
 });
 ```
 
+### `SignInAsGuestParams`
+
+```typescript
+export interface SignInAsGuestParams {
+    walletType?: WalletType;
+}
+```
+
 ### `OmsRelayOidcProviders`
 
 Fixed OMS relay providers. Their OAuth configuration is not caller-editable.
@@ -446,7 +540,36 @@ export interface CustomOidcProviderConfig {
     readonly scopes?: readonly string[];
     readonly authorizeParams?: Readonly<Record<string, string>>;
     readonly authMode?: OidcAuthMode;
+    readonly identityType?: OAuthIdentityType;
 }
+```
+
+### `OAuthIdentityType`
+
+How WaaS verifies a redirect sign-in: an OIDC ID token, or a provider's OAuth 2.0 user endpoint.
+
+```typescript
+export type OAuthIdentityType = "oidc" | "oauth2";
+```
+
+### `xOAuthProvider`
+
+Sign in with X through your own X app. Register `providerRedirectUri` as the app's callback URL,
+and configure the app's client ID and secret for the project. X expires the authorization code
+30 seconds after the redirect, so complete the sign-in as soon as the page loads. X reports an
+email only for accounts with a confirmed one.
+
+```typescript
+export declare function xOAuthProvider(params: {
+    clientId: string;
+    providerRedirectUri: string;
+}): CustomOidcProviderConfig;
+```
+
+### `X_ISSUER`
+
+```typescript
+export declare const X_ISSUER = "https://x.com";
 ```
 
 ### `AuthMode`
@@ -496,6 +619,8 @@ export declare const WalletImportCipherSuite: Readonly<{
     readonly X25519Sha256ChaCha20Poly1305: "x25519-sha256-chacha20poly1305";
     readonly P256Sha256Aes256Gcm: "p256-sha256-aes256gcm";
     readonly P256Sha256ChaCha20Poly1305: "p256-sha256-chacha20poly1305";
+    readonly MlKem768X25519Sha256Aes256Gcm: "mlkem768-x25519-sha256-aes256gcm";
+    readonly MlKem768X25519Sha256ChaCha20Poly1305: "mlkem768-x25519-sha256-chacha20poly1305";
 }>;
 export type WalletImportCipherSuite = (typeof WalletImportCipherSuite)[keyof typeof WalletImportCipherSuite];
 ```
@@ -653,10 +778,36 @@ export interface OMSWalletOidcSessionAuth {
 }
 ```
 
+### `OMSWalletOAuth2SessionAuth`
+
+Signed in through an OAuth 2.0 provider that issues no ID token, such as X.
+
+```typescript
+export interface OMSWalletOAuth2SessionAuth {
+    readonly type: "oauth2";
+    readonly issuer: string;
+    readonly provider: string | undefined;
+    readonly providerLabel: string | undefined;
+    readonly email: string | undefined;
+}
+```
+
+### `OMSWalletGuestSessionAuth`
+
+Signed in as a guest: the wallet belongs to a key kept on this device, with no email or provider
+account. Losing the key loses the wallet; link an account to keep it.
+
+```typescript
+export interface OMSWalletGuestSessionAuth {
+    readonly type: "guest";
+    readonly email: undefined;
+}
+```
+
 ### `OMSWalletSessionAuth`
 
 ```typescript
-export type OMSWalletSessionAuth = OMSWalletEmailSessionAuth | OMSWalletOidcSessionAuth;
+export type OMSWalletSessionAuth = OMSWalletEmailSessionAuth | OMSWalletOidcSessionAuth | OMSWalletOAuth2SessionAuth | OMSWalletGuestSessionAuth;
 ```
 
 ### `OMSWalletSession`
@@ -747,6 +898,92 @@ export interface GetIdTokenParams {
 }
 ```
 
+### `LinkedAccount`
+
+An identity linked to a wallet. Every linked identity has full owner rights on it.
+
+```typescript
+export interface LinkedAccount {
+    readonly identity: OMSWalletIdentity;
+    readonly walletId: string;
+    readonly email?: string;
+    readonly linkedAt: string;
+    readonly isCaller: boolean;
+}
+```
+
+### `OMSWalletIdentity`
+
+An identity WaaS authenticates: an email, an OIDC or OAuth 2.0 subject, or a device key.
+
+```typescript
+export interface OMSWalletIdentity {
+    readonly type: string;
+    readonly issuer?: string;
+    readonly subject: string;
+}
+```
+
+### `StartEmailLinkParams`
+
+```typescript
+export interface StartEmailLinkParams {
+    email: string;
+}
+```
+
+### `CompleteEmailLinkParams`
+
+```typescript
+export interface CompleteEmailLinkParams {
+    code: string;
+}
+```
+
+### `LinkOidcIdTokenParams`
+
+```typescript
+export interface LinkOidcIdTokenParams {
+    idToken: string;
+    issuer: string;
+    audience: string;
+}
+```
+
+### `StartOidcRedirectLinkParams`
+
+```typescript
+export type StartOidcRedirectLinkParams = {
+    loginHint?: string;
+} & ({
+    provider: OmsRelayOidcProvider;
+    omsRelayReturnUri?: string;
+    authorizeParams?: never;
+} | {
+    provider: CustomOidcProviderConfig;
+    omsRelayReturnUri?: never;
+    authorizeParams?: Record<string, string>;
+});
+```
+
+### `CompleteOidcRedirectLinkParams`
+
+```typescript
+export interface CompleteOidcRedirectLinkParams {
+    callbackUrl?: string;
+    cleanUrl?: boolean;
+    replaceUrl?: (url: string) => void;
+}
+```
+
+### `UnlinkAccountParams`
+
+```typescript
+export interface UnlinkAccountParams {
+    identity: OMSWalletIdentity;
+}
+```
+
 ### `WalletCredential`
 
 ```typescript
@@ -754,6 +991,7 @@ export interface WalletCredential {
     credentialId: string;
     expiresAt: string;
     isCaller: boolean;
+    identity?: OMSWalletIdentity;
 }
 ```
 
@@ -798,7 +1036,7 @@ export interface RemoteCredentialMetadata {
 ```typescript
 export type SmartSessionGrant = {
     kind: "nativeTransfer";
-    to: Address;
+    to?: Address | ReadonlyArray<Address>;
     limit: bigint;
 } | {
     kind: "erc20Transfer";
@@ -806,7 +1044,88 @@ export type SmartSessionGrant = {
     to?: Address;
     limit: bigint;
     cumulative?: boolean;
+} | {
+    kind: "contractCall";
+    to: Address;
+    signature: string;
+    params?: ReadonlyArray<ContractCallParamConstraint>;
+} | {
+    kind: "typedDataSign";
+    domain: TypedDataDomainPin;
+    types: Readonly<Record<string, ReadonlyArray<{
+        name: string;
+        type: string;
+    }>>>;
+    primaryType: string;
+    fields?: ReadonlyArray<TypedDataFieldConstraint>;
+    maxUses?: number;
+    window?: SmartSessionUsageWindow;
+} | {
+    kind: "unknown";
+    wireKind: string;
 };
+```
+
+### `SmartSessionRuleOperation`
+
+How a constraint compares a value with the one it pins.
+
+```typescript
+export type SmartSessionRuleOperation = "equal" | "notEqual" | "gte" | "lte";
+```
+
+### `ContractCallParamConstraint`
+
+A constraint on one ABI parameter of a `contractCall` grant.
+
+```typescript
+export interface ContractCallParamConstraint {
+    name: string;
+    type: string;
+    operation: SmartSessionRuleOperation;
+    value: string;
+    cumulative?: boolean;
+}
+```
+
+### `TypedDataFieldConstraint`
+
+A constraint on one field of an EIP-712 message signed under a `typedDataSign` grant.
+
+```typescript
+export interface TypedDataFieldConstraint {
+    path: string;
+    operation: SmartSessionRuleOperation;
+    value: string;
+    cumulative?: boolean;
+}
+```
+
+### `TypedDataDomainPin`
+
+The EIP-712 domain a `typedDataSign` grant pins. An omitted field means the domain has no such
+field; it is not a wildcard.
+
+```typescript
+export interface TypedDataDomainPin {
+    name?: string;
+    version?: string;
+    chainId: number;
+    verifyingContract?: Address;
+    salt?: `0x${string}`;
+}
+```
+
+### `SmartSessionUsageWindow`
+
+Anchored windows of `duration` seconds from `start`, each allowing `maxUses` signatures.
+
+```typescript
+export interface SmartSessionUsageWindow {
+    start: string;
+    duration: number;
+    maxUses: number;
+}
 ```
 
 ### `ListAccessParams`
@@ -879,6 +1198,12 @@ export interface RemoteAccessSession {
 export interface SmartSessionGrantUsage {
     grant: SmartSessionGrant;
     used?: bigint;
+    uses?: number;
+    window?: {
+        index: number;
+        uses: number;
+        used?: bigint;
+    };
 }
 ```
 
@@ -998,6 +1323,7 @@ export declare class RemoteAccessClient {
     constructor(params: RemoteAccessClientParams);
     registerCredential(params: RegisterRemoteCredentialParams): Promise<RegisteredRemoteCredential>;
     prepareTransaction(params: PrepareRemoteTransactionParams): Promise<PreparedRemoteTransaction>;
+    signTypedData(params: SignRemoteTypedDataParams): Promise<string>;
     executeTransaction(params: ExecuteRemoteTransactionParams): Promise<ExecutedRemoteTransaction>;
     getTransactionStatus(params: {
         txnId: string;
@@ -1104,6 +1430,19 @@ export interface ExecuteRemoteTransactionParams {
 ```typescript
 export interface ExecutedRemoteTransaction {
     status: TransactionStatus;
+}
+```
+
+### `SignRemoteTypedDataParams`
+
+EIP-712 typed data, signed under a session's `typedDataSign` grant.
+
+```typescript
+export interface SignRemoteTypedDataParams {
+    walletId: string;
+    sessionId: string;
+    network: Network;
+    typedData: unknown;
 }
 ```
 
@@ -1398,6 +1737,7 @@ export type SendTronTransactionParams = {
     to: string;
     value?: bigint;
     data?: Hex;
+    maxBurn?: bigint;
     selectFeeOption?: FeeOptionSelector;
     waitForStatus?: boolean;
     statusPolling?: TransactionStatusPollingOptions;
@@ -1415,6 +1755,7 @@ export type CallTronContractParams = {
     contractAddress: string;
     method: string;
     args?: Array<AbiArg>;
+    maxBurn?: bigint;
     selectFeeOption?: FeeOptionSelector;
     waitForStatus?: boolean;
     statusPolling?: TransactionStatusPollingOptions;
@@ -2177,7 +2518,7 @@ export declare function findNetworkByName(name: string): Network | undefined;
 ### `OMSWalletErrorCode`
 
 ```typescript
-export type OMSWalletErrorCode = "OMS_HTTP_ERROR" | "OMS_INVALID_RESPONSE" | "OMS_REQUEST_FAILED" | "OMS_AUTH_COMMITMENT_CONSUMED" | "OMS_WALLET_ADDRESS_ALREADY_IMPORTED" | "OMS_ATTESTATION_VERIFICATION_FAILED" | "OMS_SESSION_MISSING" | "OMS_SESSION_EXPIRED" | "OMS_WALLET_SELECTION_STALE" | "OMS_WALLET_SELECTION_UNAVAILABLE" | "OMS_WALLET_SELECTION_IN_FLIGHT" | "OMS_TRANSACTION_EXECUTION_UNCONFIRMED" | "OMS_TRANSACTION_STATUS_LOOKUP_FAILED" | "OMS_VALIDATION_ERROR" | "OMS_STORAGE_ERROR";
+export type OMSWalletErrorCode = "OMS_HTTP_ERROR" | "OMS_INVALID_RESPONSE" | "OMS_REQUEST_FAILED" | "OMS_AUTH_COMMITMENT_CONSUMED" | "OMS_WALLET_ADDRESS_ALREADY_IMPORTED" | "OMS_WALLET_OUTCOME_UNCONFIRMED" | "OMS_STEP_UP_REQUIRED" | "OMS_GUARD_REJECTED" | "OMS_GUARD_UNAVAILABLE" | "OMS_ATTESTATION_VERIFICATION_FAILED" | "OMS_SESSION_MISSING" | "OMS_SESSION_EXPIRED" | "OMS_GUEST_WALLET_UNREACHABLE" | "OMS_WALLET_SELECTION_STALE" | "OMS_WALLET_SELECTION_UNAVAILABLE" | "OMS_WALLET_SELECTION_IN_FLIGHT" | "OMS_TRANSACTION_EXECUTION_UNCONFIRMED" | "OMS_TRANSACTION_STATUS_LOOKUP_FAILED" | "OMS_VALIDATION_ERROR" | "OMS_STORAGE_ERROR";
 ```
 
 ### `OMSWalletUpstreamError`
@@ -2223,6 +2564,15 @@ export declare const WalletOperation: {
     readonly getWalletImportRecipientKey: "wallet.getWalletImportRecipientKey";
     readonly importEncryptedWallet: "wallet.importEncryptedWallet";
     readonly getIdToken: "wallet.getIdToken";
+    readonly signInAsGuest: "wallet.signInAsGuest";
+    readonly deleteGuestAccount: "wallet.deleteGuestAccount";
+    readonly listAccounts: "wallet.listAccounts";
+    readonly startEmailLink: "wallet.startEmailLink";
+    readonly completeEmailLink: "wallet.completeEmailLink";
+    readonly linkOidcIdToken: "wallet.linkOidcIdToken";
+    readonly startOidcRedirectLink: "wallet.startOidcRedirectLink";
+    readonly completeOidcRedirectLink: "wallet.completeOidcRedirectLink";
+    readonly unlinkAccount: "wallet.unlinkAccount";
     readonly signMessage: "wallet.signMessage";
     readonly signSolanaMessage: "wallet.signSolanaMessage";
     readonly signTypedData: "wallet.signTypedData";
@@ -2271,6 +2621,7 @@ export type IndexerOperation = (typeof IndexerOperation)[keyof typeof IndexerOpe
 export declare const RemoteAccessOperation: {
     readonly registerCredential: "remoteAccess.registerCredential";
     readonly prepareTransaction: "remoteAccess.prepareTransaction";
+    readonly signTypedData: "remoteAccess.signTypedData";
     readonly executeTransaction: "remoteAccess.executeTransaction";
     readonly getTransactionStatus: "remoteAccess.getTransactionStatus";
     readonly revokeCredential: "remoteAccess.revokeCredential";
@@ -2310,7 +2661,7 @@ export declare abstract class OMSWalletError extends Error {
 ```typescript
 export declare class OMSWalletRequestError extends OMSWalletError {
     constructor(params: Omit<{
-        code: "OMS_HTTP_ERROR" | "OMS_REQUEST_FAILED" | "OMS_AUTH_COMMITMENT_CONSUMED" | "OMS_WALLET_ADDRESS_ALREADY_IMPORTED";
+        code: "OMS_HTTP_ERROR" | "OMS_REQUEST_FAILED" | "OMS_AUTH_COMMITMENT_CONSUMED" | "OMS_WALLET_ADDRESS_ALREADY_IMPORTED" | "OMS_WALLET_OUTCOME_UNCONFIRMED" | "OMS_STEP_UP_REQUIRED" | "OMS_GUARD_REJECTED" | "OMS_GUARD_UNAVAILABLE";
         message: string;
         operation?: string;
         status?: number;
@@ -2319,7 +2670,7 @@ export declare class OMSWalletRequestError extends OMSWalletError {
         upstreamError?: OMSWalletUpstreamError;
         cause?: unknown;
     }, "code"> & {
-        code?: "OMS_HTTP_ERROR" | "OMS_REQUEST_FAILED" | "OMS_AUTH_COMMITMENT_CONSUMED" | "OMS_WALLET_ADDRESS_ALREADY_IMPORTED";
+        code?: "OMS_HTTP_ERROR" | "OMS_REQUEST_FAILED" | "OMS_AUTH_COMMITMENT_CONSUMED" | "OMS_WALLET_ADDRESS_ALREADY_IMPORTED" | "OMS_WALLET_OUTCOME_UNCONFIRMED" | "OMS_STEP_UP_REQUIRED" | "OMS_GUARD_REJECTED" | "OMS_GUARD_UNAVAILABLE";
     });
 }
 ```
@@ -2348,7 +2699,7 @@ export declare class OMSWalletResponseError extends OMSWalletError {
 ```typescript
 export declare class OMSWalletSessionError extends OMSWalletError {
     constructor(params: Omit<{
-        code: "OMS_SESSION_MISSING" | "OMS_SESSION_EXPIRED";
+        code: "OMS_SESSION_MISSING" | "OMS_SESSION_EXPIRED" | "OMS_GUEST_WALLET_UNREACHABLE";
         message: string;
         operation?: string;
         status?: number;
@@ -2357,7 +2708,7 @@ export declare class OMSWalletSessionError extends OMSWalletError {
         upstreamError?: OMSWalletUpstreamError;
         cause?: unknown;
     }, "code"> & {
-        code?: "OMS_SESSION_MISSING" | "OMS_SESSION_EXPIRED";
+        code?: "OMS_SESSION_MISSING" | "OMS_SESSION_EXPIRED" | "OMS_GUEST_WALLET_UNREACHABLE";
     });
 }
 ```

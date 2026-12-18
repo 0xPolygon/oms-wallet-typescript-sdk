@@ -41,8 +41,8 @@ describe('setup', () => {
   it('derives keys from the reserved message, bound to the active wallet, once per wallet', async () => {
     const { privacy, signReservedMessage, createBackend } = setup();
 
-    await privacy.getBalances();
-    await privacy.getBalances();
+    await privacy.getRecoverableBalances();
+    await privacy.getRecoverableBalances();
 
     expect(signReservedMessage).toHaveBeenCalledTimes(1);
     expect(signReservedMessage).toHaveBeenCalledWith({
@@ -54,28 +54,28 @@ describe('setup', () => {
 
   it('stops when the derived keys differ from the ones seen before', async () => {
     const storage = new MemoryStorageManager();
-    await setup({ storage }).privacy.getBalances();
+    await setup({ storage }).privacy.getRecoverableBalances();
 
     const changed = new FakeBackend();
     changed.keyFingerprint = 'fingerprint-2';
     const { privacy } = setup({ storage, backends: [changed] });
 
-    const error = await rejection(privacy.getBalances());
+    const error = await rejection(privacy.getRecoverableBalances());
     expect(error.code).toBe('OMS_PRIVACY_KEY_MISMATCH');
     expect(changed.destroyed).toBe(true);
-    expect(changed.calls).not.toContain('balances');
+    expect(changed.calls).not.toContain('recoverableBalances');
   });
 
   it('reports a failed setup to every operation queued behind it', async () => {
     const storage = new MemoryStorageManager();
-    await setup({ storage }).privacy.getBalances();
+    await setup({ storage }).privacy.getRecoverableBalances();
     const changed = new FakeBackend();
     changed.keyFingerprint = 'fingerprint-2';
     const { privacy } = setup({ storage, backends: [changed] });
 
     const errors = await Promise.all([
-      rejection(privacy.getBalances()),
-      rejection(privacy.getBalances())
+      rejection(privacy.getRecoverableBalances()),
+      rejection(privacy.getRecoverableBalances())
     ]);
 
     expect(errors.map((error) => error.code)).toEqual([
@@ -88,7 +88,7 @@ describe('setup', () => {
     const { privacy, wallet, createBackend } = setup();
     wallet.signatureValid = false;
 
-    const error = await rejection(privacy.getBalances());
+    const error = await rejection(privacy.getRecoverableBalances());
 
     expect(error.code).toBe('OMS_PRIVACY_KEY_MISMATCH');
     expect(createBackend).not.toHaveBeenCalled();
@@ -100,7 +100,7 @@ describe('setup', () => {
       signAs(OTHER_WALLET, params.message)
     );
 
-    const error = await rejection(privacy.getBalances());
+    const error = await rejection(privacy.getRecoverableBalances());
 
     expect(error.code).toBe('OMS_PRIVACY_KEY_MISMATCH');
     expect(createBackend).not.toHaveBeenCalled();
@@ -110,7 +110,7 @@ describe('setup', () => {
     const { privacy, wallet } = setup();
     wallet.activeWallet = undefined;
 
-    expect((await rejection(privacy.getBalances())).code).toBe('OMS_PRIVACY_NO_WALLET');
+    expect((await rejection(privacy.getRecoverableBalances())).code).toBe('OMS_PRIVACY_NO_WALLET');
   });
 
   it('tears the backend down when the wallet changes, and sets up again for the new one', async () => {
@@ -118,21 +118,21 @@ describe('setup', () => {
     const second = new FakeBackend(OTHER_WALLET);
     const { privacy, wallet, createBackend } = setup({ backends: [first, second] });
 
-    await privacy.getBalances();
+    await privacy.getRecoverableBalances();
     wallet.switchTo(OTHER_WALLET);
     await vi.waitFor(() => expect(first.destroyed).toBe(true));
     expect(wallet.listenerCount).toBe(0);
 
-    await privacy.getBalances();
+    await privacy.getRecoverableBalances();
     expect(createBackend).toHaveBeenCalledTimes(2);
-    expect(second.calls).toContain('balances');
+    expect(second.calls).toContain('recoverableBalances');
   });
 
   it('tears the backend down after being idle', async () => {
     vi.useFakeTimers();
     const { privacy, backend } = setup();
 
-    await privacy.getBalances();
+    await privacy.getRecoverableBalances();
     vi.advanceTimersByTime(IDLE_TIMEOUT_MS - 1);
     await Promise.resolve();
     expect(backend.destroyed).toBe(false);
@@ -145,7 +145,7 @@ describe('setup', () => {
     const order: string[] = [];
     let release!: () => void;
     const blocked = new Promise<void>((resolve) => (release = resolve));
-    backend.balances = async () => {
+    backend.recoverableBalances = async () => {
       order.push('balances:start');
       await blocked;
       order.push('balances:end');
@@ -156,8 +156,8 @@ describe('setup', () => {
       return { fee: 1n, data: {} };
     };
 
-    const balances = privacy.getBalances();
-    const quote = privacy.quoteUnshield({ network: NETWORK, token: USDC, amount: 1n });
+    const balances = privacy.getRecoverableBalances();
+    const quote = sendQuote(privacy);
     await vi.waitFor(() => expect(order).toEqual(['balances:start']));
     release();
     await Promise.all([balances, quote]);
@@ -171,7 +171,7 @@ describe('wallet changes', () => {
     const { privacy, wallet, createBackend, signReservedMessage } = setup({
       backends: [new FakeBackend(), new FakeBackend(OTHER_WALLET)]
     });
-    const pending = privacy.getBalances();
+    const pending = privacy.getRecoverableBalances();
     wallet.activeWallet = { ...wallet.activeWallet!, address: OTHER_WALLET };
 
     const error = await rejection(pending);
@@ -184,81 +184,71 @@ describe('wallet changes', () => {
   it('reports a wallet change before anything was prepared', async () => {
     const { privacy, wallet, backend } = setup();
     backend.allowance = 100n;
-    const quote = await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n });
-    backend.buildShieldDeposit = async () => {
+    const quote = await sendQuote(privacy);
+    const calls = backend.privateSendCalls;
+    backend.privateSendCalls = (total) => {
       wallet.activeWallet = { ...wallet.activeWallet!, address: OTHER_WALLET };
-      return { to: CONTRACTS.pool, data: `${CONTRACTS.depositSelector}00`, value: 0n };
+      return calls(total);
     };
 
-    const error = await rejection(privacy.shield(quote));
+    const error = await rejection(privacy.privateSend(quote));
 
     expect(error).toMatchObject({ code: 'OMS_PRIVACY_WALLET_CHANGED', txnIds: [] });
+    expect(wallet.sent).toHaveLength(0);
   });
 
-  it.each([
-    ['unshield', 'signs out'],
-    ['recover', 'signs out'],
-    ['unshield', 'switches away and back'],
-    ['recover', 'switches away and back']
-  ] as const)('stops %s when the wallet %s before submission', async (kind, change) => {
-    const { privacy, wallet, backend } = setup();
-    backend.balanceList = [{ chainId: NETWORK.id, token: USDC, amount: 1_000n }];
-    backend.recoverableList = [{ chainId: NETWORK.id, token: USDC, amount: 50n }];
-    const quote =
-      kind === 'unshield'
-        ? await privacy.quoteUnshield({ network: NETWORK, token: USDC, amount: 100n })
-        : undefined;
-    backend.beforeSubmitDelay = async () => {
-      if (change === 'signs out') {
-        wallet.activeWallet = undefined;
-      } else {
-        wallet.switchTo(OTHER_WALLET);
-        wallet.switchTo(WALLET);
-      }
-    };
+  it.each(['signs out', 'switches away and back'] as const)(
+    'stops recover when the wallet %s before submission',
+    async (change) => {
+      const { privacy, wallet, backend } = setup();
+      backend.recoverableList = [{ chainId: NETWORK.id, token: USDC, amount: 50n }];
+      backend.beforeSubmitDelay = async () => {
+        if (change === 'signs out') {
+          wallet.activeWallet = undefined;
+        } else {
+          wallet.switchTo(OTHER_WALLET);
+          wallet.switchTo(WALLET);
+        }
+      };
 
-    const error = await rejection(
-      kind === 'unshield'
-        ? privacy.unshield(quote!)
-        : privacy.recover({ network: NETWORK, token: USDC })
-    );
+      const error = await rejection(privacy.recover({ network: NETWORK, token: USDC }));
 
-    expect(error.code).toBe('OMS_PRIVACY_WALLET_CHANGED');
-    expect(backend.recoveredTo).toBeUndefined();
-  });
+      expect(error.code).toBe('OMS_PRIVACY_WALLET_CHANGED');
+      expect(backend.recoveredTo).toBeUndefined();
+    }
+  );
 
   it('does not start an operation for a wallet while one from before a switch away and back still runs', async () => {
     const { privacy, wallet, backend } = setup();
-    backend.balanceList = [{ chainId: NETWORK.id, token: USDC, amount: 1_000n }];
-    const quote = await privacy.quoteUnshield({ network: NETWORK, token: USDC, amount: 100n });
+    backend.recoverableList = [{ chainId: NETWORK.id, token: USDC, amount: 50n }];
     const order: string[] = [];
     let release!: () => void;
     const blocked = new Promise<void>((resolve) => (release = resolve));
     backend.beforeSubmitDelay = async () => {
-      order.push('unshield:waiting');
+      order.push('recover:waiting');
       await blocked;
-      order.push('unshield:end');
+      order.push('recover:end');
     };
 
-    const unshield = rejection(privacy.unshield(quote));
-    await vi.waitFor(() => expect(order).toEqual(['unshield:waiting']));
+    const recovering = rejection(privacy.recover({ network: NETWORK, token: USDC }));
+    await vi.waitFor(() => expect(order).toEqual(['recover:waiting']));
     wallet.switchTo(OTHER_WALLET);
     wallet.switchTo(WALLET);
-    const balances = privacy.getBalances().then(() => order.push('balances'));
+    const balances = privacy.getRecoverableBalances().then(() => order.push('balances'));
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(order).toEqual(['unshield:waiting']);
+    expect(order).toEqual(['recover:waiting']);
 
     release();
-    expect((await unshield).code).toBe('OMS_PRIVACY_WALLET_CHANGED');
+    expect((await recovering).code).toBe('OMS_PRIVACY_WALLET_CHANGED');
     await balances;
-    expect(order).toEqual(['unshield:waiting', 'unshield:end', 'balances']);
+    expect(order).toEqual(['recover:waiting', 'recover:end', 'balances']);
   });
 
   it('returns no balances, quotes or delivery status for a wallet that is no longer active', async () => {
     const { privacy, backend, wallet } = setup();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
-    backend.balances = async () => {
+    backend.recoverableBalances = async () => {
       await gate;
       return [{ chainId: NETWORK.id, token: USDC, amount: 7n }];
     };
@@ -268,11 +258,11 @@ describe('wallet changes', () => {
     };
     backend.deliveryStatus = async () => {
       await gate;
-      return { status: 'delivered' };
+      return { status: 'delivered', txnHash: `0x${'ef'.repeat(32)}` };
     };
 
-    const balances = rejection(privacy.getBalances());
-    const quote = rejection(privacy.quoteUnshield({ network: NETWORK, token: USDC, amount: 1n }));
+    const balances = rejection(privacy.getRecoverableBalances());
+    const quote = rejection(sendQuote(privacy));
     const status = rejection(privacy.getDeliveryStatus({ deliveryId: 'delivery-1' }));
     await tick();
     wallet.switchTo(OTHER_WALLET);
@@ -291,12 +281,21 @@ describe('quotes', () => {
     expect(
       (
         await rejection(
-          privacy.quoteShield({ network: Networks.optimism, token: USDC, amount: 1n })
+          privacy.quotePrivateSend({
+            network: Networks.optimism,
+            token: USDC,
+            amount: 1n,
+            to: RECIPIENT
+          })
         )
       ).code
     ).toBe('OMS_PRIVACY_UNSUPPORTED_NETWORK');
     expect(
-      (await rejection(privacy.quoteShield({ network: NETWORK, token: USDC, amount: 0n }))).code
+      (
+        await rejection(
+          privacy.quotePrivateSend({ network: NETWORK, token: USDC, amount: 0n, to: RECIPIENT })
+        )
+      ).code
     ).toBe('OMS_PRIVACY_INVALID_PARAMS');
     expect(
       (
@@ -314,25 +313,26 @@ describe('quotes', () => {
 
   it('refuses the zero address as a recipient', async () => {
     const { privacy } = setup();
-    for (const quote of [
-      privacy.quotePrivateSend({ network: NETWORK, token: USDC, amount: 1n, to: zeroAddress }),
-      privacy.quoteUnshield({ network: NETWORK, token: USDC, amount: 1n, to: zeroAddress })
-    ]) {
-      expect((await rejection(quote)).code).toBe('OMS_PRIVACY_INVALID_PARAMS');
-    }
+    const quote = privacy.quotePrivateSend({
+      network: NETWORK,
+      token: USDC,
+      amount: 1n,
+      to: zeroAddress
+    });
+    expect((await rejection(quote)).code).toBe('OMS_PRIVACY_INVALID_PARAMS');
   });
 
-  it('returns frozen quotes with the fee and total, defaulting unshield to the own wallet', async () => {
+  it('returns frozen quotes with the fee and total', async () => {
     const { privacy } = setup();
 
-    const quote = await privacy.quoteUnshield({ network: NETWORK, token: USDC, amount: 100n });
+    const quote = await sendQuote(privacy);
 
     expect(quote).toMatchObject({
-      kind: 'unshield',
+      kind: 'privateSend',
       amount: 100n,
       fee: 7n,
       total: 107n,
-      to: WALLET
+      to: RECIPIENT
     });
     expect(Object.isFrozen(quote)).toBe(true);
     expect(Date.parse(quote.expiresAt)).toBeGreaterThan(Date.now());
@@ -372,149 +372,65 @@ describe('quotes', () => {
     const { privacy, wallet } = setup({
       backends: [new FakeBackend(), new FakeBackend(OTHER_WALLET)]
     });
-    const quote = await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n });
+    const quote = await sendQuote(privacy);
 
-    await privacy.shield(quote);
-    expect((await rejection(privacy.shield(quote))).code).toBe('OMS_PRIVACY_QUOTE_INVALID');
+    await privacy.privateSend(quote);
+    expect((await rejection(privacy.privateSend(quote))).code).toBe('OMS_PRIVACY_QUOTE_INVALID');
 
     vi.useFakeTimers({ toFake: ['Date'] });
-    const expiring = await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n });
+    const expiring = await sendQuote(privacy);
     vi.setSystemTime(Date.parse(expiring.expiresAt));
-    expect((await rejection(privacy.shield(expiring))).code).toBe('OMS_PRIVACY_QUOTE_INVALID');
+    expect((await rejection(privacy.privateSend(expiring))).code).toBe('OMS_PRIVACY_QUOTE_INVALID');
     vi.useRealTimers();
 
-    const forFirst = await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n });
+    const forFirst = await sendQuote(privacy);
     wallet.activeWallet = { ...wallet.activeWallet!, address: OTHER_WALLET };
-    expect((await rejection(privacy.shield(forFirst))).code).toBe('OMS_PRIVACY_QUOTE_INVALID');
+    expect((await rejection(privacy.privateSend(forFirst))).code).toBe('OMS_PRIVACY_QUOTE_INVALID');
   });
 
   it('rejects objects that are not quotes from this package', async () => {
     const { privacy } = setup();
-    const quote = await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 1n });
+    const quote = await sendQuote(privacy);
 
-    expect((await rejection(privacy.shield({ ...quote }))).code).toBe('OMS_PRIVACY_INVALID_PARAMS');
+    expect((await rejection(privacy.privateSend({ ...quote }))).code).toBe(
+      'OMS_PRIVACY_INVALID_PARAMS'
+    );
   });
 });
 
-describe('shield', () => {
-  it('resets a larger allowance, approves exactly the total, then deposits', async () => {
-    const { privacy, wallet, backend } = setup();
-    backend.allowance = 1_000n;
-    const events: PrivacyProgressEvent[] = [];
-    const quote = await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n });
-
-    const result = await privacy.shield(quote, { onProgress: (event) => events.push(event) });
-
-    const calls = wallet.sent.map(({ params }) => params);
-    expect(calls).toHaveLength(3);
-    expect(decodeApproval(calls[0]!.data as `0x${string}`)).toEqual({
-      spender: CONTRACTS.pool,
-      amount: 0n
-    });
-    expect(decodeApproval(calls[1]!.data as `0x${string}`)).toEqual({
-      spender: CONTRACTS.pool,
-      amount: 100n
-    });
-    expect(calls[2]).toMatchObject({ to: CONTRACTS.pool, value: 0n });
-    for (const call of calls) expect(call).toMatchObject({ network: NETWORK });
-    expect(wallet.sent.map(({ from }) => from)).toEqual([WALLET, WALLET, WALLET]);
-
-    expect(result.transactions.map((transaction) => transaction.step)).toEqual([
-      'reset-approval',
-      'approve',
-      'deposit'
-    ]);
-    expect(result.transactions[2]!.networkFee).toEqual({ token: USDC, amount: 10n });
-    expect(events.map((event) => `${event.step}:${event.state}`)).toEqual([
-      'reset-approval:prepared',
-      'reset-approval:confirmed',
-      'approve:prepared',
-      'approve:confirmed',
-      'deposit:prepared',
-      'deposit:confirmed'
-    ]);
-  });
-
-  it('skips approvals when the allowance is already the total', async () => {
-    const { privacy, wallet, backend } = setup();
-    backend.allowance = 100n;
-
-    await privacy.shield(
-      await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n })
-    );
-
-    expect(wallet.sent).toHaveLength(1);
-  });
-
-  it('deposits the native token as value without approvals', async () => {
-    const { privacy, wallet } = setup();
-    wallet.feeOptions = [feeOption(zeroAddress, 5n, 10n ** 18n)];
-
-    await privacy.shield(
-      await privacy.quoteShield({ network: NETWORK, token: zeroAddress, amount: 100n })
-    );
-
-    expect(wallet.sent.map(({ params }) => params)).toEqual([
-      expect.objectContaining({ to: CONTRACTS.pool, value: 100n })
-    ]);
-  });
-
-  it('refuses a deposit call outside the allowlist and reports what was already sent', async () => {
-    const { privacy, wallet, backend } = setup();
-    backend.depositCall = () => ({ to: RECIPIENT, data: '0x', value: 0n });
-
-    const error = await rejection(
-      privacy.shield(await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n }))
-    );
-
-    expect(error.code).toBe('OMS_PRIVACY_UNAUTHORIZED_TRANSACTION');
-    expect(error.txnIds).toEqual(['txn-1']);
-    expect(wallet.sent).toHaveLength(1);
-  });
-
+describe('deposit transactions', () => {
   it('pays the network fee in the moved token by default and stops when it cannot', async () => {
-    const { privacy, wallet, backend } = setup();
-    backend.allowance = 100n;
-    wallet.feeOptions = [feeOption(USDC, 10n, 105n), feeOption(zeroAddress, 5n, 10n ** 18n)];
+    const { privacy, wallet } = setup();
+    wallet.feeOptions = [feeOption(USDC, 10n, 107n), feeOption(zeroAddress, 5n, 10n ** 18n)];
 
-    const error = await rejection(
-      privacy.shield(await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n }))
-    );
+    const error = await rejection(privacy.privateSend(await sendQuote(privacy)));
 
     expect(error.code).toBe('OMS_PRIVACY_NETWORK_FEE');
-    expect(error.stage).toBe('deposit');
+    expect(error.stage).toBe('approve');
   });
 
   it('enforces maxNetworkFee and accepts a custom fee selector', async () => {
-    const { privacy, wallet, backend } = setup();
-    backend.allowance = 100n;
+    const { privacy, wallet } = setup();
 
     const tooHigh = await rejection(
-      privacy.shield(await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n }), {
-        maxNetworkFee: 9n
-      })
+      privacy.privateSend(await sendQuote(privacy), { maxNetworkFee: 9n })
     );
     expect(tooHigh.code).toBe('OMS_PRIVACY_NETWORK_FEE');
 
-    const result = await privacy.shield(
-      await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n }),
-      {
-        maxNetworkFee: 9n,
-        selectFeeOption: (options) => options[1]!.selection
-      }
-    );
+    wallet.sent.length = 0;
+    const result = await privacy.privateSend(await sendQuote(privacy), {
+      maxNetworkFee: 9n,
+      selectFeeOption: (options) => options[1]!.selection
+    });
     expect(result.transactions[0]!.networkFee).toEqual({ token: zeroAddress, amount: 5n });
     expect(wallet.sent).toHaveLength(2);
   });
 
   it('reports a failed deposit with every transaction ID', async () => {
-    const { privacy, wallet, backend } = setup();
-    backend.allowance = 0n;
+    const { privacy, wallet } = setup();
     wallet.outcome = (index) => (index === 1 ? { status: 'failed', txnHash: undefined } : {});
 
-    const error = await rejection(
-      privacy.shield(await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n }))
-    );
+    const error = await rejection(privacy.privateSend(await sendQuote(privacy)));
 
     expect(error).toMatchObject({
       code: 'OMS_PRIVACY_TRANSACTION_FAILED',
@@ -524,8 +440,7 @@ describe('shield', () => {
   });
 
   it('keeps a wallet error as cause when the outcome is unknown', async () => {
-    const { privacy, wallet, backend } = setup();
-    backend.allowance = 100n;
+    const { privacy, wallet } = setup();
     const walletError = new OMSWalletTransactionError({
       code: 'OMS_TRANSACTION_EXECUTION_UNCONFIRMED',
       message: 'unconfirmed',
@@ -533,40 +448,33 @@ describe('shield', () => {
     });
     wallet.outcome = () => walletError;
 
-    const error = await rejection(
-      privacy.shield(await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n }))
-    );
+    const error = await rejection(privacy.privateSend(await sendQuote(privacy)));
 
     expect(error).toMatchObject({ code: 'OMS_PRIVACY_TRANSACTION_FAILED', txnIds: ['txn-1'] });
     expect(error.cause).toBe(walletError);
   });
 
   it('waits for an async onProgress before executing a prepared transaction', async () => {
-    const { privacy, wallet, backend } = setup();
-    backend.allowance = 100n;
+    const { privacy, wallet } = setup();
     const order: string[] = [];
-    wallet.outcome = () => {
-      order.push('execute');
+    wallet.outcome = (index) => {
+      order.push(`execute ${index + 1}`);
       return {};
     };
 
-    await privacy.shield(
-      await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n }),
-      {
-        onProgress: async (event) => {
-          if (event.state !== 'prepared') return;
-          await new Promise((resolve) => setTimeout(resolve, 5));
-          order.push(`saved ${event.txnId}`);
-        }
+    await privacy.privateSend(await sendQuote(privacy), {
+      onProgress: async (event) => {
+        if (event.state !== 'prepared') return;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        order.push(`saved ${event.txnId}`);
       }
-    );
+    });
 
-    expect(order).toEqual(['saved txn-1', 'execute']);
+    expect(order).toEqual(['saved txn-1', 'execute 1', 'saved txn-2', 'execute 2']);
   });
 
   it('does not execute when onProgress rejects for a prepared transaction', async () => {
-    const { privacy, wallet, backend } = setup();
-    backend.allowance = 100n;
+    const { privacy, wallet } = setup();
     const executed: number[] = [];
     wallet.outcome = (index) => {
       executed.push(index);
@@ -574,7 +482,7 @@ describe('shield', () => {
     };
 
     const error = await rejection(
-      privacy.shield(await privacy.quoteShield({ network: NETWORK, token: USDC, amount: 100n }), {
+      privacy.privateSend(await sendQuote(privacy), {
         onProgress: async (event) => {
           if (event.state === 'prepared') throw new Error('IndexedDB is full');
         }
@@ -600,7 +508,9 @@ describe('privateSend', () => {
 
     const result = await privacy.privateSend(quote, {
       waitForDelivery: true,
-      onProgress: (e) => events.push(e)
+      onProgress: (e) => {
+        events.push(e);
+      }
     });
 
     expect(result.deliveryId).toBe('delivery-1');
@@ -871,58 +781,20 @@ describe('delivery', () => {
   );
 });
 
-describe('unshield, recover, balances', () => {
-  it('checks the private balance before withdrawing', async () => {
-    const { privacy, backend } = setup();
-    backend.balanceList = [{ chainId: NETWORK.id, token: USDC, amount: 106n }];
-
-    const quote = await privacy.quoteUnshield({
-      network: NETWORK,
-      token: USDC,
-      amount: 100n,
-      to: RECIPIENT
-    });
-    expect((await rejection(privacy.unshield(quote))).code).toBe(
-      'OMS_PRIVACY_INSUFFICIENT_BALANCE'
-    );
-
-    backend.balanceList = [{ chainId: NETWORK.id, token: USDC, amount: 107n }];
-    const next = await privacy.quoteUnshield({
-      network: NETWORK,
-      token: USDC,
-      amount: 100n,
-      to: RECIPIENT
-    });
-    await expect(privacy.unshield(next)).resolves.toEqual({ txnHash: `0x${'ab'.repeat(32)}` });
-  });
-
-  it.each([
-    ['unshield', 'before'],
-    ['recover', 'before'],
-    ['unshield', 'after'],
-    ['recover', 'after']
-  ] as const)(
-    'says whether a failed %s may have been submitted (service fails %s taking it), without its text',
-    async (kind, when) => {
+describe('recover and recoverable balances', () => {
+  it.each(['before', 'after'] as const)(
+    'says whether a failed recover may have been submitted (service fails %s taking it), without its text',
+    async (when) => {
       const { privacy, backend } = setup();
-      backend.balanceList = [{ chainId: NETWORK.id, token: USDC, amount: 1_000n }];
       backend.recoverableList = [{ chainId: NETWORK.id, token: USDC, amount: 50n }];
-      const quote =
-        kind === 'unshield'
-          ? await privacy.quoteUnshield({ network: NETWORK, token: USDC, amount: 100n })
-          : undefined;
-      const submit = backend[kind].bind(backend);
-      backend[kind] = (async (params: Parameters<typeof submit>[0]) => {
+      const submit = backend.recover.bind(backend);
+      backend.recover = async (params) => {
         if (when === 'before') throw new Error('provider relayer 500: internal detail');
-        await submit(params as never);
+        await submit(params);
         throw new Error('provider relayer 500: internal detail');
-      }) as never;
+      };
 
-      const error = await rejection(
-        kind === 'unshield'
-          ? privacy.unshield(quote!)
-          : privacy.recover({ network: NETWORK, token: USDC })
-      );
+      const error = await rejection(privacy.recover({ network: NETWORK, token: USDC }));
 
       expect(error).toMatchObject({
         code: 'OMS_PRIVACY_SERVICE_ERROR',
@@ -950,48 +822,48 @@ describe('unshield, recover, balances', () => {
     expect(backend.recoveredTo).toBe(WALLET);
   });
 
-  it('merges spendable and recoverable balances per token', async () => {
+  it('sums recoverable balances per token', async () => {
     const { privacy, backend } = setup();
-    backend.balanceList = [
-      { chainId: NETWORK.id, token: USDC, amount: 10n },
+    backend.recoverableList = [
+      { chainId: NETWORK.id, token: USDC, amount: 5n },
+      { chainId: NETWORK.id, token: USDC, amount: 2n },
       { chainId: Networks.base.id, token: zeroAddress, amount: 3n }
     ];
-    backend.recoverableList = [{ chainId: NETWORK.id, token: USDC, amount: 5n }];
 
-    const balances = await privacy.getBalances();
+    const balances = await privacy.getRecoverableBalances();
 
     expect(balances).toEqual([
-      { network: NETWORK, token: USDC, amount: 10n, recoverable: 5n },
-      { network: Networks.base, token: zeroAddress, amount: 3n, recoverable: 0n }
+      { network: NETWORK, token: USDC, amount: 7n },
+      { network: Networks.base, token: zeroAddress, amount: 3n }
     ]);
+    expect(Object.isFrozen(balances[0])).toBe(true);
+  });
+});
+
+describe('guest sessions', () => {
+  it('refuses every operation and derives no keys for a guest', async () => {
+    const { privacy, wallet, signReservedMessage } = setup();
+    wallet.session = { auth: { type: 'guest' } };
+
+    for (const call of [
+      () => privacy.getRecoverableBalances(),
+      () => sendQuote(privacy),
+      () => privacy.getDeliveryStatus({ deliveryId: 'delivery-1' }),
+      () => privacy.recover({ network: NETWORK, token: USDC })
+    ]) {
+      expect((await rejection(call())).code).toBe('OMS_PRIVACY_GUEST_SESSION');
+    }
+    expect(signReservedMessage).not.toHaveBeenCalled();
   });
 
-  it('keeps getBalances in the queue until both reads settle', async () => {
-    const { privacy, backend } = setup();
-    const order: string[] = [];
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    backend.balances = async () => {
-      throw new Error('rpc down');
-    };
-    backend.recoverableBalances = async () => {
-      order.push('recoverable:start');
-      await gate;
-      order.push('recoverable:end');
-      return [];
-    };
-    backend.quoteFee = async () => {
-      order.push('quoteFee');
-      return { fee: 1n, data: {} };
-    };
+  it('closes the keys when the session becomes a guest one on the same address', async () => {
+    const { privacy, wallet, backend } = setup();
+    await privacy.getRecoverableBalances();
 
-    const balances = rejection(privacy.getBalances());
-    const quote = privacy.quoteUnshield({ network: NETWORK, token: USDC, amount: 1n });
-    await tick();
-    release();
-    await balances;
-    await quote;
-    expect(order).toEqual(['recoverable:start', 'recoverable:end', 'quoteFee']);
+    wallet.session = { auth: { type: 'guest' } };
+    wallet.emit({ reason: 'signedIn', activeWallet: wallet.activeWallet, session: wallet.session });
+
+    await vi.waitFor(() => expect(backend.destroyed).toBe(true));
   });
 });
 
@@ -1008,7 +880,7 @@ describe('service time limits', () => {
         code: 'OMS_PRIVACY_SERVICE_ERROR',
         message: 'The privacy service did not answer in time.'
       });
-      await expect(privacy.getBalances()).resolves.toEqual([]);
+      await expect(privacy.getRecoverableBalances()).resolves.toEqual([]);
     } finally {
       vi.useRealTimers();
     }
@@ -1027,7 +899,7 @@ describe('service time limits', () => {
         () => new Promise<FakeBackend>((resolve) => (resolveLate = resolve)) as never
       );
 
-      const stalled = rejection(privacy.getBalances());
+      const stalled = rejection(privacy.getRecoverableBalances());
       await vi.advanceTimersByTimeAsync(SERVICE_TIMEOUT_MS);
       expect(await stalled).toMatchObject({
         code: 'OMS_PRIVACY_SERVICE_ERROR',
@@ -1036,7 +908,7 @@ describe('service time limits', () => {
       });
 
       createBackend.mockImplementation(original);
-      await expect(privacy.getBalances()).resolves.toEqual([]);
+      await expect(privacy.getRecoverableBalances()).resolves.toEqual([]);
       expect(createBackend).toHaveBeenCalledTimes(2);
       expect(created).toEqual([fresh]);
 

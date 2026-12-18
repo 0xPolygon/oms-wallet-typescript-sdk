@@ -1,4 +1,4 @@
-// Live acceptance for the server wallet SDK against a WaaS v1.2.0 deployment: sign-in, wallet
+// Live acceptance for the server wallet SDK against a WaaS v1.3.0 deployment: sign-in, wallet
 // restore across restarts, credential rotation and disabling, EVM signing and quoting, Solana
 // devnet, Tron Nile and Polygon Amoy wallets, in-memory handles, and the attestation format WaaS
 // sends.

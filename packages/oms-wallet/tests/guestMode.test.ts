@@ -1,0 +1,308 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { WalletClientImpl } from '../src/clients/walletClient';
+import { Networks } from '../src/networks';
+import { MemoryStorageManager } from '../src/storageManager';
+import { WalletType } from '../src/types/waas';
+import { FakeWaas } from './fixtures/fakeWaas.js';
+import {
+  MockSigner,
+  testEnvironment,
+  testStorageKeys,
+  waasErrorResponse
+} from './fixtures/helpers.js';
+vi.mock('../src/attestation', async (importOriginal) =>
+  (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
+);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const MAIN_CREDENTIAL = '0x04' + '11'.repeat(64);
+const GUEST_CREDENTIAL = '0x04' + '33'.repeat(64);
+
+class ClearableSigner extends MockSigner {
+  cleared = 0;
+
+  async clear(): Promise<void> {
+    this.cleared += 1;
+  }
+}
+
+function installWaas(): FakeWaas {
+  const waas = new FakeWaas();
+  waas.install();
+  return waas;
+}
+
+function createWallet(
+  options: {
+    storage?: MemoryStorageManager;
+    main?: ClearableSigner;
+    guest?: ClearableSigner | null;
+  } = {}
+) {
+  const main = options.main ?? new ClearableSigner(MAIN_CREDENTIAL);
+  const guest =
+    options.guest === null ? undefined : (options.guest ?? new ClearableSigner(GUEST_CREDENTIAL));
+  const wallet = new WalletClientImpl({
+    publishableKey: 'publishable-key',
+    projectId: 'project-id',
+    environment: testEnvironment(),
+    storage: options.storage ?? new MemoryStorageManager(),
+    credentialSigner: main,
+    guestCredentialSigner: guest,
+    trustedPcr0s: null
+  });
+  return { wallet, main, guest };
+}
+
+function signedWith(signer: MockSigner): number {
+  return signer.preimages.length;
+}
+
+describe('guest mode', () => {
+  it('signs in with the guest key, creating the wallet once and reusing it after sign-out', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const { wallet, main, guest } = createWallet({ storage });
+
+    const first = await wallet.signInAsGuest();
+
+    expect(wallet.session?.auth).toEqual({ type: 'guest', email: undefined });
+    expect(waas.credentialOf(GUEST_CREDENTIAL)?.identity.type).toBe('device');
+    expect(signedWith(main)).toBe(0);
+    expect(JSON.parse(storage.get(testStorageKeys.session)!)).toMatchObject({
+      signerSlot: 'guest'
+    });
+
+    await wallet.signOut();
+    expect(guest!.cleared).toBe(0);
+    expect(main.cleared).toBe(2);
+
+    const second = await wallet.signInAsGuest();
+    expect(second.wallet.id).toBe(first.wallet.id);
+    expect(waas.requestsOf('CreateWallet')).toHaveLength(1);
+  });
+
+  it('restores a stored guest session signing with the guest key', async () => {
+    installWaas();
+    const storage = new MemoryStorageManager();
+    const signedIn = await createWallet({ storage }).wallet.signInAsGuest();
+
+    const { wallet, main } = createWallet({ storage });
+    expect(wallet.session?.auth).toEqual({ type: 'guest', email: undefined });
+    expect((await wallet.listWallets()).map((account) => account.id)).toEqual([signedIn.wallet.id]);
+    expect(signedWith(main)).toBe(0);
+  });
+
+  it('never replaces a guest wallet the key no longer reaches', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    await createWallet({ storage }).wallet.signInAsGuest();
+    waas.fail('UseWallet', 'AccountNotFound');
+
+    const { wallet } = createWallet({ storage });
+    await wallet.signOut();
+    await expect(wallet.signInAsGuest()).rejects.toMatchObject({
+      code: 'OMS_GUEST_WALLET_UNREACHABLE',
+      operation: 'wallet.signInAsGuest'
+    });
+    expect(waas.requestsOf('CreateWallet')).toHaveLength(1);
+    expect(wallet.session).toBeUndefined();
+  });
+
+  it('fails a guest sign-in WaaS could not answer without giving up the guest wallet', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const first = await createWallet({ storage }).wallet.signInAsGuest();
+    let offline = true;
+    waas.on('UseWallet', () =>
+      offline ? Promise.reject(new TypeError('fetch failed')) : undefined
+    );
+
+    const { wallet } = createWallet({ storage });
+    await wallet.signOut();
+    const failure = await wallet.signInAsGuest().catch((error: unknown) => error);
+    expect(failure).toMatchObject({ operation: 'wallet.signInAsGuest' });
+    expect(failure).not.toMatchObject({ code: 'OMS_GUEST_WALLET_UNREACHABLE' });
+    expect(storage.get(testStorageKeys.guest)).not.toBeNull();
+
+    offline = false;
+    expect((await wallet.signInAsGuest()).wallet.id).toBe(first.wallet.id);
+    expect(waas.requestsOf('CreateWallet')).toHaveLength(1);
+  });
+
+  it('needs a guest signer next to a custom credential signer', async () => {
+    const { wallet } = createWallet({ guest: null });
+    await expect(wallet.signInAsGuest()).rejects.toMatchObject({
+      name: 'OMSWalletValidationError',
+      operation: 'wallet.signInAsGuest'
+    });
+  });
+
+  it('signs in again with the guest key when WaaS ends the credential', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+    const signedIn = await wallet.signInAsGuest();
+    waas.expireCredential(GUEST_CREDENTIAL);
+
+    await expect(wallet.listAccounts()).rejects.toMatchObject({ status: 400 });
+
+    expect(wallet.session?.auth).toEqual({ type: 'guest', email: undefined });
+    expect(wallet.activeWallet?.id).toBe(signedIn.wallet.id);
+    expect(await wallet.listAccounts()).toHaveLength(1);
+  });
+
+  it('adopts a guest sign-in another tab stored instead of signing in again', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const { wallet } = createWallet({ storage });
+    await wallet.signInAsGuest();
+    waas.fail('ListAccounts', 'KeyExpired');
+    const stored = JSON.parse(storage.get(testStorageKeys.session)!);
+    const renewedAt = new Date(Date.parse(stored.expiresAt) + 60_000).toISOString();
+    storage.set(testStorageKeys.session, JSON.stringify({ ...stored, expiresAt: renewedAt }));
+
+    await expect(wallet.listAccounts()).rejects.toMatchObject({ status: 400 });
+
+    expect(waas.requestsOf('CompleteAuth')).toHaveLength(1);
+    expect(wallet.session?.expiresAt).toBe(renewedAt);
+  });
+
+  it('upgrades by linking an email: the account takes over the guest wallet and session', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const { wallet, guest } = createWallet({ storage });
+    const guestWallet = (await wallet.signInAsGuest()).wallet;
+    waas.requireStepUp(GUEST_CREDENTIAL);
+
+    await wallet.startEmailLink({ email: 'user@example.com' });
+    await wallet.completeEmailLink({ code: waas.sentCodes.get('user@example.com')! });
+
+    expect(wallet.session?.auth).toEqual({ type: 'email', email: 'user@example.com' });
+    expect(wallet.activeWallet?.id).toBe(guestWallet.id);
+    expect(waas.ownersOf(guestWallet.id)).toContainEqual(waas.emailIdentity('user@example.com'));
+    expect(storage.get(testStorageKeys.guest)).toBeNull();
+
+    // The guest key signs the linked account's session until it ends.
+    await wallet.signOut();
+    expect(guest!.cleared).toBe(1);
+  });
+
+  it('upgrades every wallet the guest owns, also ones it created that are not active', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+    const first = (await wallet.signInAsGuest()).wallet;
+    const created = (await wallet.createWallet({ walletType: WalletType.Solana })).wallet;
+    await wallet.useWallet({ walletId: first.id });
+
+    await wallet.startEmailLink({ email: 'user@example.com' });
+    await wallet.completeEmailLink({ code: waas.sentCodes.get('user@example.com')! });
+
+    expect(waas.requestsOf('LinkAndSwitchAccount')[0].body.walletIds).toEqual(
+      expect.arrayContaining([first.id, created.id])
+    );
+    expect(waas.ownersOf(created.id)).toContainEqual(waas.emailIdentity('user@example.com'));
+  });
+
+  it('fails a guest link when a guest wallet cannot be bound, keeping the guest', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const { wallet } = createWallet({ storage });
+    const first = (await wallet.signInAsGuest()).wallet;
+    const created = (await wallet.createWallet({ walletType: WalletType.Solana })).wallet;
+    await wallet.useWallet({ walletId: first.id });
+    waas.on('UseWallet', (request) =>
+      request.body.walletId === created.id
+        ? Promise.reject(new TypeError('fetch failed'))
+        : undefined
+    );
+
+    await expect(wallet.startEmailLink({ email: 'user@example.com' })).rejects.toMatchObject({
+      operation: 'wallet.startEmailLink'
+    });
+    expect(waas.requestsOf('LinkAndSwitchAccount')).toHaveLength(0);
+    expect(wallet.session?.auth).toEqual({ type: 'guest', email: undefined });
+    expect(storage.get(testStorageKeys.guest)).not.toBeNull();
+    expect(waas.ownersOf(created.id)).toHaveLength(1);
+  });
+
+  it('leaves out of a guest link a wallet WaaS no longer finds the guest on', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+    const first = (await wallet.signInAsGuest()).wallet;
+    const created = (await wallet.createWallet({ walletType: WalletType.Solana })).wallet;
+    await wallet.useWallet({ walletId: first.id });
+    waas.on('UseWallet', (request) =>
+      request.body.walletId === created.id ? waasErrorResponse('AccountNotFound') : undefined
+    );
+
+    await wallet.startEmailLink({ email: 'user@example.com' });
+    await wallet.completeEmailLink({ code: waas.sentCodes.get('user@example.com')! });
+
+    expect(waas.requestsOf('LinkAndSwitchAccount')[0].body.walletIds).toEqual([first.id]);
+    expect(wallet.session?.auth).toEqual({ type: 'email', email: 'user@example.com' });
+  });
+
+  it('refuses an email link code that does not answer the challenge', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+    const guestWallet = (await wallet.signInAsGuest()).wallet;
+
+    await wallet.startEmailLink({ email: 'user@example.com' });
+    const code = waas.sentCodes.get('user@example.com')!;
+    await expect(
+      wallet.completeEmailLink({ code: code === '000000' ? '111111' : '000000' })
+    ).rejects.toMatchObject({ operation: 'wallet.completeEmailLink' });
+
+    expect(wallet.session?.auth).toEqual({ type: 'guest', email: undefined });
+    expect(waas.ownersOf(guestWallet.id)).toHaveLength(1);
+  });
+
+  it('deletes the guest key and wallet IDs, signing the guest out', async () => {
+    installWaas();
+    const storage = new MemoryStorageManager();
+    const { wallet, guest } = createWallet({ storage });
+    await wallet.signInAsGuest();
+
+    await wallet.deleteGuestAccount();
+
+    expect(wallet.session).toBeUndefined();
+    expect(guest!.cleared).toBe(1);
+    expect(storage.get(testStorageKeys.guest)).toBeNull();
+  });
+
+  it('refuses to revoke the guest key binding, which would lose the wallet', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+    await wallet.signInAsGuest();
+    const guestKey = waas.credentialOf(GUEST_CREDENTIAL)!.credentialId;
+
+    await expect(wallet.revokeAccess({ credentialId: guestKey })).rejects.toMatchObject({
+      code: 'OMS_VALIDATION_ERROR',
+      operation: 'wallet.revokeAccess'
+    });
+    expect(waas.requestsOf('RevokeAccess')).toHaveLength(0);
+    expect(await wallet.listWallets()).toHaveLength(1);
+
+    await wallet.revokeAccess({ credentialId: '0x' + '22'.repeat(32), sessionId: 'session-1' });
+    expect(waas.requestsOf('RevokeAccess')).toHaveLength(1);
+  });
+
+  it('refuses reserved messages in a guest session', async () => {
+    installWaas();
+    const { wallet } = createWallet();
+    await wallet.signInAsGuest();
+    await expect(
+      wallet.signReservedMessage({
+        network: Networks.polygon,
+        message: 'OMS Wallet reserved message: test'
+      })
+    ).rejects.toMatchObject({
+      message: 'A guest session cannot sign OMS Wallet extension messages'
+    });
+  });
+});

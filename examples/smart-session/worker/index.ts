@@ -39,7 +39,13 @@ import {
   isSmartSessionAssetId,
   isSmartSessionNetworkId
 } from '../shared/networks.js';
-import { createSmartSessionGrants, validateRecipientScope } from '../shared/permissions.js';
+import {
+  type TransferGrant,
+  createSmartSessionGrants,
+  isTransferGrant,
+  recipientList,
+  validateRecipientScope
+} from '../shared/permissions.js';
 import { serializeWaasError } from './errors.js';
 import { createRacContext, RAC_LIFETIME_SECONDS, type RacContext } from './rac.js';
 
@@ -1198,10 +1204,15 @@ function requireAuthorizedTransfer(
 ): `0x${string}` {
   if (!isAddress(recipientValue)) throw new HttpError(400, 'Recipient is not a valid address');
   const recipient = getAddress(recipientValue);
+  const transfers = grants.filter(isTransferGrant);
   const grant =
-    grants.find((candidate) => {
+    transfers.find((candidate) => {
       if (asset.kind === 'native') {
-        return candidate.kind === 'nativeTransfer' && sameAddress(candidate.to, recipient);
+        return (
+          candidate.kind === 'nativeTransfer' &&
+          (candidate.to === undefined ||
+            recipientList(candidate.to).some((to) => sameAddress(to, recipient)))
+        );
       }
       return (
         candidate.kind === 'erc20Transfer' &&
@@ -1210,7 +1221,7 @@ function requireAuthorizedTransfer(
         sameAddress(candidate.to, recipient)
       );
     }) ??
-    grants.find(
+    transfers.find(
       (candidate) =>
         asset.kind === 'erc20' &&
         candidate.kind === 'erc20Transfer' &&
@@ -1241,8 +1252,18 @@ function sameGrant(left: SmartSessionGrant, right: SmartSessionGrant): boolean {
 }
 
 function grantKey(grant: SmartSessionGrant): string {
+  if (!isTransferGrant(grant)) {
+    return `${grant.kind}:${JSON.stringify(grant, (_, value: unknown) => (typeof value === 'bigint' ? value.toString() : value))}`;
+  }
   return grant.kind === 'nativeTransfer'
-    ? `native:${grant.to.toLowerCase()}:${grant.limit}`
+    ? `native:${
+        grant.to === undefined
+          ? '*'
+          : recipientList(grant.to)
+              .map((to) => to.toLowerCase())
+              .sort()
+              .join(',')
+      }:${grant.limit}`
     : `erc20:${grant.token.toLowerCase()}:${grant.to?.toLowerCase() ?? '*'}:${grant.limit}:${grant.cumulative === true}`;
 }
 
@@ -1343,7 +1364,7 @@ function toAdminSession(
     id: row.id,
     walletAddress: row.wallet_address,
     sessionId: row.session_id,
-    grants: grants.map((grant) => toAdminGrant(grant, usage)),
+    grants: grants.filter(isTransferGrant).map((grant) => toAdminGrant(grant, usage)),
     networkId: row.network_id,
     assetId: row.asset_id,
     expiresAt: remote?.expiresAt ?? row.expires_at,
@@ -1354,17 +1375,23 @@ function toAdminSession(
 }
 
 function toAdminGrant(
-  grant: SmartSessionGrant,
+  grant: TransferGrant,
   usage: SmartSessionGrantUsage[]
 ): AdminSmartSessionGrant {
   const used = usage.find((entry) => sameGrant(entry.grant, grant))?.used;
   const remaining = used === undefined ? undefined : maxRemaining(grant.limit, used);
-  return {
-    ...grant,
+  const amounts = {
     limit: grant.limit.toString(),
     ...(used === undefined ? {} : { used: used.toString() }),
     ...(remaining === undefined ? {} : { remaining: remaining.toString() })
   };
+  return grant.kind === 'nativeTransfer'
+    ? {
+        kind: 'nativeTransfer',
+        ...(grant.to === undefined ? {} : { to: recipientList(grant.to) }),
+        ...amounts
+      }
+    : { ...grant, ...amounts };
 }
 
 function toAdminTransaction(row: TransactionRow): AdminTransaction {

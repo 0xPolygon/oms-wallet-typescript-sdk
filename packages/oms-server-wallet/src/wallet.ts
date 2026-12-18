@@ -83,6 +83,7 @@ type Overrides = {
   clock?: () => number;
   indexer?: IndexerClient;
   creationRecheckDelaysMs?: readonly number[];
+  executeResendDelaysMs?: readonly number[];
 };
 
 type KeysOfUnion<T> = T extends unknown ? keyof T : never;
@@ -732,6 +733,7 @@ function buildInMemoryHandle(params: {
     transport,
     clock: overrides.clock,
     creationRecheckDelaysMs: overrides.creationRecheckDelaysMs,
+    executeResendDelaysMs: overrides.executeResendDelaysMs,
     createWallets: false,
     authorizeTypedData
   });
@@ -844,6 +846,7 @@ function instantiateServerWallet(
     transport,
     clock: overrides.clock,
     creationRecheckDelaysMs: overrides.creationRecheckDelaysMs,
+    executeResendDelaysMs: overrides.executeResendDelaysMs,
     authorizeTypedData
   });
 
@@ -1119,6 +1122,7 @@ function instantiateServerWalletService(
         transport,
         clock: overrides.clock,
         creationRecheckDelaysMs: overrides.creationRecheckDelaysMs,
+        executeResendDelaysMs: overrides.executeResendDelaysMs,
         authorizeTypedData
       });
       let swapsFacet: unknown;

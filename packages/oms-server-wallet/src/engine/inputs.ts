@@ -319,6 +319,13 @@ export function requireTronMaxQuotedFee(value: unknown): string | undefined {
   return value as string;
 }
 
+export function requireTronMaxBurn(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (!isSun(value, false))
+    throw new WalletError('INVALID_FEE', 'Set maxBurn as a positive amount of sun.');
+  return value as string;
+}
+
 export function normalizeTronFields(
   input: unknown,
   allowed: readonly string[],
@@ -339,10 +346,11 @@ export function normalizeTronTransfer(input: unknown): {
   idempotencyKey: string;
   transfer: TronTransfer;
   maxQuotedFee?: string;
+  maxBurn?: string;
 } {
   const record = normalizeTronFields(
     input,
-    ['idempotencyKey', 'network', 'to', 'asset', 'amount', 'maxQuotedFee'],
+    ['idempotencyKey', 'network', 'to', 'asset', 'amount', 'maxQuotedFee', 'maxBurn'],
     'INVALID_TRANSFER'
   );
   const idempotencyKey = validateIdempotencyKey(record.idempotencyKey);
@@ -371,7 +379,8 @@ export function normalizeTronTransfer(input: unknown): {
   return {
     idempotencyKey,
     transfer: { network, to: to as string, asset: asset as string, amount: amount as string },
-    maxQuotedFee: requireTronMaxQuotedFee(record.maxQuotedFee)
+    maxQuotedFee: requireTronMaxQuotedFee(record.maxQuotedFee),
+    maxBurn: requireTronMaxBurn(record.maxBurn)
   };
 }
 
@@ -385,10 +394,21 @@ export function normalizeTronCall(input: unknown): {
   network: TronNetwork;
   target: NormalizedTronCall;
   maxQuotedFee?: string;
+  maxBurn?: string;
 } {
   const record = normalizeTronFields(
     input,
-    ['idempotencyKey', 'network', 'to', 'method', 'args', 'data', 'value', 'maxQuotedFee'],
+    [
+      'idempotencyKey',
+      'network',
+      'to',
+      'method',
+      'args',
+      'data',
+      'value',
+      'maxQuotedFee',
+      'maxBurn'
+    ],
     'INVALID_CALL'
   );
   const idempotencyKey = validateIdempotencyKey(record.idempotencyKey);
@@ -397,6 +417,7 @@ export function normalizeTronCall(input: unknown): {
     throw new WalletError('INVALID_ADDRESS', 'Provide a Base58Check contract address (T…).');
   const to = record.to as string;
   const maxQuotedFee = requireTronMaxQuotedFee(record.maxQuotedFee);
+  const maxBurn = requireTronMaxBurn(record.maxBurn);
   const abiForm = record.method !== undefined || record.args !== undefined;
   if (abiForm === (record.data !== undefined) || (abiForm && record.value !== undefined))
     throw new WalletError(
@@ -416,7 +437,8 @@ export function normalizeTronCall(input: unknown): {
       target: {
         transaction: { to, value: value as string, data: data.toLowerCase() as `0x${string}` }
       },
-      maxQuotedFee
+      maxQuotedFee,
+      maxBurn
     };
   }
   if (typeof record.method !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]{0,127}$/.test(record.method))
@@ -444,7 +466,8 @@ export function normalizeTronCall(input: unknown): {
     idempotencyKey,
     network,
     target: { call: { to, method: record.method, args: snapshot } },
-    maxQuotedFee
+    maxQuotedFee,
+    maxBurn
   };
 }
 

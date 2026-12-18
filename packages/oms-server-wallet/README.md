@@ -1,6 +1,6 @@
 # @polygonlabs/oms-server-wallet-sdk
 
-Standalone ESM TypeScript SDK targeting WaaS v1.2.0 for attested OMS server wallets across **EVM**, **Solana**, and **Tron**, with OIDC authentication, encrypted durable state or in-memory handles, verified signing, sponsored transfers and contract calls, and optional durable Trails swaps and recovery (`/trails`).
+Standalone ESM TypeScript SDK targeting WaaS v1.3.0 for attested OMS server wallets across **EVM**, **Solana**, and **Tron**, with OIDC authentication, encrypted durable state or in-memory handles, verified signing, sponsored transfers and contract calls, and optional durable Trails swaps and recovery (`/trails`).
 
 Requires Web Crypto and Fetch (**Node 22+** or Cloudflare Workers with `nodejs_compat`). Zero dashboard, Hono, D1, or browser wallet SDK dependencies.
 
@@ -24,10 +24,10 @@ Both modes have the same wallet API: transfers, contract calls, signing, waits, 
 ## Installation
 
 ```sh
-npm install @polygonlabs/oms-server-wallet-sdk@0.3.0
+npm install @polygonlabs/oms-server-wallet-sdk@0.4.0
 ```
 
-Moving from 0.2.0? See [MIGRATION.md](./MIGRATION.md).
+Moving from 0.2.0 or 0.3.0? See [MIGRATION.md](./MIGRATION.md).
 
 ## API keys
 
@@ -142,6 +142,8 @@ const wallet = wallets.forSubject(authenticatedUserId);
 
 Every WaaS response is verified against AWS Nitro attestation (root certificate, COSE signature, PCR0 allowlist, freshness, nonce, and request/response body binding). There is no skip-attestation switch.
 
+Every WaaS response must carry a `Sequence/2` attestation, which also binds the request's signature header: WaaS ties the session to the credential that signed the request, so this proves the enclave answered this SDK's credential.
+
 - **Staging & production keys (`sk_live_*`, `sk_sdbx_*`, `sk_stg_*`)**: default to the SDK's stage-pinned PCR0 measurements. Passing `attestation: { trustedPcr0s }` **replaces** those defaults (empty or malformed lists fail closed). All-zero debug PCR0s are unconditionally rejected.
 - **Local & dev keys (`sk_dev_*`, `sk_local_*`)**: require explicit `attestation: { allowDebugEnclave: true }` to accept an all-zero debug enclave measurement, or explicit non-debug `trustedPcr0s`.
 
@@ -173,13 +175,13 @@ The request is a frozen copy of exactly what will be signed: the digest, the sub
 
 An operation's ID is the `idempotencyKey` you choose (`getOperation(idempotencyKey)`). Keys are 8–100 letters, digits, `_` or `-`. Retrying the same step with the same key and input is safe: `prepare*` returns the stored operation, and `execute` with the same `reviewId` returns its current state instead of submitting again.
 
-Quotes are short-lived. Measured on WaaS v1.2.0:
+Quotes are short-lived. WaaS v1.3.0 sets these lifetimes:
 
 | Chain | Quote lifetime |
 | --- | --- |
-| EVM (Polygon, Amoy and other EVM networks) | about 15 minutes |
-| Tron | about 15 minutes |
-| Solana | about 60 seconds (the blockhash lifetime) |
+| EVM (Polygon, Amoy and other EVM networks) | 15 minutes |
+| Tron | 15 minutes |
+| Solana | 60 seconds (the blockhash lifetime) |
 
 Model one business payout as a series of **attempts**, each with its own key, for example `payout-123-a1`, `payout-123-a2`:
 
@@ -234,6 +236,8 @@ Never build `to`, `data`, `abi`, `functionName`, `args`, or `typedData` from unt
 - **Tron** (`tron:mainnet`, `tron:nile`): secp256k1 account (`T…`). Sponsored-only by default (delegated energy and bandwidth). Set `maxQuotedFee` in sun to allow paying TRX when the quote is not sponsored.
 
 `maxQuotedFee` bounds the **quoted** fee, not energy burned on chain. The SDK refuses a quote whose TRX fee option is above it (`FEE_LIMIT_EXCEEDED`) and pays that option at `execute`; WaaS refuses `Execute` if the transaction was re-priced above the quote (`FEE_ABOVE_QUOTE`, nothing sent). The fee actually burned is what the chain charges for the sealed transaction, and the SDK does not verify any energy limit WaaS sets.
+
+Set `maxBurn` in sun to bound what the sealed transaction can burn, sponsored or not: bandwidth, any account activation and its whole `fee_limit`. WaaS fits the transaction under the cap and reports the bound it applied; the SDK refuses a quote that reports none or one above the cap (`INVALID_RESPONSE` or `FEE_LIMIT_EXCEEDED`, nothing sent), and WaaS refuses `Execute` if current prices no longer fit it.
 
 Tron mirrors EVM: `prepareTransfer` moves TRX (`asset: 'native'`, amount in sun) or a TRC-20 token (`asset` is the token contract, amount in its base units), and the SDK builds the token's `transfer(address,uint256)` call:
 
@@ -378,7 +382,7 @@ Every error the SDK raises is a `WalletError` with a stable `code`, a safe `mess
 
 A clustered backend supplies an `ExecutorProvider` backed by a distributed lock, one lock per namespace. One `run` can make several sequential WaaS requests, each with a 20-second timeout (for example, a sign-in and wallet discovery followed by `Execute`), so:
 
-- The SDK requires a single active owner per namespace for the whole task. In 0.3.0 it has no fencing token or ownership-loss signal, so it cannot stop a task whose lock was lost: once started, a task runs to completion.
+- The SDK requires a single active owner per namespace for the whole task. It has no fencing token or ownership-loss signal, so it cannot stop a task whose lock was lost: once started, a task runs to completion.
 - Hold the lock for the whole task and renew it while the task runs (a heartbeat), with a lease of minutes, not seconds, so it cannot expire under a live task.
 - Treat a lost lease as an incident: do not let another holder start on that namespace until the previous process is known to have stopped. The store contract has no compare-and-set, so the lock is the only guard against two workers interleaving credential nonces and operation records.
 - Never run wallet calls from inside `getIdToken`, a store adapter or a custom `fetch`: the lock is not re-entrant.

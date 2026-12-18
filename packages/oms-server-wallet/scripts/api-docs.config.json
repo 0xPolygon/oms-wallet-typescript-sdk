@@ -87,6 +87,7 @@
         "TronTransfer",
         "TronCallInput",
         "TronMaxQuotedFee",
+        "TronMaxBurn",
         "TronAbiArg",
         "TronSignMessageInput",
         "TronSignTypedDataInput",

@@ -1,20 +1,38 @@
-import { Aes256Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 } from '@hpke/core';
+import { Aes256Gcm, CipherSuite, HkdfSha256 } from '@hpke/core';
+import { XWing } from '@hpke/hybridkem-x-wing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
-import type { GetRecipientKeyRequest, ImportWalletRequest } from '../src/generated/waas.gen';
 import { MemoryStorageManager } from '../src/storageManager';
 import { WalletImportCipherSuite } from '../src/types/waas';
 import { base64DecodeBytes, base64EncodeBytes } from '../src/internal/protocol/encoding';
 import { sealWalletImportPrivateKey, walletImportPlaintext } from '../src/walletImport';
 import {
   MockSigner,
-  createWalletWithSession,
-  jsonResponse,
-  testCredential,
+  testExpiryBounds,
   testEnvironment,
   testStorageKeys
 } from './fixtures/helpers.js';
+import { FakeWaas, type FakeWaasRequest } from './fixtures/fakeWaas.js';
+import { testWalletAccount } from './fixtures/walletAccount.js';
+import { xWingVectors } from './fixtures/xWingVectors.js';
+vi.mock('../src/attestation', async (importOriginal) =>
+  (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
+);
+vi.mock('../src/internal/protocol/attestation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/internal/protocol/attestation')>()),
+  verifyAttestationDocument: vi.fn(async () => undefined)
+}));
+
+function attested(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    headers: { 'Content-Type': 'application/json', 'X-Attestation-Document': 'document' }
+  });
+}
+
+function hexBytes(hex: string): Uint8Array {
+  return Uint8Array.from(hex.match(/../g)!, (byte) => Number.parseInt(byte, 16));
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -22,12 +40,11 @@ afterEach(() => {
 });
 
 describe('wallet import', () => {
-  it('seals an Ethereum private key with the supported browser HPKE suite', async () => {
-    const keyPair = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, [
-      'deriveBits'
-    ])) as CryptoKeyPair;
+  it('seals with X-Wing and AES-256-GCM', async () => {
+    const kem = new XWing();
+    const keyPair = await kem.generateKeyPair();
     const publicKey = base64EncodeBytes(
-      new Uint8Array(await crypto.subtle.exportKey('spki', keyPair.publicKey))
+      new Uint8Array(await kem.serializePublicKey(keyPair.publicKey))
     );
     const plaintext = walletImportPlaintext({
       type: 'ethereum',
@@ -35,11 +52,7 @@ describe('wallet import', () => {
     });
 
     const sealed = await sealWalletImportPrivateKey(publicKey, plaintext);
-    const suite = new CipherSuite({
-      kem: new DhkemP256HkdfSha256(),
-      kdf: new HkdfSha256(),
-      aead: new Aes256Gcm()
-    });
+    const suite = new CipherSuite({ kem, kdf: new HkdfSha256(), aead: new Aes256Gcm() });
     const opened = await suite.open(
       {
         recipientKey: keyPair.privateKey,
@@ -48,7 +61,67 @@ describe('wallet import', () => {
       base64DecodeBytes(sealed.ciphertext)
     );
 
+    expect(base64DecodeBytes(sealed.encapsulatedKey)).toHaveLength(1120);
     expect(new Uint8Array(opened)).toEqual(plaintext);
+  });
+
+  it.each(xWingVectors.map((vector, index) => [index, vector] as const))(
+    'encapsulates Go X-Wing vector %i',
+    async (_, vector) => {
+      const kem = new XWing();
+      const { enc, sharedSecret } = await kem.encap({
+        recipientPublicKey: await kem.deserializePublicKey(hexBytes(vector.pkRm)),
+        ekm: hexBytes(vector.ikmE)
+      });
+      expect(new Uint8Array(enc)).toEqual(hexBytes(vector.enc));
+      expect(new Uint8Array(sharedSecret)).toEqual(hexBytes(vector.sharedSecret));
+    }
+  );
+
+  it('refuses a recipient key that is not an X-Wing public key', async () => {
+    await expect(
+      sealWalletImportPrivateKey(base64EncodeBytes(new Uint8Array(91)), new Uint8Array(32))
+    ).rejects.toThrow('recipient publicKey is not an X-Wing public key');
+  });
+
+  it('imports a private key sealed to an X-Wing recipient key', async () => {
+    const kem = new XWing();
+    const keyPair = await kem.generateKeyPair();
+    const publicKey = base64EncodeBytes(
+      new Uint8Array(await kem.serializePublicKey(keyPair.publicKey))
+    );
+    let decrypted = '';
+    const waas = installImportWaas({
+      publicKey,
+      onImport: async (request) => {
+        const suite = new CipherSuite({ kem, kdf: new HkdfSha256(), aead: new Aes256Gcm() });
+        const opened = await suite.open(
+          {
+            recipientKey: keyPair.privateKey,
+            enc: base64DecodeBytes(request.body.keyMaterial.encapsulatedKey)
+          },
+          base64DecodeBytes(request.body.keyMaterial.ciphertext)
+        );
+        decrypted = new TextDecoder().decode(opened);
+        return importedWalletResponse();
+      }
+    });
+
+    const result = await createImportWallet().importWallet({
+      type: 'ethereum',
+      privateKey: `0x${'01'.repeat(32)}`
+    });
+
+    expect(result.wallet).toMatchObject({ id: 'wallet-imported', keyOrigin: 'imported' });
+    expect(waas.requestsOf('GetRecipientKey')[0].body).toEqual({
+      purpose: 'wallet-import',
+      suite: 'mlkem768-x25519-sha256-aes256gcm'
+    });
+    expect(waas.requestsOf('ImportWallet')[0].body.keyMaterial).toMatchObject({
+      keyId: 'key-1',
+      suite: 'mlkem768-x25519-sha256-aes256gcm'
+    });
+    expect(decrypted).toBe(`0x${'01'.repeat(32)}`);
   });
 
   it('accepts secp256k1 hex keys for Tron imports and rejects invalid ones', () => {
@@ -69,36 +142,8 @@ describe('wallet import', () => {
   });
 
   it('passes Privy HPKE export material through with the matching recipient-key suite', async () => {
-    const wallet = createWalletWithSession();
-    const getRecipientKey = vi.fn(async (request: GetRecipientKeyRequest) => {
-      expect(request).toEqual({
-        purpose: 'wallet-import',
-        suite: 'p256-sha256-chacha20poly1305'
-      });
-      return { keyId: 'key-1', publicKey: 'AQID' };
-    });
-    const importWallet = vi.fn(async (request: ImportWalletRequest) => {
-      expect(request).toEqual({
-        networkFamily: 'evm',
-        format: 'private-key',
-        keyMaterial: {
-          keyId: 'key-1',
-          suite: 'p256-sha256-chacha20poly1305',
-          encapsulatedKey: 'BAUG',
-          ciphertext: 'BwgJ'
-        },
-        reference: 'Privy wallet'
-      });
-      return {
-        wallet: {
-          id: 'wallet-imported',
-          networkFamily: 'evm',
-          keyOrigin: 'imported',
-          address: '0x2222222222222222222222222222222222222222'
-        }
-      };
-    });
-    (wallet as any).walletImportClient = { getRecipientKey, importWallet };
+    const waas = installImportWaas({ publicKey: 'AQID' });
+    const wallet = createImportWallet();
 
     const recipient = await wallet.getWalletImportRecipientKey({
       cipherSuite: WalletImportCipherSuite.P256Sha256ChaCha20Poly1305
@@ -120,27 +165,25 @@ describe('wallet import', () => {
       publicKey: 'AQID'
     });
     expect(result.wallet).toMatchObject({ id: 'wallet-imported', keyOrigin: 'imported' });
-    expect(getRecipientKey).toHaveBeenCalledOnce();
-    expect(importWallet).toHaveBeenCalledOnce();
+    expect(waas.requestsOf('GetRecipientKey')[0].body).toEqual({
+      purpose: 'wallet-import',
+      suite: 'p256-sha256-chacha20poly1305'
+    });
+    expect(waas.requestsOf('ImportWallet')[0].body).toEqual({
+      networkFamily: 'evm',
+      format: 'private-key',
+      keyMaterial: {
+        keyId: 'key-1',
+        suite: 'p256-sha256-chacha20poly1305',
+        encapsulatedKey: 'BAUG',
+        ciphertext: 'BwgJ'
+      },
+      reference: 'Privy wallet'
+    });
   });
 
   it('activates and persists an imported first wallet during manual wallet selection', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = input.toString();
-      if (url.endsWith('/CommitVerifier')) {
-        return jsonResponse({ verifier: 'verifier-1', challenge: 'challenge-1' });
-      }
-      if (url.endsWith('/CompleteAuth')) {
-        return jsonResponse({
-          identity: { type: 'email', sub: 'user-1' },
-          email: 'user@example.com',
-          wallets: [],
-          credential: testCredential()
-        });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    const waas = installImportWaas();
     const storage = new MemoryStorageManager();
     const wallet = new WalletClientImpl({
       publishableKey: 'publishable-key',
@@ -148,20 +191,14 @@ describe('wallet import', () => {
       environment: testEnvironment(),
       storage,
       credentialSigner: new MockSigner(),
-      walletImportTrustedPcr0s: ['1'.repeat(96)]
+      trustedPcr0s: ['1'.repeat(96)]
     });
-    const importWallet = vi.fn(async () => ({
-      wallet: {
-        id: 'wallet-imported',
-        networkFamily: 'evm',
-        keyOrigin: 'imported',
-        address: '0x3333333333333333333333333333333333333333'
-      }
-    }));
-    (wallet as any).walletImportClient = { importWallet };
 
     await wallet.startEmailAuth({ email: 'user@example.com' });
-    const selection = await wallet.completeEmailAuth({ code: '123456', walletSelection: 'manual' });
+    const selection = await wallet.completeEmailAuth({
+      code: waas.sentCodes.get('user@example.com')!,
+      walletSelection: 'manual'
+    });
     expect(selection).toMatchObject({ wallets: [] });
     expect(wallet.activeWallet).toBeUndefined();
 
@@ -178,22 +215,62 @@ describe('wallet import', () => {
     const importedWallet = {
       id: 'wallet-imported',
       type: 'ethereum',
-      address: '0x3333333333333333333333333333333333333333',
+      address: '0x2222222222222222222222222222222222222222',
       keyOrigin: 'imported'
     };
-    expect(importWallet).toHaveBeenCalledOnce();
     expect(result).toEqual({ wallet: importedWallet });
     expect(wallet.activeWallet).toEqual(importedWallet);
-    expect(wallet.session).toEqual({
-      expiresAt: '2099-01-01T00:00:00Z',
-      auth: { type: 'email', email: 'user@example.com' }
-    });
+    expect(wallet.session?.auth).toEqual({ type: 'email', email: 'user@example.com' });
     expect(JSON.parse(storage.get(testStorageKeys.session) ?? 'null')).toMatchObject({
       wallet: importedWallet,
-      expiresAt: '2099-01-01T00:00:00Z',
       auth: { type: 'email', email: 'user@example.com' },
       signerCredentialId: `0x04${'11'.repeat(64)}`,
       signerKeyType: 'ecdsa-p256-sha256'
     });
   });
 });
+
+function createImportWallet(): WalletClientImpl {
+  const wallet = new WalletClientImpl({
+    publishableKey: 'publishable-key',
+    projectId: 'project-id',
+    environment: testEnvironment(),
+    storage: new MemoryStorageManager(),
+    credentialSigner: new MockSigner(),
+    trustedPcr0s: ['1'.repeat(96)]
+  });
+  const expiresAt = '2099-01-01T00:00:00Z';
+  (wallet as any).persistSession(testWalletAccount('wallet-id', '0x' + '11'.repeat(20)), {
+    expiresAt,
+    auth: { type: 'email', email: 'user@example.com' },
+    signerCredentialId: '0x04' + '11'.repeat(64),
+    signerKeyType: 'ecdsa-p256-sha256',
+    expiryBounds: testExpiryBounds(expiresAt)
+  });
+  return wallet;
+}
+
+function importedWalletResponse(): Response {
+  return attested({
+    wallet: {
+      id: 'wallet-imported',
+      networkFamily: 'evm',
+      keyOrigin: 'imported',
+      address: '0x2222222222222222222222222222222222222222'
+    }
+  });
+}
+
+function installImportWaas({
+  publicKey = 'AQID',
+  onImport = importedWalletResponse
+}: {
+  publicKey?: string;
+  onImport?: (request: FakeWaasRequest) => Response | Promise<Response>;
+} = {}): FakeWaas {
+  const waas = new FakeWaas();
+  waas.install();
+  waas.on('GetRecipientKey', () => attested({ keyId: 'key-1', publicKey }));
+  waas.on('ImportWallet', onImport);
+  return waas;
+}

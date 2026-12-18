@@ -6,14 +6,17 @@ import {
   WalletType,
   WalletImportCipherSuite,
   OmsRelayOidcProviders,
+  xOAuthProvider,
   type FeeOptionSelection,
   type FeeOptionWithBalance,
   type AccessGrant,
+  type LinkedAccount,
   type Network,
   type OMSWalletExpiredSession,
   type WalletAccount,
   type PendingWalletSelection,
-  type WalletActivationResult
+  type WalletActivationResult,
+  isOMSWalletError
 } from '@polygonlabs/oms-wallet';
 import './styles.css';
 import {
@@ -41,6 +44,7 @@ import { useSessionPreferences } from '../../shared/use-session-preferences';
 import {
   DEMO_ENVIRONMENTS,
   SELECTED_DEMO_ENVIRONMENT,
+  X_CLIENT_ID,
   selectDemoEnvironment,
   type DemoEnvironmentId
 } from './config';
@@ -81,6 +85,26 @@ const INITIAL_PRIVY_IMPORT_PROGRESS: PrivyImportProgress = {
   import: 'pending'
 };
 const supportedNetworks = Object.values(Networks);
+const oidcProviders: OidcRedirectProvider[] = X_CLIENT_ID
+  ? ['google', 'apple', 'x']
+  : ['google', 'apple'];
+
+// One object per provider kind: the SDK's params type pairs each kind with its own options.
+function oidcProviderParams(provider: OidcRedirectProvider) {
+  if (provider !== 'x') {
+    return {
+      provider: provider === 'google' ? OmsRelayOidcProviders.google : OmsRelayOidcProviders.apple
+    };
+  }
+  if (!X_CLIENT_ID) throw new Error('X sign-in is not configured for this environment.');
+  // X redirects only to the X app's registered callback URL; the example handles the return on any path.
+  return {
+    provider: xOAuthProvider({
+      clientId: X_CLIENT_ID,
+      providerRedirectUri: `${window.location.origin}/callback`
+    })
+  };
+}
 
 function App() {
   const [step, setStep] = useState<Step>('email');
@@ -119,6 +143,11 @@ function App() {
   const [walletStatus, setWalletStatus] = useState('');
   const [activeWalletStatus, setActiveWalletStatus] = useState('');
   const [accessStatus, setAccessStatus] = useState('');
+  const [linkedAccounts, setLinkedAccounts] = useState<LinkedAccount[]>([]);
+  const [linkEmail, setLinkEmail] = useState('');
+  const [linkCode, setLinkCode] = useState('');
+  const [emailLinkStarted, setEmailLinkStarted] = useState(false);
+  const [accountsStatus, setAccountsStatus] = useState('');
   const [sessionExpiredPrompt, setSessionExpiredPrompt] = useState<OMSWalletExpiredSession | null>(
     null
   );
@@ -191,6 +220,10 @@ function App() {
   useEffect(() => {
     if (omsWallet.wallet.activeWallet) {
       setWalletStatus('Wallet session restored.');
+      if (hasOidcCallbackParams() && !oidcCallbackStarted.current) {
+        oidcCallbackStarted.current = true;
+        void completeOidcRedirectLink();
+      }
       return;
     }
 
@@ -289,11 +322,18 @@ function App() {
       saveSessionPreferences();
       setPendingWalletSelection(null);
       await omsWallet.wallet.signInWithOidcRedirect({
-        provider:
-          provider === 'google' ? OmsRelayOidcProviders.google : OmsRelayOidcProviders.apple,
+        ...oidcProviderParams(provider),
         walletSelection,
         sessionLifetimeSeconds
       });
+    });
+  }
+
+  async function signInAsGuest() {
+    await run('Signing in as a guest...', setEmailAuthStatus, async () => {
+      setPendingWalletSelection(null);
+      const result = await omsWallet.wallet.signInAsGuest();
+      handleAuthCompletion(result, 'Guest sign-in complete.');
     });
   }
 
@@ -671,6 +711,79 @@ function App() {
     });
   }
 
+  async function runAccounts(label: string, action: () => Promise<void>) {
+    await run(label, setAccountsStatus, async () => {
+      try {
+        await action();
+      } catch (error) {
+        if (isOMSWalletError(error) && error.code === 'OMS_STEP_UP_REQUIRED') {
+          throw new Error(
+            'Step-up required: the sign-in is more than 10 minutes old. Sign in again, then retry.'
+          );
+        }
+        throw error;
+      }
+    });
+  }
+
+  async function loadAccounts() {
+    await runAccounts('Loading linked accounts...', async () => {
+      const accounts = await omsWallet.wallet.listAccounts();
+      setLinkedAccounts(accounts);
+      setAccountsStatus(`Loaded ${formatCount(accounts.length, 'linked account')}.`);
+    });
+  }
+
+  async function unlinkAccount(account: LinkedAccount) {
+    await runAccounts('Unlinking account...', async () => {
+      await omsWallet.wallet.unlinkAccount({ identity: account.identity });
+      setLinkedAccounts(await omsWallet.wallet.listAccounts());
+      setAccountsStatus('Account unlinked.');
+    });
+  }
+
+  async function startEmailLink() {
+    if (!linkEmail.trim()) return;
+    await runAccounts('Sending link code...', async () => {
+      await omsWallet.wallet.startEmailLink({ email: linkEmail.trim() });
+      setEmailLinkStarted(true);
+      setAccountsStatus('Code sent. Enter it to link the email.');
+    });
+  }
+
+  async function completeEmailLink() {
+    if (!linkCode.trim()) return;
+    await runAccounts('Linking email...', async () => {
+      await omsWallet.wallet.completeEmailLink({ code: linkCode.trim() });
+      setEmailLinkStarted(false);
+      setLinkEmail('');
+      setLinkCode('');
+      setLinkedAccounts(await omsWallet.wallet.listAccounts());
+      setAccountsStatus('Email linked.');
+    });
+  }
+
+  async function startOidcRedirectLink(provider: OidcRedirectProvider) {
+    await runAccounts(`Redirecting to ${formatOidcProvider(provider)}...`, async () => {
+      const { authorizationUrl } = await omsWallet.wallet.startOidcRedirectLink(
+        oidcProviderParams(provider)
+      );
+      window.location.assign(authorizationUrl);
+    });
+  }
+
+  async function completeOidcRedirectLink() {
+    await runAccounts('Completing account link...', async () => {
+      if (!(await omsWallet.wallet.completeOidcRedirectLink())) {
+        setAccountsStatus('');
+        return;
+      }
+      setLinkedAccounts(await omsWallet.wallet.listAccounts());
+      setAccountsStatus('Account linked.');
+      setWalletStatus('Account linked. See Linked accounts.');
+    });
+  }
+
   async function getIdToken() {
     await run('Getting ID token...', setWalletStatus, async () => {
       const idToken = await omsWallet.wallet.getIdToken();
@@ -708,8 +821,16 @@ function App() {
   }
 
   async function signOut() {
+    await signOutWith(() => omsWallet.wallet.signOut());
+  }
+
+  async function deleteGuestAccount() {
+    await signOutWith(() => omsWallet.wallet.deleteGuestAccount());
+  }
+
+  async function signOutWith(end: () => Promise<void>) {
     await run('Signing out...', setWalletStatus, async () => {
-      await omsWallet.wallet.signOut();
+      await end();
       setCode('');
       setPendingWalletSelection(null);
       setLastSignature('');
@@ -743,6 +864,11 @@ function App() {
     setAccessGrants([]);
     setActiveWalletStatus('');
     setAccessStatus('');
+    setLinkedAccounts([]);
+    setLinkEmail('');
+    setLinkCode('');
+    setEmailLinkStarted(false);
+    setAccountsStatus('');
   }
 
   return (
@@ -790,7 +916,7 @@ function App() {
           <div className="stack">
             <h2 className="section-title">Login Options</h2>
             <OidcButtons
-              providers={['google', 'apple']}
+              providers={oidcProviders}
               disabled={isBusy}
               status={redirectStatus}
               onStart={(provider) => void startOidcRedirect(provider)}
@@ -803,6 +929,15 @@ function App() {
               onEmailChange={setEmail}
               onSubmit={() => void startEmailAuth()}
             />
+            <div className="divider">or</div>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => void signInAsGuest()}
+              disabled={isBusy}
+            >
+              Continue as guest
+            </button>
           </div>
         )}
 
@@ -842,7 +977,10 @@ function App() {
               </div>
               <div>
                 <span>Account</span>
-                <strong>{session?.auth.email ?? 'Unknown'}</strong>
+                <strong>
+                  {session?.auth.email ??
+                    (session?.auth.type === 'guest' ? 'Guest (this device)' : '—')}
+                </strong>
               </div>
               <div>
                 <span>Expires</span>
@@ -1246,6 +1384,108 @@ function App() {
             </details>
 
             <details className="tool collapsible-tool">
+              <summary>Linked accounts</summary>
+              <div className="collapsible-content">
+                <p className="field-hint">
+                  {session?.auth.type === 'guest'
+                    ? 'Link an email or Google account to keep this guest wallet. The session then signs in as that account.'
+                    : 'Every linked account can sign in to this wallet with full owner rights.'}
+                </p>
+                <div className="actions">
+                  <button type="button" onClick={loadAccounts} disabled={isBusy}>
+                    Show linked accounts
+                  </button>
+                  {oidcProviders.map((provider) => (
+                    <button
+                      key={provider}
+                      type="button"
+                      onClick={() => void startOidcRedirectLink(provider)}
+                      disabled={isBusy}
+                    >
+                      Link {formatOidcProvider(provider)}
+                    </button>
+                  ))}
+                </div>
+
+                {linkedAccounts.length > 0 && (
+                  <div className="management-list">
+                    {linkedAccounts.map((account) => (
+                      <article
+                        key={`${account.identity.type}:${account.identity.issuer ?? ''}:${account.identity.subject}`}
+                        className={
+                          account.isCaller
+                            ? 'management-card management-card-active'
+                            : 'management-card'
+                        }
+                      >
+                        <div className="management-card-header">
+                          <span>
+                            <strong>
+                              {account.email ??
+                                (account.identity.type === 'device'
+                                  ? 'Guest (this device)'
+                                  : account.identity.type)}
+                            </strong>
+                            <small>
+                              {account.identity.type}
+                              {account.identity.issuer ? ` · ${account.identity.issuer}` : ''}
+                            </small>
+                          </span>
+                          {account.isCaller ? (
+                            <span className="metadata-pill">Signed in</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="danger"
+                              onClick={() => void unlinkAccount(account)}
+                              disabled={isBusy}
+                            >
+                              Unlink
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+
+                <div className="management-form-grid">
+                  <label className="management-form-wide">
+                    Link an email
+                    <input
+                      type="email"
+                      value={linkEmail}
+                      onChange={(event) => setLinkEmail(event.target.value)}
+                      placeholder="name@example.com"
+                    />
+                  </label>
+                  {emailLinkStarted && (
+                    <label className="management-form-wide">
+                      Code
+                      <input
+                        inputMode="numeric"
+                        value={linkCode}
+                        onChange={(event) => setLinkCode(event.target.value)}
+                      />
+                    </label>
+                  )}
+                </div>
+                <div className="actions">
+                  {emailLinkStarted ? (
+                    <button type="button" onClick={completeEmailLink} disabled={isBusy}>
+                      Link email
+                    </button>
+                  ) : (
+                    <button type="button" onClick={startEmailLink} disabled={isBusy}>
+                      Send link code
+                    </button>
+                  )}
+                </div>
+                {accountsStatus && <output>{accountsStatus}</output>}
+              </div>
+            </details>
+
+            <details className="tool collapsible-tool">
               <summary>Access management</summary>
               <div className="collapsible-content">
                 <div className="actions">
@@ -1316,6 +1556,16 @@ function App() {
             <button type="button" className="secondary" onClick={signOut} disabled={isBusy}>
               Sign out
             </button>
+            {session?.auth.type === 'guest' && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => void deleteGuestAccount()}
+                disabled={isBusy}
+              >
+                Delete guest account
+              </button>
+            )}
           </div>
         )}
 

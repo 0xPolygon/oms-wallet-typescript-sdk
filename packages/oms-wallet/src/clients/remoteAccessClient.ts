@@ -12,7 +12,8 @@ import type {
   RegisteredRemoteCredential,
   RegisterRemoteCredentialParams,
   RemoteAccessSessionPage,
-  RevokeRemoteCredentialParams
+  RevokeRemoteCredentialParams,
+  SignRemoteTypedDataParams
 } from '../types/remoteAccess.js';
 import type { TransactionStatusResponse } from '../types/waas.js';
 
@@ -27,6 +28,8 @@ import {
   fromGeneratedRemoteAccessSessions,
   fromGeneratedSmartSessionGrantUsages
 } from '../utils/accessGrant.js';
+import { executeWithResends } from '../utils/executeResend.js';
+import { normalizeJsonBigInts } from '../utils/jsonBigInts.js';
 import {
   fromGeneratedFeeOption,
   fromGeneratedTransactionStatus,
@@ -108,15 +111,43 @@ export class RemoteAccessClient {
     });
   }
 
-  /** Executes a transaction previously prepared by this remote credential. */
+  /**
+   * Signs EIP-712 typed data for the wallet under a session whose `typedDataSign` grant allows it.
+   * Each signature counts against the grant's `maxUses` and window, even if it is never used.
+   */
+  async signTypedData(params: SignRemoteTypedDataParams): Promise<string> {
+    return this.#run(RemoteAccessOperation.signTypedData, async () => {
+      this.#requireSession(params.walletId, params.sessionId);
+      const response = await this.#client.signTypedData({
+        network: params.network.id.toString(),
+        walletId: params.walletId,
+        sessionId: params.sessionId,
+        typedData: normalizeJsonBigInts(params.typedData)
+      });
+      return response.signature;
+    });
+  }
+
+  /**
+   * Executes a transaction previously prepared by this remote credential. While the outcome is
+   * unknown it sends `Execute` again with the same `txnId`, which WaaS never executes twice; if it
+   * stays unknown the error is `OMS_TRANSACTION_EXECUTION_UNCONFIRMED` with `txnId`, and
+   * `getTransactionStatus` tells whether it was submitted.
+   */
   async executeTransaction(
     params: ExecuteRemoteTransactionParams
   ): Promise<ExecutedRemoteTransaction> {
     return this.#run(RemoteAccessOperation.executeTransaction, async () => {
       if (!params.txnId.trim()) throw new Error('txnId is required');
-      const response = await this.#client.execute({
+      const request = {
         txnId: params.txnId,
         feeOption: params.feeOption ? toGeneratedFeeOptionSelection(params.feeOption) : undefined
+      };
+      const response = await executeWithResends({
+        txnId: params.txnId,
+        operation: RemoteAccessOperation.executeTransaction,
+        send: (signal) => this.#client.execute(request, undefined, signal),
+        delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
       });
       return { status: fromGeneratedTransactionStatus(response.status) };
     });

@@ -26,7 +26,11 @@ export const WalletImportCipherSuite = Object.freeze({
   X25519Sha256Aes256Gcm: 'x25519-sha256-aes256gcm',
   X25519Sha256ChaCha20Poly1305: 'x25519-sha256-chacha20poly1305',
   P256Sha256Aes256Gcm: 'p256-sha256-aes256gcm',
-  P256Sha256ChaCha20Poly1305: 'p256-sha256-chacha20poly1305'
+  P256Sha256ChaCha20Poly1305: 'p256-sha256-chacha20poly1305',
+  /** X-Wing (ML-KEM-768 with X25519), post-quantum hybrid. `importWallet` seals with it. */
+  MlKem768X25519Sha256Aes256Gcm: 'mlkem768-x25519-sha256-aes256gcm',
+  /** X-Wing (ML-KEM-768 with X25519), post-quantum hybrid. */
+  MlKem768X25519Sha256ChaCha20Poly1305: 'mlkem768-x25519-sha256-chacha20poly1305'
 } as const);
 
 export type WalletImportCipherSuite =

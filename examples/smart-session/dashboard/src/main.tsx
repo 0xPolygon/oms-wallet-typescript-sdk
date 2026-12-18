@@ -18,7 +18,11 @@ import {
   SMART_SESSION_ASSETS,
   SMART_SESSION_NETWORKS
 } from '../../shared/networks';
-import { MAX_SMART_SESSION_GRANTS, validateRecipientScope } from '../../shared/permissions';
+import {
+  MAX_SMART_SESSION_GRANTS,
+  recipientList,
+  validateRecipientScope
+} from '../../shared/permissions';
 import '../../shared/styles.css';
 
 const ADMIN_TOKEN_KEY = 'oms-smart-session-admin-token';
@@ -199,10 +203,6 @@ function App() {
       const nextAsset = getSmartSessionAsset(nextNetworkId, nextAssetId);
       setAssetId(nextAssetId);
       setAllowance(nextAsset.defaultAllowance);
-      if (nextAsset.kind === 'native') {
-        setRecipientMode('specific');
-        setRecipients((current) => [current[0] ?? DEFAULT_RECIPIENT]);
-      }
     }
   }
 
@@ -211,10 +211,6 @@ function App() {
     setAssetId(nextAssetId);
     setAllowance(nextAsset.defaultAllowance);
     setApprovalLink('');
-    if (nextAsset.kind === 'native') {
-      setRecipientMode('specific');
-      setRecipients((current) => [current[0] ?? DEFAULT_RECIPIENT]);
-    }
   }
 
   function updateRecipient(index: number, recipient: string) {
@@ -599,87 +595,75 @@ function App() {
                   {selectedAsset.name} contract: <code>{selectedAsset.tokenAddress}</code>
                 </p>
               ) : null}
-              {selectedAsset.kind === 'erc20' ? (
-                <div className="recipient-scope-field">
-                  <span className="field-label">Receivers</span>
-                  <div className="recipient-scope-options" role="group" aria-label="Receiver scope">
+              <div className="recipient-scope-field">
+                <span className="field-label">Receivers</span>
+                <div className="recipient-scope-options" role="group" aria-label="Receiver scope">
+                  <button
+                    type="button"
+                    className={recipientMode === 'specific' ? '' : 'secondary'}
+                    aria-pressed={recipientMode === 'specific'}
+                    onClick={() => {
+                      setRecipientMode('specific');
+                      setRecipients((current) => (current.length ? current : [DEFAULT_RECIPIENT]));
+                      setApprovalLink('');
+                    }}
+                  >
+                    Specific receivers
+                  </button>
+                  <button
+                    type="button"
+                    className={recipientMode === 'any' ? '' : 'secondary'}
+                    aria-pressed={recipientMode === 'any'}
+                    onClick={() => {
+                      setRecipientMode('any');
+                      setApprovalLink('');
+                    }}
+                  >
+                    Any receiver
+                  </button>
+                </div>
+                {recipientMode === 'specific' ? (
+                  <div className="recipient-list">
+                    {recipients.map((currentRecipient, index) => (
+                      <div className="recipient-row" key={index}>
+                        <label>
+                          Receiver {index + 1}
+                          <input
+                            value={currentRecipient}
+                            onChange={(event) => updateRecipient(index, event.target.value)}
+                          />
+                        </label>
+                        {recipients.length > 1 ? (
+                          <button
+                            type="button"
+                            className="secondary subtle recipient-remove"
+                            aria-label={`Remove receiver ${index + 1}`}
+                            onClick={() => removeRecipient(index)}
+                          >
+                            Remove
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
                     <button
                       type="button"
-                      className={recipientMode === 'specific' ? '' : 'secondary'}
-                      aria-pressed={recipientMode === 'specific'}
-                      onClick={() => {
-                        setRecipientMode('specific');
-                        setRecipients((current) =>
-                          current.length ? current : [DEFAULT_RECIPIENT]
-                        );
-                        setApprovalLink('');
-                      }}
+                      className="secondary recipient-add"
+                      onClick={addRecipient}
+                      disabled={recipients.length >= MAX_SMART_SESSION_GRANTS}
                     >
-                      Specific receivers
-                    </button>
-                    <button
-                      type="button"
-                      className={recipientMode === 'any' ? '' : 'secondary'}
-                      aria-pressed={recipientMode === 'any'}
-                      onClick={() => {
-                        setRecipientMode('any');
-                        setApprovalLink('');
-                      }}
-                    >
-                      Any receiver
+                      + Add receiver
                     </button>
                   </div>
-                  {recipientMode === 'specific' ? (
-                    <div className="recipient-list">
-                      {recipients.map((currentRecipient, index) => (
-                        <div className="recipient-row" key={index}>
-                          <label>
-                            Receiver {index + 1}
-                            <input
-                              value={currentRecipient}
-                              onChange={(event) => updateRecipient(index, event.target.value)}
-                            />
-                          </label>
-                          {recipients.length > 1 ? (
-                            <button
-                              type="button"
-                              className="secondary subtle recipient-remove"
-                              aria-label={`Remove receiver ${index + 1}`}
-                              onClick={() => removeRecipient(index)}
-                            >
-                              Remove
-                            </button>
-                          ) : null}
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        className="secondary recipient-add"
-                        onClick={addRecipient}
-                        disabled={recipients.length >= MAX_SMART_SESSION_GRANTS}
-                      >
-                        + Add receiver
-                      </button>
-                    </div>
-                  ) : (
-                    <p className="field-hint compact-hint">
-                      Transfers may be sent to any valid address. The allowance is cumulative across
-                      all receivers.
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <label>
-                  Receiver
-                  <input
-                    value={recipients[0] ?? ''}
-                    onChange={(event) => updateRecipient(0, event.target.value)}
-                  />
-                  <small className="inline-field-hint">
-                    Native permissions support exactly one receiver.
-                  </small>
-                </label>
-              )}
+                ) : (
+                  <p className="field-hint compact-hint">
+                    Transfers may be sent to any valid address. The allowance is cumulative across
+                    all receivers.
+                  </p>
+                )}
+                {selectedAsset.kind === 'native' && recipientMode === 'specific' ? (
+                  <p className="field-hint compact-hint">Native receivers share one allowance.</p>
+                ) : null}
+              </div>
               <label>
                 {selectedAsset.kind === 'erc20' && recipientMode === 'specific'
                   ? `Cumulative allowance per receiver (${selectedAsset.symbol})`
@@ -1069,11 +1053,11 @@ function formatAssetAmount(record: AssetRecord, amount: string): string {
 }
 
 function sessionRecipients(session: AdminSmartSession): string[] {
-  return session.grants.flatMap((grant) => (grant.to ? [grant.to] : []));
+  return session.grants.flatMap((grant) => (grant.to ? recipientList(grant.to) : []));
 }
 
 function sessionAllowsAnyRecipient(session: AdminSmartSession): boolean {
-  return session.grants.some((grant) => grant.kind === 'erc20Transfer' && grant.to === undefined);
+  return session.grants.some((grant) => grant.to === undefined);
 }
 
 function defaultTransactionRecipient(session: AdminSmartSession): string {
@@ -1081,7 +1065,7 @@ function defaultTransactionRecipient(session: AdminSmartSession): string {
 }
 
 function formatSessionGrant(session: AdminSmartSession, grant: AdminSmartSessionGrant): string {
-  const receiver = grant.to ? shortAddress(grant.to) : 'Any receiver';
+  const receiver = grant.to ? recipientList(grant.to).map(shortAddress).join(', ') : 'Any receiver';
   const limit = formatAssetAmount(session, grant.limit);
   if (grant.used === undefined) {
     return grant.kind === 'erc20Transfer' && grant.cumulative

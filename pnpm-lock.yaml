@@ -467,6 +467,9 @@ importers:
       '@hpke/core':
         specifier: ^1.9.0
         version: 1.9.0
+      '@hpke/hybridkem-x-wing':
+        specifier: 0.7.1
+        version: 0.7.1
       '@peculiar/x509':
         specifier: ^2.0.0
         version: 2.0.0
@@ -480,6 +483,9 @@ importers:
         specifier: ^2.55.0
         version: 2.57.3(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
     devDependencies:
+      '@types/node':
+        specifier: 26.4.1
+        version: 26.4.1
       dotenv:
         specifier: ^17.4.2
         version: 17.4.2
@@ -508,6 +514,9 @@ importers:
       '@polygonlabs/oms-wallet':
         specifier: workspace:*
         version: link:../oms-wallet
+      '@types/node':
+        specifier: 26.4.1
+        version: 26.4.1
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -523,6 +532,9 @@ importers:
       '@peculiar/x509':
         specifier: 2.0.0
         version: 2.0.0
+      '@types/node':
+        specifier: 26.4.1
+        version: 26.4.1
       cbor-x:
         specifier: 1.6.6
         version: 1.6.6
@@ -547,6 +559,9 @@ importers:
       '@polygonlabs/oms-wallet':
         specifier: workspace:*
         version: link:../oms-wallet
+      '@types/node':
+        specifier: 26.4.1
+        version: 26.4.1
       '@wagmi/core':
         specifier: ^3.6.5
         version: 3.6.5(@tanstack/query-core@5.101.4)(@types/react@19.3.0)(react@19.3.1)(typescript@5.9.3)(use-sync-external-store@1.4.0(react@19.3.1))(viem@2.57.3(bufferutil@4.1.0)(typescript@5.9.3)(zod@4.6.7))
@@ -1365,8 +1380,16 @@ packages:
     resolution: {integrity: sha512-moJwhmtLtuxiUzzNp1jpfBfx8yefKoO9D/RCR9dmwrnc7qjJqId1rEtQz+lSlU5cabX8daToMSx/7HayXOiaFw==}
     engines: {node: '>=16.0.0'}
 
+  '@hpke/common@1.13.0':
+    resolution: {integrity: sha512-PqaJR89RWJQmt/WOGuBLrcrtXtEMbWu91XIbxDjKDTDgKvqvhlxOzQ9BAf9a0Q+yqqbTtQ0pK6KUyVi2WMehbA==}
+    engines: {node: '>=16.0.0'}
+
   '@hpke/core@1.9.0':
     resolution: {integrity: sha512-pFxWl1nNJeQCSUFs7+GAblHvXBCjn9EPN65vdKlYQil2aURaRxfGMO6vBKGqm1YHTKwiAxJQNEI70PbSowMP9Q==}
+    engines: {node: '>=16.0.0'}
+
+  '@hpke/hybridkem-x-wing@0.7.1':
+    resolution: {integrity: sha512-8BdZnfIagg8MFuShruSbVuj7/ujg63eNaRx/EE8dJzMg1keh2Vm8BPAigEu5Zzskgu9zv001yHYdV7PK8K0+aA==}
     engines: {node: '>=16.0.0'}
 
   '@humanfs/core@0.19.2':
@@ -5006,6 +5029,10 @@ packages:
       typescript:
         optional: true
 
+  mlkem@2.7.2:
+    resolution: {integrity: sha512-oXYAlmmosZ2bfe75Hb8zr3Egr3KDH5i0dq3Tlx8bqGwvh4BpGxN1GUFc3zmpl/X+vk4QOh89xmpHbhFrQ+nI3g==}
+    engines: {node: '>=16.0.0'}
+
   mri@1.2.0:
     resolution: {integrity: sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA==}
     engines: {node: '>=4'}
@@ -7361,9 +7388,16 @@ snapshots:
 
   '@hpke/common@1.10.1': {}
 
+  '@hpke/common@1.13.0': {}
+
   '@hpke/core@1.9.0':
     dependencies:
       '@hpke/common': 1.10.1
+
+  '@hpke/hybridkem-x-wing@0.7.1':
+    dependencies:
+      '@hpke/common': 1.13.0
+      mlkem: 2.7.2
 
   '@humanfs/core@0.19.2':
     dependencies:
@@ -12834,6 +12868,8 @@ snapshots:
   mipd@0.0.7(typescript@5.9.3):
     optionalDependencies:
       typescript: 5.9.3
+
+  mlkem@2.7.2: {}
 
   mri@1.2.0: {}
 

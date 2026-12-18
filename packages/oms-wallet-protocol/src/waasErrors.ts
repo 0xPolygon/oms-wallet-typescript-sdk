@@ -8,6 +8,9 @@ export const WaasErrorCode = Object.freeze({
   UsageLimitExceeded: 7205,
   PreconditionFailed: 7206,
   Unauthorized: 7207,
+  StepUpRequired: 7209,
+  WalletNotFound: 7300,
+  AccountNotFound: 7301,
   UnsupportedNetwork: 7304,
   UnsupportedTransactionMode: 7305,
   TransactionFailed: 7306,
@@ -15,10 +18,19 @@ export const WaasErrorCode = Object.freeze({
   TransactionNotFound: 7308,
   TransactionExpired: 7309,
   InvalidFeeOption: 7310,
-  AddressAlreadyImported: 7313
+  TransactionBroadcastFailed: 7311,
+  AddressAlreadyImported: 7313,
+  TransactionSimulationFailed: 7314,
+  GuardRejected: 7315,
+  GuardUnavailable: 7316
 } as const);
 
 /** Whether WaaS rejected the calling credential as gone: `KeyNotFound` or `KeyExpired`. */
 export function isCredentialGoneCode(code: number): boolean {
   return code === WaasErrorCode.KeyNotFound || code === WaasErrorCode.KeyExpired;
+}
+
+/** Whether WaaS found no wallet, or no account of the caller on it: `WalletNotFound` or `AccountNotFound`. */
+export function isWalletNotFoundCode(code: number): boolean {
+  return code === WaasErrorCode.WalletNotFound || code === WaasErrorCode.AccountNotFound;
 }

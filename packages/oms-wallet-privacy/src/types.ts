@@ -20,38 +20,20 @@ export interface PrivacyOptions {
   storage?: StorageManager;
 }
 
-/** A token in a private balance. The native token is `0x0000000000000000000000000000000000000000`. */
-export interface PrivateBalance {
+/**
+ * Funds from private sends that were deposited but not delivered. The native token is
+ * `0x0000000000000000000000000000000000000000`. `recover` pays them back to the wallet.
+ */
+export interface RecoverableBalance {
   readonly network: Network;
   readonly token: Address;
-  /** Spendable private balance, in the token's base units. */
+  /** In the token's base units. */
   readonly amount: bigint;
-  /**
-   * Funds from private sends that were deposited but not delivered, in base units. Not spendable;
-   * `recover` pays them back to the wallet.
-   */
-  readonly recoverable: bigint;
 }
 
-export interface GetPrivateBalancesParams {
+export interface GetRecoverableBalancesParams {
   /** Defaults to every network in `networks`. */
   networks?: ReadonlyArray<Network>;
-}
-
-export interface QuoteShieldParams {
-  network: Network;
-  token: Address;
-  /** In the token's base units. */
-  amount: bigint;
-}
-
-export interface QuoteUnshieldParams {
-  network: Network;
-  token: Address;
-  /** What `to` receives, in the token's base units. */
-  amount: bigint;
-  /** Defaults to the active wallet. */
-  to?: Address;
 }
 
 export interface QuotePrivateSendParams {
@@ -128,11 +110,6 @@ export interface PrivacyTransaction {
   readonly networkFee?: NetworkFee;
 }
 
-export interface ShieldResult {
-  /** Every wallet transaction sent, in order. The last one is the deposit. */
-  readonly transactions: ReadonlyArray<PrivacyTransaction>;
-}
-
 export interface DeliveryPollingOptions {
   /** Defaults to 15 minutes. */
   timeoutMs?: number;
@@ -155,10 +132,6 @@ export interface PrivateSendResult {
   readonly delivery?: DeliveryStatus;
 }
 
-export interface UnshieldResult {
-  readonly txnHash: Hex;
-}
-
 export interface RecoverResult {
   /** One transaction per batch of recovered funds. */
   readonly txnHashes: ReadonlyArray<Hex>;
@@ -172,22 +145,15 @@ export interface DeliveryStatus {
 
 /** `oms.privacy`, added by `new OMSWallet(...).extend(privacy())`. */
 export interface PrivacyActions {
-  /** Networks with private balances. */
+  /** Networks that support private sends. */
   readonly networks: ReadonlyArray<Network>;
-  /** Private balances of the active wallet with a non-zero amount. */
-  getBalances(params?: GetPrivateBalancesParams): Promise<PrivateBalance[]>;
-  /** Quotes moving tokens from the wallet into its private balance; `shield` runs it. */
-  quoteShield(params: QuoteShieldParams): Promise<PrivacyQuote<'shield'>>;
-  /** Quotes moving tokens from the private balance to an address; `unshield` runs it. */
-  quoteUnshield(params: QuoteUnshieldParams): Promise<PrivacyQuote<'unshield'>>;
+  /** Recoverable funds of the active wallet with a non-zero amount. */
+  getRecoverableBalances(params?: GetRecoverableBalancesParams): Promise<RecoverableBalance[]>;
   /**
    * Quotes sending tokens from the wallet to an address without an on-chain link between the two;
    * `privateSend` runs it.
    */
   quotePrivateSend(params: QuotePrivateSendParams): Promise<PrivacyQuote<'privateSend'>>;
-  shield(quote: PrivacyQuote<'shield'>, options?: DepositOptions): Promise<ShieldResult>;
-  /** Sends no wallet transaction: the privacy service submits the withdrawal. */
-  unshield(quote: PrivacyQuote<'unshield'>): Promise<UnshieldResult>;
   privateSend(
     quote: PrivacyQuote<'privateSend'>,
     options?: PrivateSendOptions

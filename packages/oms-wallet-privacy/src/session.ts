@@ -35,7 +35,7 @@ const KEY_NETWORK = Networks.polygon;
 export const IDLE_TIMEOUT_MS = 60_000;
 
 /**
- * Longest wait for setting up a backend and for each backend read (balances, fees, allowance,
+ * Longest wait for setting up a backend and for each backend read (recoverable balances, fees, allowance,
  * delivery status). The privacy provider cannot cancel its requests, so one that never settles would
  * hold the queue; past this the operation fails and the queue moves on, while the request finishes in
  * the background. Calls that move funds have no limit: they end through the wallet's own transaction
@@ -104,8 +104,18 @@ export class PrivacySessions {
     private readonly createBackend: CreateBackend
   ) {}
 
-  /** The active Ethereum wallet's address, or a `OMS_PRIVACY_NO_WALLET` error. */
+  /**
+   * The active Ethereum wallet's address, or a `OMS_PRIVACY_NO_WALLET` error, or
+   * `OMS_PRIVACY_GUEST_SESSION` for a guest. Every operation starts here.
+   */
   activeAddress(operation: string): Address {
+    if (this.oms.wallet.session?.auth.type === 'guest') {
+      throw new OMSWalletPrivacyError({
+        code: 'OMS_PRIVACY_GUEST_SESSION',
+        operation,
+        message: 'Private sends are not available to guests. Link an account first.'
+      });
+    }
     const active = this.oms.wallet.activeWallet;
     if (active?.type !== 'ethereum') {
       throw new OMSWalletPrivacyError({
@@ -183,7 +193,12 @@ export class PrivacySessions {
     };
     entry.unsubscribe = wallet.onSessionChange((event) => {
       if (event.reason === 'expiryUpdated') return;
-      if (event.activeWallet?.address.toLowerCase() === address.toLowerCase()) return;
+      if (
+        event.activeWallet?.address.toLowerCase() === address.toLowerCase() &&
+        event.session?.auth.type !== 'guest'
+      ) {
+        return;
+      }
       entry.walletChanged = true;
       this.close(entry);
     });
@@ -332,11 +347,8 @@ function withReadTimeLimit(backend: PrivacyBackend): PrivacyBackend {
     readAllowance: (chainId, token, owner, spender) =>
       timeLimited(backend.readAllowance(chainId, token, owner, spender)),
     quoteFee: (params) => timeLimited(backend.quoteFee(params)),
-    buildShieldDeposit: (params) => backend.buildShieldDeposit(params),
     privateSend: (params, send) => backend.privateSend(params, send),
-    unshield: (params) => backend.unshield(params),
     recover: (params) => backend.recover(params),
-    balances: (chainIds) => timeLimited(backend.balances(chainIds)),
     recoverableBalances: (chainIds) => timeLimited(backend.recoverableBalances(chainIds)),
     deliveryStatus: (deliveryId) => timeLimited(backend.deliveryStatus(deliveryId)),
     destroy: () => backend.destroy()

@@ -4,9 +4,9 @@ import { UpstreamError, WalletError } from './errors.js';
 import { WaasErrorCode } from './internal/protocol/waasErrors.js';
 
 /**
- * How EVM, Solana and Tron operations settle after Execute and while polling. WaaS v1.2.0 claims a
- * quoted transaction (quoted → pending) in one conditional write before it broadcasts anything, so
- * an error it returns before that write proves the request sent nothing.
+ * How EVM, Solana and Tron operations settle after Execute and while polling. WaaS claims a quoted
+ * transaction (quoted → pending) in one conditional write before it broadcasts anything, so an
+ * error it returns before that write proves the request sent nothing.
  */
 
 /**
@@ -30,9 +30,9 @@ function isAbsenceRead(error: unknown): error is UpstreamError {
 }
 
 /**
- * Execute refusals WaaS v1.2.0 returns only before it claims the transaction, for EVM (relayer
- * mode), Solana and Tron alike, so the request sent nothing. Any other error, such as a failed
- * broadcast, can follow the claim.
+ * Execute refusals WaaS returns only before it claims the transaction, for EVM (relayer mode),
+ * Solana and Tron alike, so the request sent nothing. Any other error, such as a failed broadcast,
+ * can follow the claim.
  */
 export const PRE_CLAIM_REFUSALS: ReadonlySet<number> = new Set([
   WaasErrorCode.InvalidSignature,
@@ -48,8 +48,22 @@ export const PRE_CLAIM_REFUSALS: ReadonlySet<number> = new Set([
   // Not TransactionFailed or WalletProviderError: WaaS has answered TransactionFailed for
   // transactions that went on to execute, so neither proves that nothing was sent.
   WaasErrorCode.TransactionNotFound,
-  WaasErrorCode.InvalidFeeOption
+  WaasErrorCode.InvalidFeeOption,
+  // The guard co-signer answers before WaaS claims the transaction.
+  WaasErrorCode.GuardRejected,
+  WaasErrorCode.GuardUnavailable
 ]);
+
+/**
+ * Whether an Execute error leaves its outcome unknown in a way a resend with the same txnId can
+ * settle: no verified answer (`UPSTREAM_UNAVAILABLE`), or `TransactionBroadcastFailed`.
+ */
+export function isExecuteOutcomeUnknown(error: unknown): boolean {
+  if (error instanceof UpstreamError) {
+    return error.upstreamCode === WaasErrorCode.TransactionBroadcastFailed;
+  }
+  return error instanceof WalletError && error.code === 'UPSTREAM_UNAVAILABLE';
+}
 
 const FEE_REFUSED = WaasErrorCode.InvalidFeeOption;
 
@@ -76,16 +90,22 @@ export interface Settleable {
 
 /**
  * Settle a failed Execute. A refusal WaaS returns only before claiming means this request sent
- * nothing, and it is the only Execute for the operation. Anything else stays `unknown` unless the
- * status shows the claim: WaaS reads transaction status without strong consistency, so a `quoted`
- * or expired answer just after the request may predate the claim.
+ * nothing, and, unless an earlier send of the operation's Execute may have landed
+ * (`afterEarlierSend`), nothing was sent at all. Anything else stays `unknown` unless the status
+ * shows the claim: WaaS reads transaction status without strong consistency, so a `quoted` or
+ * expired answer just after the request may predate the claim.
  */
 export async function settleExecuteError(
   op: Settleable,
   error: unknown,
-  status: () => Promise<TransactionStatus>
+  status: () => Promise<TransactionStatus>,
+  options: { afterEarlierSend?: boolean } = {}
 ): Promise<void> {
-  if (error instanceof UpstreamError && PRE_CLAIM_REFUSALS.has(error.upstreamCode)) {
+  if (
+    !options.afterEarlierSend &&
+    error instanceof UpstreamError &&
+    PRE_CLAIM_REFUSALS.has(error.upstreamCode)
+  ) {
     op.status = 'failed';
     op.error = error.upstreamCode === FEE_REFUSED ? 'FEE_ABOVE_QUOTE' : 'EXECUTE_REFUSED';
     op.preClaimRefused = true;
@@ -123,8 +143,8 @@ function claimed(op: Settleable): boolean {
  * Poll an operation in flight. Evidence only moves forward: WaaS reads transaction status without
  * strong consistency, so a later read can still show the row from before the claim (`quoted`,
  * `TransactionExpired` or `TransactionNotFound`). A claimed operation keeps its claim, and an
- * `executed` one stays executed; a refresh can only fill in its missing hash. An ambiguous Execute
- * is never retried. For an unclaimed operation, an absence read inside the post-expiry grace
+ * `executed` one stays executed; a refresh can only fill in its missing hash. Polling never sends
+ * Execute again. For an unclaimed operation, an absence read inside the post-expiry grace
  * window leaves it unchanged so callers keep polling; past the window it escalates the still-open
  * operation to `RECONCILIATION_REQUIRED` rather than marking it `expired` or releasing debit
  * reservations. `TransactionNotFound` before the quote expired is not explained by expiry and is

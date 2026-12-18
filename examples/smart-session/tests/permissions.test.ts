@@ -17,27 +17,25 @@ if (polygonUsdc.kind !== 'erc20' || polygonUsdt.kind !== 'erc20') {
   throw new Error('Polygon stablecoins must be ERC-20 assets');
 }
 
-test('native permissions require exactly one specific receiver', () => {
+test('native permissions are one grant shared by the receivers, or any receiver', () => {
   assert.deepEqual(
     createSmartSessionGrants(
       SMART_SESSION_ASSETS.pol,
-      { mode: 'specific', recipients: [receiverOne] },
+      { mode: 'specific', recipients: [receiverOne, receiverTwo] },
       10n
     ),
-    [{ kind: 'nativeTransfer', to: getAddress(receiverOne), limit: 10n }]
+    [
+      {
+        kind: 'nativeTransfer',
+        to: [getAddress(receiverOne), getAddress(receiverTwo)],
+        limit: 10n
+      }
+    ]
   );
-  assert.throws(
-    () => validateRecipientScope({ mode: 'any' }, 'native'),
-    /require one specific receiver/
-  );
-  assert.throws(
-    () =>
-      validateRecipientScope(
-        { mode: 'specific', recipients: [receiverOne, receiverTwo] },
-        'native'
-      ),
-    /exactly one receiver/
-  );
+  assert.deepEqual(createSmartSessionGrants(SMART_SESSION_ASSETS.pol, { mode: 'any' }, 10n), [
+    { kind: 'nativeTransfer', limit: 10n }
+  ]);
+  assert.deepEqual(validateRecipientScope({ mode: 'any' }, 'native'), { mode: 'any' });
 });
 
 test('specific ERC-20 receivers become separate cumulative grants', () => {
