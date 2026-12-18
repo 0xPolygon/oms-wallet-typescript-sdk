@@ -1100,16 +1100,20 @@ const { wallet } = await omsWallet.wallet.signInAsGuest()
 omsWallet.wallet.session?.auth // { type: 'guest', email: undefined }
 ```
 
-The session renews itself with the guest key when its credential ends. Losing the key (clearing
-browser data, another browser or device) loses a guest wallet that was not upgraded.
+When the guest's credential ends, the SDK signs in again with the guest key and the session
+continues; the request WaaS rejected fails with its request error, so retry it. If signing in again
+fails, for example on a network error, the session ends with `expired` like any other, and the guest
+key stays, so `signInAsGuest` returns to the same wallet. Losing the key (clearing browser data,
+another browser or device) loses a guest wallet that was not upgraded.
 
 To keep the wallet, link an account with `startEmailLink`/`completeEmailLink`, `linkOidcIdToken`
 or `startOidcRedirectLink`/`completeOidcRedirectLink`. For a guest the link adds the account to
 every wallet the guest owns, including ones it created or imported, replaces the guest on them, and
 switches the session to that account. If one of those wallets cannot be reached, the link fails and
 the guest is left as it was, so it can be tried again. After the upgrade,
-`session.auth` becomes its email, OIDC or X sign-in, and the user signs in with it from then on. A
-guest cannot unlink accounts and cannot use extensions that sign reserved messages, such as private
+`session.auth` becomes its email, OIDC or X sign-in, and the user signs in with it from then on.
+The guest key signs the upgraded session and is deleted when that session ends, by `signOut` or
+expiry; the next `signInAsGuest` then starts a new guest. A guest cannot unlink accounts and cannot use extensions that sign reserved messages, such as private
 send. `revokeAccess` without a `sessionId` refuses a guest with `OMSWalletValidationError`: the guest
 key's own binding is the only thing that reaches the guest wallet, so revoking it would lose the
 wallet. Revoking a guest's remote sessions works as usual.
@@ -1120,8 +1124,9 @@ this device. After an upgrade it only deletes what is left of the guest. With a 
 sign-out leave alone.
 
 `signInAsGuest` fails with `OMS_GUEST_WALLET_UNREACHABLE` when WaaS reports that the key no longer
-owns the guest wallet stored for that type. It never creates a replacement wallet: the user signs
-in with the linked account, or calls `deleteGuestAccount` to start over as a new guest. Other
+owns the guest wallet saved on this device for that type. It never creates a replacement wallet:
+the user signs in with an account linked to that wallet, or the app calls `deleteGuestAccount` to
+start over as a new guest. Other
 failures, such as a network error, fail as usual and leave the guest key in place; retry the
 sign-in.
 

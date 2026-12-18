@@ -477,6 +477,7 @@ export class WalletClientImpl implements WalletClient {
   private readonly storageKeys: SessionStorageKeys;
   /** Whether the signer is the default WebCrypto one, whose key other tabs share. */
   private readonly usesDefaultSigner: boolean;
+  private readonly usesDefaultGuestSigner: boolean;
   private readonly redirectAuthStorage?: StorageManager;
   private readonly mainSigner: CredentialSigner;
   /** A key of its own that sign-in and sign-out leave alone. Undefined for a custom signer without one. */
@@ -595,6 +596,8 @@ export class WalletClientImpl implements WalletClient {
         ? new WebCryptoP256CredentialSigner(this.storageKeys.webCryptoGuestCredential)
         : undefined);
     this.usesDefaultSigner = params.credentialSigner === undefined;
+    this.usesDefaultGuestSigner =
+      params.guestCredentialSigner === undefined && params.credentialSigner === undefined;
     this.projectId = params.projectId;
 
     const storedSession = this.loadStoredSessionRecord();
@@ -615,7 +618,7 @@ export class WalletClientImpl implements WalletClient {
           session: undefined,
           expiredSession: expiredSessionOf(session, session.expiresAt)
         });
-        this.clearSessionSignerKey(record.signerCredentialId)?.catch(() => {});
+        this.clearSessionSignerKey(record.signerCredentialId, record.signerSlot)?.catch(() => {});
       } else {
         restoredRecord = record;
       }
@@ -1974,7 +1977,9 @@ export class WalletClientImpl implements WalletClient {
         // The guest key outlives a guest session: it is the guest's only way back in. Once the
         // guest was upgraded it is an ordinary session key, and goes when the session ends.
         if (endingSlot === 'guest') {
-          if (endingAuth && endingAuth.type !== 'guest') await this.guestSigner?.clear?.();
+          if (endingAuth && endingAuth.type !== 'guest') {
+            await this.clearSessionSignerKey(sessionCredentialId, 'guest');
+          }
         } else if (options.automatic) {
           await this.clearSessionSignerKey(sessionCredentialId);
         }
@@ -2016,19 +2021,25 @@ export class WalletClientImpl implements WalletClient {
   }
 
   /**
-   * Deletes the signing key of a session that ended on its own. The default signer's key is shared
-   * with other tabs, and one may already hold a newer sign-in's key, so only a key that is still
+   * Deletes the signing key of a session that ended. The default signers' keys are shared with
+   * other tabs, and one may already hold a newer sign-in's key, so only a key that is still
    * `credentialId` is deleted, in one IndexedDB transaction; without IndexedDB the key is only in
    * this signer's memory. A custom signer is cleared as before.
    */
-  private clearSessionSignerKey(credentialId: string | undefined): Promise<void> | undefined {
-    if (!this.usesDefaultSigner) return this.mainSigner.clear?.();
+  private clearSessionSignerKey(
+    credentialId: string | undefined,
+    slot: 'main' | 'guest' = 'main'
+  ): Promise<void> | undefined {
+    const guest = slot === 'guest';
+    const signer = guest ? this.guestSigner : this.mainSigner;
+    if (!(guest ? this.usesDefaultGuestSigner : this.usesDefaultSigner)) return signer?.clear?.();
     if (credentialId === undefined) return undefined;
-    return deleteStoredWebCryptoCredential(this.storageKeys.webCryptoCredential, credentialId).then(
-      async (deleted) => {
-        if (!deleted) await this.mainSigner.clear?.();
-      }
-    );
+    const recordId = guest
+      ? this.storageKeys.webCryptoGuestCredential
+      : this.storageKeys.webCryptoCredential;
+    return deleteStoredWebCryptoCredential(recordId, credentialId).then(async (deleted) => {
+      if (!deleted) await signer?.clear?.();
+    });
   }
 
   private clearPendingOidcRedirectAuth(): void {
