@@ -172,7 +172,6 @@ import {
   createSerialFetch,
   createSignedFetch,
   isWithdrawnRequest,
-  untilAborted,
   wasRequestSent,
   withWebLock
 } from '../signedFetch.js';
@@ -486,7 +485,7 @@ class PendingWalletSelectionImpl implements PendingWalletSelection {
 
 export class WalletClientImpl implements WalletClient {
   private readonly client: WaasClient;
-  /** Reads the session credential's expiry, never overlapping another signed session request. */
+  /** Reads the session credential's expiry: unlike `client`, a read triggers no further one. */
   private readonly credentialClient: WaasClient;
   /** Sends wallet import and its recipient-key read, attested; absent without trusted PCR0s. */
   private readonly walletImportClient?: WaasClient;
@@ -556,14 +555,6 @@ export class WalletClientImpl implements WalletClient {
   private sessionEnd = new AbortController();
   /** Revision of the last session that ended by expiry, locally or reported by WaaS. */
   private expiredSessionRevision: number | undefined;
-  /**
-   * Signed requests share a per-credential nonce that WaaS requires to increase, so an expiry read
-   * never overlaps another signed session request: it waits until none is in flight, and requests
-   * started during the read wait for it before signing.
-   */
-  private signedSessionRequestsInFlight = 0;
-  private signedSessionRequestsIdleWaiters: Array<() => void> = [];
-  private credentialReadInFlight: Promise<void> | undefined;
   /** Session revision of the last session-signed request that WaaS rejected with 7202 or 7203. */
   private rejectedSessionCredentialRevision: number | undefined;
   private credentialRefresh:
@@ -656,14 +647,14 @@ export class WalletClientImpl implements WalletClient {
     const signedFetch = bySigner((signer) =>
       createSerialFetch(createSignedFetch(publishableKey, signer, this.projectId), signer)
     );
-    const sessionFetch = this.sessionActivityFetch(this.sessionRequestFetch(signedFetch));
+    const sessionFetch = this.sessionActivityFetch(signedFetch);
     this.client = new WaasClient(
       params.environment.walletApiUrl,
       this.ofCurrentSession(createDeadlineFetch(sessionFetch))
     );
     this.credentialClient = new WaasClient(
       params.environment.walletApiUrl,
-      this.ofCurrentSession(createDeadlineFetch(this.credentialReadFetch(signedFetch)))
+      this.ofCurrentSession(createDeadlineFetch(signedFetch))
     );
     // Attested requests verify each response where the request is sent, after signing, so a
     // `Sequence/2` attestation is checked against the signature header WaaS received.
@@ -673,24 +664,22 @@ export class WalletClientImpl implements WalletClient {
         this.ofCurrentSession(
           createDeadlineFetch(
             this.sessionActivityFetch(
-              this.sessionRequestFetch(
-                bySigner((signer) =>
-                  createSerialFetch(
-                    createSignedFetch(
-                      publishableKey,
-                      signer,
-                      this.projectId,
-                      createAttestedFetch(
-                        (input, init) => globalThis.fetch(input, init),
-                        trustedPcr0s,
-                        // Only `Sequence/2` binds the signature header, so only it proves the enclave
-                        // answered the credential that signed the request. A relay that re-signs
-                        // with its own credential fails here, before a code, token or key is sent.
-                        { minimumVersion: 2, endorsement: params.endorsement }
-                      )
-                    ),
-                    signer
-                  )
+              bySigner((signer) =>
+                createSerialFetch(
+                  createSignedFetch(
+                    publishableKey,
+                    signer,
+                    this.projectId,
+                    createAttestedFetch(
+                      (input, init) => globalThis.fetch(input, init),
+                      trustedPcr0s,
+                      // Only `Sequence/2` binds the signature header, so only it proves the enclave
+                      // answered the credential that signed the request. A relay that re-signs
+                      // with its own credential fails here, before a code, token or key is sent.
+                      { minimumVersion: 2, endorsement: params.endorsement }
+                    )
+                  ),
+                  signer
                 )
               )
             )
@@ -4893,71 +4882,6 @@ export class WalletClientImpl implements WalletClient {
     }
     this.sessionExpiresAt = refreshed.expiresAt;
     this.scheduleSessionExpiry(this.sessionFromMetadata(wallet, refreshed));
-  }
-
-  /** Signs a session request once no expiry read is in flight, and counts it while in flight. */
-  private sessionRequestFetch(fetch: Fetch): Fetch {
-    return async (input: RequestInfo, init?: RequestInit): Promise<Response> => {
-      const signal = init?.signal ?? undefined;
-      while (this.credentialReadInFlight) await untilAborted(this.credentialReadInFlight, signal);
-      this.signedSessionRequestsInFlight += 1;
-      let inFlight = true;
-      const finish = () => {
-        if (!inFlight) return;
-        inFlight = false;
-        this.signedSessionRequestsInFlight -= 1;
-        if (this.signedSessionRequestsInFlight === 0) {
-          for (const resume of this.signedSessionRequestsIdleWaiters.splice(0)) resume();
-        }
-      };
-      // Aborted before it was sent, the request can no longer reach WaaS, so it stops holding up
-      // expiry reads even while a slow signer is still finishing.
-      const finishIfNotSent = () => {
-        if (signal && !wasRequestSent(signal)) finish();
-      };
-      signal?.addEventListener('abort', finishIfNotSent, { once: true });
-      try {
-        return await fetch(input, init);
-      } finally {
-        signal?.removeEventListener('abort', finishIfNotSent);
-        finish();
-      }
-    };
-  }
-
-  /** Signs an expiry read once no other signed session request or read is in flight. */
-  private credentialReadFetch(fetch: Fetch): Fetch {
-    return async (input: RequestInfo, init?: RequestInit): Promise<Response> => {
-      const signal = init?.signal ?? undefined;
-      while (this.signedSessionRequestsInFlight > 0 || this.credentialReadInFlight) {
-        await untilAborted(
-          this.credentialReadInFlight ??
-            new Promise<void>((resume) => this.signedSessionRequestsIdleWaiters.push(resume)),
-          signal
-        );
-      }
-      let release!: () => void;
-      this.credentialReadInFlight = new Promise<void>((resolve) => (release = resolve));
-      let inFlight = true;
-      const finish = () => {
-        if (!inFlight) return;
-        inFlight = false;
-        this.credentialReadInFlight = undefined;
-        release();
-      };
-      // As for session requests: a read aborted before it was sent releases the requests waiting
-      // for it.
-      const finishIfNotSent = () => {
-        if (signal && !wasRequestSent(signal)) finish();
-      };
-      signal?.addEventListener('abort', finishIfNotSent, { once: true });
-      try {
-        return await fetch(input, init);
-      } finally {
-        signal?.removeEventListener('abort', finishIfNotSent);
-        finish();
-      }
-    };
   }
 
   /**

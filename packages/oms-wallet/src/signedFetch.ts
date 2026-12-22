@@ -31,8 +31,8 @@ const notResentOnPreconditionFailed: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * How long a signed or indexer request may take, including, for a signed one, its waits at the
- * session request gates and its signing. Neither `fetch` nor a custom signer has a deadline of its
+ * How long a signed or indexer request may take, including, for a signed one, its wait for its
+ * turn and its signing. Neither `fetch` nor a custom signer has a deadline of its
  * own.
  */
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -186,7 +186,7 @@ export function createSignedFetch(
 }
 
 /**
- * Bounds a request, from its waits at the request gates to the end of its response body, by
+ * Bounds a request, from its wait for its turn to the end of its response body, by
  * `REQUEST_TIMEOUT_MS`; `service` names it in the timeout error. The body is read inside the
  * deadline, because a response can arrive and its body stall, and handed on buffered. The request
  * runs under its own signal, which aborts at the deadline: the signed fetch then sends nothing, and
