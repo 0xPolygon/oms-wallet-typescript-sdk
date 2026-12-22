@@ -13,15 +13,6 @@ import { OMSWalletStorageError } from '../errors.js';
 import { WalletOperation } from '../operations.js';
 import { WalletKeyOrigin, WalletType } from '../types/waas.js';
 
-/**
- * The session's lifetime cap from sign-in: WaaS never extends the expiry past it. Undefined when
- * unknown (a sign-in response without a usable expiry).
- */
-export interface SessionExpiryBounds {
-  /** Sign-in plus the requested lifetime, epoch ms. */
-  expiryCeilingMs: number;
-}
-
 /** The guest's wallet ID per wallet type, kept until `deleteGuestAccount` or an upgrade. */
 export interface StoredGuestRecord {
   version: 1;
@@ -42,8 +33,9 @@ export interface StoredSessionRecord {
   signerCredentialId: string;
   signerKeyType: CredentialSigningAlgorithm;
   /**
-   * `SessionExpiryBounds.expiryCeilingMs` as an ISO 8601 timestamp. Absent when unknown; a record
-   * without it is discarded on load.
+   * The session's lifetime cap from sign-in, as an ISO 8601 timestamp: WaaS never extends the expiry
+   * past it. Absent when unknown (a sign-in response without a usable expiry); a record without it
+   * is discarded on load.
    */
   expiryCeiling?: string;
   /** `guest` when the session signs with the guest key: a guest's, or one upgraded from a guest. */
@@ -131,8 +123,9 @@ export class SessionStore {
         return undefined;
       }
 
-      const expiryBounds = storedSessionExpiryBounds(parsed);
-      if (!expiryBounds) return undefined;
+      const expiryCeilingMs =
+        typeof parsed.expiryCeiling === 'string' ? Date.parse(parsed.expiryCeiling) : NaN;
+      if (!Number.isFinite(expiryCeilingMs)) return undefined;
       return {
         version: 2,
         scope: expectedScope,
@@ -141,7 +134,7 @@ export class SessionStore {
         auth,
         signerCredentialId,
         signerKeyType,
-        expiryCeiling: new Date(expiryBounds.expiryCeilingMs).toISOString(),
+        expiryCeiling: new Date(expiryCeilingMs).toISOString(),
         ...(parsed.signerSlot === 'guest' ? { signerSlot: 'guest' as const } : {})
       };
     } catch {
@@ -215,15 +208,6 @@ export class SessionStore {
   deleteGuest(): void {
     this.storage.delete(this.keys.guest);
   }
-}
-
-/** Reads the lifetime cap of a stored session record; undefined when absent or invalid. */
-export function storedSessionExpiryBounds(record: {
-  expiryCeiling?: unknown;
-}): SessionExpiryBounds | undefined {
-  if (typeof record.expiryCeiling !== 'string') return undefined;
-  const expiryCeilingMs = Date.parse(record.expiryCeiling);
-  return Number.isFinite(expiryCeilingMs) ? { expiryCeilingMs } : undefined;
 }
 
 function parseStoredWalletAccount(value: unknown): WalletAccount | undefined {

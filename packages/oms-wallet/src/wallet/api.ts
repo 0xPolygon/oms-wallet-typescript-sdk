@@ -1,0 +1,119 @@
+import type { CredentialSigner } from '../credentialSigner.js';
+import type { Fetch } from '../generated/waas.gen.js';
+import type { OMSWalletEnvironment } from '../publishableKey.js';
+import type { SigningRequestInit } from '../signedFetch.js';
+import type { KeySlot, State } from './state.js';
+
+import { createAttestedFetch } from '../attestation.js';
+import { Waas, WaasPublic } from '../generated/waas.gen.js';
+import { createDeadlineFetch, createSerialFetch, createSignedFetch } from '../signedFetch.js';
+
+/** One key's signed requests: as they are, and attested when the environment has trusted PCR0s. */
+interface SignedFetches {
+  signed: Fetch;
+  attested: Fetch | undefined;
+}
+
+/**
+ * The WaaS clients. A signed client is made for one state: its requests sign with that state's key
+ * and are not sent once it is left.
+ */
+export class WaasApi {
+  /** Public requests, which need no signature. */
+  readonly public: WaasPublic;
+  private readonly walletApiUrl: string;
+  private readonly fetches: Record<KeySlot, SignedFetches | undefined>;
+  private readonly observe: (at: State, send: Fetch) => Fetch;
+
+  constructor(params: {
+    environment: OMSWalletEnvironment;
+    projectId: string;
+    publishableKey: () => string;
+    signers: Record<KeySlot, CredentialSigner | undefined>;
+    /**
+     * PCR0s that attest sign-in and wallet import. `null` sends those requests unattested and is
+     * for tests that stub WaaS.
+     */
+    trustedPcr0s: ReadonlyArray<string> | null;
+    endorsement?: NonNullable<Parameters<typeof createAttestedFetch>[2]>['endorsement'];
+    /** Watches the answers to a session's requests. */
+    observe: (at: State, send: Fetch) => Fetch;
+  }) {
+    this.walletApiUrl = params.environment.walletApiUrl;
+    this.observe = params.observe;
+    // Requests signed with one credential reach WaaS one at a time.
+    const signed = (signer: CredentialSigner, send?: Fetch) =>
+      createSerialFetch(
+        createSignedFetch(params.publishableKey, signer, params.projectId, send),
+        signer
+      );
+    const fetchesFor = (signer: CredentialSigner): SignedFetches => ({
+      signed: signed(signer),
+      // Attested requests verify each response where the request is sent, after signing, so a
+      // `Sequence/2` attestation is checked against the signature header WaaS received.
+      attested:
+        params.trustedPcr0s === null
+          ? undefined
+          : signed(
+              signer,
+              createAttestedFetch(
+                (input, init) => globalThis.fetch(input, init),
+                params.trustedPcr0s,
+                // Only `Sequence/2` binds the signature header, so only it proves the enclave
+                // answered the credential that signed the request. A relay that re-signs
+                // with its own credential fails here, before a code, token or key is sent.
+                { minimumVersion: 2, endorsement: params.endorsement }
+              )
+            )
+    });
+    this.fetches = {
+      main: params.signers.main && fetchesFor(params.signers.main),
+      guest: params.signers.guest && fetchesFor(params.signers.guest)
+    };
+    this.public = new WaasPublic(this.walletApiUrl, async (input, init) =>
+      globalThis.fetch(input, {
+        ...init,
+        headers: {
+          ...(init?.headers as Record<string, string> | undefined),
+          'Api-Key': params.publishableKey()
+        }
+      })
+    );
+  }
+
+  /** Session requests. */
+  waas(at: State): Waas {
+    return this.client(at, this.observe(at, this.fetchesOf(at).signed));
+  }
+
+  /** Reads the session credential's expiry: unlike `waas`, a read triggers no further one. */
+  credential(at: State): Waas {
+    return this.client(at, this.fetchesOf(at).signed);
+  }
+
+  /** `CommitVerifier`, `CompleteAuth` and linking, attested when possible. */
+  auth(at: State): Waas {
+    const { attested } = this.fetchesOf(at);
+    return attested ? this.client(at, this.observe(at, attested)) : this.waas(at);
+  }
+
+  /** Wallet import and its recipient-key read, which are only ever sent attested. */
+  walletImport(at: State): Waas {
+    if (!this.fetchesOf(at).attested) {
+      throw new Error('Wallet import is unavailable for this WaaS environment');
+    }
+    return this.auth(at);
+  }
+
+  private fetchesOf(at: State): SignedFetches {
+    return (this.fetches[at.slot] ?? this.fetches.main)!;
+  }
+
+  private client(at: State, send: Fetch): Waas {
+    const bounded = createDeadlineFetch(send);
+    return new Waas(this.walletApiUrl, (input, init) => {
+      const bound: SigningRequestInit = { ...init, sessionEnded: at.ended.signal };
+      return bounded(input, bound);
+    });
+  }
+}

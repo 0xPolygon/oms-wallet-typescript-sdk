@@ -418,6 +418,32 @@ describe('WalletClient Ethereum transactions', () => {
     expect(waas.requestsOf('TransactionStatus')).toHaveLength(1);
   });
 
+  it('does not execute once another sign-in replaces the session while a fee option is chosen', async () => {
+    const waas = new FakeWaas();
+    waas.install();
+    const signer = new RotatingSigner();
+    const wallet = await createWalletWithSession(ETH_ADDRESS, undefined, { signer });
+    stubTransaction(waas, 'PrepareEthereumTransaction');
+    // The next sign-in activates the same wallet.
+    waas.addWallet(waas.emailIdentity('next@example.com'), {
+      id: 'wallet-id',
+      address: ETH_ADDRESS
+    });
+    const signInAgain = async () => {
+      await wallet.signOut();
+      await wallet.startEmailAuth({ email: 'next@example.com' });
+      await wallet.completeEmailAuth({ code: waas.sentCodes.get('next@example.com')! });
+      return undefined;
+    };
+
+    await expect(send(wallet, { selectFeeOption: signInAgain })).rejects.toMatchObject({
+      code: 'OMS_SESSION_MISSING',
+      message: 'Active wallet session changed'
+    });
+    expect(wallet.activeWallet?.id).toBe('wallet-id');
+    expect(waas.requestsOf('Execute')).toHaveLength(0);
+  });
+
   it('looks up a transaction status by id without a session', async () => {
     const waas = new FakeWaas();
     waas.install();
