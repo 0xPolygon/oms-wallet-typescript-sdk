@@ -1520,6 +1520,7 @@ export declare class WalletError extends Error {
     constructor(code: WalletErrorCode, message: string, status?: number, options?: {
         readonly cause?: unknown;
     });
+    get retryable(): boolean;
 }
 ```
 
@@ -1531,7 +1532,11 @@ Verified upstream WaaS RPC error with its numeric error code and RPC method name
 export declare class UpstreamError extends WalletError {
     readonly upstreamCode: number;
     readonly method: string;
-    constructor(upstreamCode: number, method: string);
+    constructor(upstreamCode: number, method: string, response?: {
+        readonly reason?: string;
+        readonly httpStatus?: number;
+    });
+    get retryable(): boolean;
 }
 ```
 

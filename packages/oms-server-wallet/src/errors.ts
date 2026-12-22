@@ -1,3 +1,8 @@
+import { isCredentialRefusalCode, WaasErrorCode } from './internal/protocol/waasErrors.js';
+
+/** What to check when a request is refused as unauthorized. */
+export const secretKeyHint = 'Check apiKey and apiSecret, and that the key is active.';
+
 /** Closed union of safe, machine-readable SDK error codes. */
 export type WalletErrorCode =
   | 'APPROVAL_REQUIRED'
@@ -85,6 +90,17 @@ export type WalletErrorCode =
   | 'WALLET_DISABLED'
   | 'WALLET_MISMATCH'
   | 'WALLET_NOT_INITIALIZED';
+
+/** Codes of failures that the same call, repeated unchanged, can get past. */
+const RETRYABLE_CODES: ReadonlySet<WalletErrorCode> = new Set<WalletErrorCode>([
+  'CHAIN_READ_FAILED',
+  'CREATION_UNCERTAIN',
+  'INDEXER_UNAVAILABLE',
+  'INVALID_RESPONSE',
+  'NO_CREDENTIAL',
+  'RESPONSE_TOO_LARGE',
+  'UPSTREAM_UNAVAILABLE'
+]);
 
 /** Every `WalletErrorCode`; `satisfies` fails the build if this and the union ever differ. */
 const WALLET_ERROR_CODES = {
@@ -194,16 +210,42 @@ export class WalletError extends Error {
     super(message, options);
     this.name = 'WalletError';
   }
+
+  /**
+   * Whether repeating the same call, with the same input and idempotency key, is safe and can
+   * succeed. `docs/ERRORS.md` says what to do for each code.
+   */
+  get retryable(): boolean {
+    return RETRYABLE_CODES.has(this.code);
+  }
 }
 
 /** Verified upstream WaaS RPC error with its numeric error code and RPC method name. */
 export class UpstreamError extends WalletError {
   constructor(
     public readonly upstreamCode: number,
-    public readonly method: string
+    public readonly method: string,
+    /** The reason and HTTP status of the verified response. */
+    response: { readonly reason?: string; readonly httpStatus?: number } = {}
   ) {
-    super('UPSTREAM_ERROR', `WaaS ${method} failed (code ${upstreamCode}).`, 502);
+    const { reason, httpStatus } = response;
+    const failed = `WaaS ${method} failed (code ${upstreamCode})`;
+    const message = reason ? `${failed}: ${reason}` : `${failed}.`;
+    super(
+      'UPSTREAM_ERROR',
+      httpStatus === 401 && !isCredentialRefusalCode(upstreamCode)
+        ? `${message.replace(/\.$/, '')}. ${secretKeyHint}`
+        : message,
+      502
+    );
     this.name = 'UpstreamError';
+  }
+
+  override get retryable(): boolean {
+    return (
+      this.upstreamCode === WaasErrorCode.PreconditionFailed ||
+      this.upstreamCode === WaasErrorCode.GuardUnavailable
+    );
   }
 }
 

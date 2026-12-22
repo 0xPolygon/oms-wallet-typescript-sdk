@@ -28,7 +28,7 @@ try {
 
 | Class | `code` | Extra fields |
 | --- | --- | --- |
-| `WalletError` | Any `WalletErrorCode` | `message` (safe to show), `status` |
+| `WalletError` | Any `WalletErrorCode` | `message` (safe to show), `status`, `retryable` |
 | `UpstreamError` | `UPSTREAM_ERROR` | `upstreamCode` (WaaS error code), `method` (WaaS RPC) |
 | `TrailsError` (`/trails`) | `TRAILS_ERROR` | `method`, `httpStatus`, optional `upstreamCode` |
 
@@ -47,6 +47,13 @@ custom `fetch`), each client wraps it with its own code and keeps the original a
 HTTP-style hint: 400 for invalid input, 403 for a typed-data policy refusal, 404 for an unknown ID,
 409 for a state conflict, 500 for untrusted stored state, 502 for an upstream failure and 503 for
 configuration.
+
+`retryable` is `true` when repeating the same call, with the same input and idempotency key, is safe
+and can succeed: `UPSTREAM_UNAVAILABLE`, `INDEXER_UNAVAILABLE`, `CHAIN_READ_FAILED`,
+`INVALID_RESPONSE`, `RESPONSE_TOO_LARGE`, `NO_CREDENTIAL`, `CREATION_UNCERTAIN` (after two minutes),
+and `UPSTREAM_ERROR` with `upstreamCode` 7206 or 7316. Everything else, including Trails failures,
+needs the step in [Codes](#codes) first. When WaaS gives a reason for a refusal, the `UpstreamError`
+message ends with it.
 
 ## Thrown and recorded codes
 
