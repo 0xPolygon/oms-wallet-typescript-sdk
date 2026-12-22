@@ -166,11 +166,11 @@ and deploy:
 ```bash
 pnpm deploy:dry-run
 pnpm db:migrate:remote
-pnpm deploy
+pnpm run deploy
 ```
 
 For subsequent manual deployments from the same machine, pull the branch, install dependencies if
-the lockfile changed, and run `pnpm deploy` again. The existing D1 data, bindings, and custom
+the lockfile changed, and run `pnpm run deploy` again. The existing D1 data, bindings, and custom
 domains remain in place. Run `pnpm db:migrate:remote` first only when the branch adds a new D1
 migration. On a fresh machine, recreate `.env.cloudflare.local` with the same two origins and D1
 database ID before deploying.
