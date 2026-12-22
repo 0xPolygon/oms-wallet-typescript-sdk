@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { WalletError } from '@polygonlabs/oms-server-wallet-sdk';
+import { UpstreamError, WalletError } from '@polygonlabs/oms-server-wallet-sdk';
 
 import { swapView } from '../src/trails/view.js';
 import {
@@ -936,6 +936,55 @@ describe('a send that fails before Execute', () => {
     expect(await h.waas.store.read(`operation:${(await h.record()).fundingId}`)).toContain(
       '"status":"quoted"'
     );
+  });
+});
+
+describe('a request WaaS refuses before anything is sent', () => {
+  type Harness = Awaited<ReturnType<typeof swapHarness>>;
+  const refuse = (h: Harness, method: string) => {
+    const request = h.waas.remote.request.bind(h.waas.remote);
+    h.waas.remote.request = async (called, body, credential) => {
+      if (called === method) throw new UpstreamError(7200, called);
+      return request(called, body, credential);
+    };
+  };
+
+  it('ends the swap with the refusal when the funding cannot be prepared', async () => {
+    const h = await swapHarness();
+    await h.confirm();
+    refuse(h, 'PrepareEthereumTransaction');
+    await h.tick(3);
+    expect(await h.record()).toMatchObject({
+      phase: 'failed',
+      action: null,
+      error: 'UPSTREAM_ERROR'
+    });
+    expect(executes(h)).toHaveLength(0);
+  });
+
+  it('ends the recovery with the refusal when it cannot be signed', async () => {
+    const h = await swapHarness();
+    await funded(h);
+    h.intent.status = 'FAILED';
+    h.receipt.status = 'FAILED';
+    h.flags.intentBalance = '1000';
+    const view = await h.swaps.prepareRecovery({
+      swapId: 'swap-test-0001',
+      idempotencyKey: 'recovery-0001',
+      source: 'origin'
+    });
+    await h.swaps.confirmRecovery({
+      swapId: view.id,
+      recoveryId: 'recovery-0001',
+      reviewId: view.recoveries[0].reviewId
+    });
+    refuse(h, 'SignTypedData');
+    await h.tick(3);
+    const record = await h.record();
+    expect(record).toMatchObject({ phase: 'attention', action: 'observe' });
+    expect(record.activeRecoveryId).toBeUndefined();
+    expect(record.recoveries[0]).toMatchObject({ status: 'failed', error: 'UPSTREAM_ERROR' });
+    expect(executes(h)).toHaveLength(1);
   });
 });
 

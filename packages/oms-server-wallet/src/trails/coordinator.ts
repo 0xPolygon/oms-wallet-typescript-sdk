@@ -832,6 +832,13 @@ export class TrailsCoordinator {
             record.quote.funding,
             { allowSwapsPrefix: true, skipGate: true }
           );
+          // A refused prepare is stored failed and a retry returns it: end with that reason.
+          if (record.funding.status === 'failed') {
+            record.phase = 'failed';
+            record.action = null;
+            record.error = record.funding.error;
+            break;
+          }
           this.sponsored(record.funding);
           record.phase = 'activating';
           record.action = 'activate';
@@ -1577,6 +1584,16 @@ export class TrailsCoordinator {
       validated.typedData,
       { allowSwapsPrefix: true }
     );
+    // As for funding: a refused signature ends this recovery with that reason.
+    if (recovery.signed.status === 'failed') {
+      recovery.status = 'failed';
+      recovery.error = recovery.signed.error;
+      record.activeRecoveryId = undefined;
+      record.phase = 'attention';
+      record.action = 'observe';
+      record.error = recovery.signed.error;
+      return;
+    }
     if (
       !recovery.signed.verified ||
       !recovery.signed.signature ||
