@@ -917,6 +917,42 @@ export class TrailsCoordinator {
     return false;
   }
 
+  /**
+   * Execute a swap transaction with the engine as the only journal writer: the swap record gets
+   * each state before the wallet store does. Saving `submitting` there is the claim, made after
+   * the engine's checks and before Execute, so a worker that takes over polls that txnId.
+   */
+  private async journaled<T>(
+    record: SwapRecord,
+    id: string,
+    slot: {
+      get(): StoredEvmOperation | undefined;
+      set(op: StoredEvmOperation | undefined): void;
+    },
+    task: () => Promise<T>
+  ): Promise<T> {
+    const quoted = slot.get();
+    try {
+      return await this.config.primitives.mirroredLocked(async (op) => {
+        if (op.id !== id || 'family' in op) return;
+        const before = slot.get();
+        slot.set({ ...op });
+        if (op.status !== 'submitting') return;
+        try {
+          await this.saveLocked(record);
+        } catch (error) {
+          slot.set(before);
+          throw error;
+        }
+      }, task);
+    } catch (error) {
+      // The engine fails with the claim still `submitting` only when it could not write its own
+      // record, before Execute: nothing was sent, so give the claim up.
+      if (slot.get()?.status === 'submitting') slot.set(quoted);
+      throw error;
+    }
+  }
+
   /** Prepare the funding again under a new ID: the previous attempt was proven unsent. */
   private retryFunding(record: SwapRecord) {
     record.fundingId = retryId(record.fundingId);
@@ -931,12 +967,6 @@ export class TrailsCoordinator {
    */
   private retire(record: SwapRecord, op: StoredEvmOperation) {
     (record.retired ??= []).push(op);
-  }
-
-  /** After Execute refused it unsent: keep its final copy as the step's operation for now. */
-  private async refusedCopyLocked(id: string) {
-    const [op] = await this.config.primitives.readEvmOperationsLocked([id]);
-    return op;
   }
 
   private sponsored(op: StoredEvmOperation) {
@@ -1072,29 +1102,21 @@ export class TrailsCoordinator {
         return;
       }
       if (!(await this.ownQuoteLocked(record.funding))) return this.retryFunding(record);
-      // Journal the submission before Execute, so a worker that takes over polls this txnId
-      // instead of preparing a second funding transfer.
-      const quoted = record.funding;
-      record.funding = { ...quoted, status: 'submitting', submitted: true };
-      await this.saveLocked(record);
       try {
-        record.funding = await this.config.primitives.executeEvmOperationLocked(
+        record.funding = await this.journaled(
+          record,
           record.fundingId,
-          ['transfer'],
-          { skipGate: true }
+          { get: () => record.funding, set: (op) => (record.funding = op) },
+          () =>
+            this.config.primitives.executeEvmOperationLocked(record.fundingId, ['transfer'], {
+              skipGate: true
+            })
         );
       } catch (error) {
-        // Saved as the funding, the refused copy replaces the journaled one in every store that
-        // adopted it; the next step retires it and prepares the funding again.
-        if (credentialChanged(error)) {
-          record.funding = (await this.refusedCopyLocked(record.fundingId)) ?? quoted;
-          return;
-        }
+        // The record already holds the engine's final copy. A refused one replaces the claim in
+        // every store that adopted it; the next step retires it and prepares the funding again.
+        if (credentialChanged(error)) return;
         if (!(error instanceof WalletError) || error.code !== 'QUOTE_EXPIRED') throw error;
-        record.funding =
-          (await this.config.primitives.readEvmOperationsLocked([record.fundingId])).find(
-            (op) => op.id === record.fundingId
-          ) ?? quoted;
       }
     }
     if (record.funding.status === 'executed' && record.funding.txnHash) {
@@ -1477,20 +1499,23 @@ export class TrailsCoordinator {
         recovery.deployment = undefined;
         return;
       }
-      // Journal the submission before Execute (see fundLocked).
-      recovery.deployment = { ...op, status: 'submitting', submitted: true };
-      await this.saveLocked(record);
+      recovery.deployment = op;
       try {
-        op = await this.config.primitives.executeEvmOperationLocked(
+        op = await this.journaled(
+          record,
           recovery.deploymentId,
-          ['deployment'],
-          { skipGate: true }
+          { get: () => recovery.deployment, set: (next) => (recovery.deployment = next) },
+          () =>
+            this.config.primitives.executeEvmOperationLocked(
+              recovery.deploymentId,
+              ['deployment'],
+              { skipGate: true }
+            )
         );
       } catch (error) {
-        if (!credentialChanged(error)) throw error;
         // See fundLocked: the next step retires the refused copy and prepares again.
-        recovery.deployment = await this.refusedCopyLocked(recovery.deploymentId);
-        return;
+        if (credentialChanged(error)) return;
+        throw error;
       }
     } else
       op = (await this.config.primitives.refreshEvmOperationLocked(recovery.deploymentId)) ?? op;
@@ -1632,21 +1657,22 @@ export class TrailsCoordinator {
       recovery.transaction = undefined;
       return;
     }
-    // Journal the submission before Execute (see fundLocked).
-    recovery.transaction = { ...op, status: 'submitting', submitted: true };
+    recovery.transaction = op;
     recovery.status = 'submitting';
-    await this.saveLocked(record);
     try {
-      recovery.transaction = await this.config.primitives.executeEvmOperationLocked(
+      recovery.transaction = await this.journaled(
+        record,
         recovery.transactionId,
-        ['recovery'],
-        { skipGate: true }
+        { get: () => recovery.transaction, set: (next) => (recovery.transaction = next) },
+        () =>
+          this.config.primitives.executeEvmOperationLocked(recovery.transactionId, ['recovery'], {
+            skipGate: true
+          })
       );
     } catch (error) {
-      if (!credentialChanged(error)) throw error;
       // See fundLocked: the next step retires the refused copy and prepares again.
-      recovery.transaction = await this.refusedCopyLocked(recovery.transactionId);
-      return;
+      if (credentialChanged(error)) return;
+      throw error;
     }
     recovery.status = 'pending';
     record.action = 'observe-recovery';

@@ -1,5 +1,5 @@
 import type { RecoveryTransaction } from '../authorization.js';
-import type { StoredEvmOperation } from '../state.js';
+import type { StoredEvmOperation, StoredOperationRecord } from '../state.js';
 
 import { WalletError } from '../errors.js';
 
@@ -54,6 +54,11 @@ export interface LockedEnginePrimitives {
     kinds: readonly ('transfer' | 'call' | 'deployment' | 'recovery')[],
     options: { skipGate: true }
   ): Promise<StoredEvmOperation>;
+  /** Run `task` with `observe` told of every operation record before the wallet store has it. */
+  mirroredLocked<T>(
+    observe: (op: StoredOperationRecord) => Promise<void>,
+    task: () => Promise<T>
+  ): Promise<T>;
   prepareDeploymentLocked(id: string, chainId: number): Promise<StoredEvmOperation>;
   prepareRecoveryLocked(id: string, transaction: RecoveryTransaction): Promise<StoredEvmOperation>;
   signEvmTypedDataLocked(

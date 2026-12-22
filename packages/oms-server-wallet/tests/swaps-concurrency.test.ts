@@ -13,6 +13,26 @@ const transferOn = (chainId: 137 | 8453, idempotencyKey: string) => ({
   amount: '1'
 });
 
+/**
+ * What a record of 0.3.0 shows around an Execute it journaled and then refused unsent because the
+ * credential had expired: `other` adopts the `submitting` copy before the refusal is saved.
+ */
+async function journalThenRefuse(
+  h: Awaited<ReturnType<typeof swapHarness>>,
+  other: Awaited<ReturnType<Awaited<ReturnType<typeof swapHarness>>['worker']>>
+) {
+  const record = await h.record();
+  const quoted = record.funding!;
+  record.funding = { ...quoted, status: 'submitting', submitted: true };
+  await h.store.putRecord(record, record.request.originChainId);
+  await other.swaps
+    .resolveReconciliation({ swapId: record.id, txnId: 'adopt', resolution: 'not-broadcast' })
+    .catch(() => undefined);
+  record.funding = { ...quoted, status: 'failed', error: 'CREDENTIAL_CHANGED' };
+  record.funding.preClaimRefused = true;
+  await h.store.putRecord(record, null);
+}
+
 describe('swap holds live on the swap entry', () => {
   it('holds the origin chain for this and every other process of the wallet', async () => {
     const h = await swapHarness();
@@ -123,33 +143,9 @@ describe('several processes advancing one swap', () => {
     const { fundingId } = await h.record();
     const otherStore = new MemoryStore();
     const other = await h.worker(otherStore);
-    // Right after this process journals `submitting`, the other process adopts that copy, and this
-    // process's credential then expires, so its Execute is refused before anything is sent.
-    const save = h.store.save.bind(h.store);
-    let raced = false;
-    h.store.save = async (entry, options) => {
-      const result = await save(entry, options);
-      if (!raced && (await h.store.codec!.decode(entry)).funding?.status === 'submitting') {
-        raced = true;
-        await other.swaps
-          .resolveReconciliation({
-            swapId: entry.id,
-            txnId: 'not-this-one',
-            resolution: 'not-broadcast'
-          })
-          .catch(() => undefined);
-        const state = JSON.parse((await h.waas.store.read('wallet'))!);
-        state.credential.expiresAt = new Date(0).toISOString();
-        await h.waas.store.write('wallet', JSON.stringify(state));
-      }
-      return result;
-    };
-    await h.tick();
-    expect(raced).toBe(true);
-    expect(executes(h)).toHaveLength(0);
+    await journalThenRefuse(h, other);
     const stale = () => JSON.parse(otherStore.values.get(`operation:${fundingId}`)!).status;
     expect(stale()).toBe('submitting');
-    h.store.save = save;
     // This process retries under a new ID; the other one replaces its copy from the swap record.
     await h.tick();
     h.advance(5001);
@@ -167,25 +163,9 @@ describe('settling a step another process refused unsent', () => {
     const { fundingId } = await h.record();
     const otherStore = new MemoryStore();
     const other = await h.worker(otherStore);
-    // The other process adopts the journaled funding, then this process's Execute is refused
-    // unsent because its credential expired, and the quote expires before anyone ticks again.
-    const save = h.store.save.bind(h.store);
-    let raced = false;
-    h.store.save = async (entry, options) => {
-      const result = await save(entry, options);
-      if (!raced && (await h.store.codec!.decode(entry)).funding?.status === 'submitting') {
-        raced = true;
-        await other.swaps
-          .resolveReconciliation({ swapId: entry.id, txnId: 'adopt', resolution: 'not-broadcast' })
-          .catch(() => undefined);
-        const state = JSON.parse((await h.waas.store.read('wallet'))!);
-        state.credential.expiresAt = new Date(0).toISOString();
-        await h.waas.store.write('wallet', JSON.stringify(state));
-      }
-      return result;
-    };
-    await h.tick();
-    h.store.save = save;
+    // The other process adopts the journaled funding, which was then refused unsent, and the
+    // quote expires before anyone ticks again.
+    await journalThenRefuse(h, other);
     h.advance(20 * 60_000);
     await h.tick();
     expect((await h.record()).phase).toBe('expired');

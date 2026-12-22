@@ -934,7 +934,23 @@ export class EngineCore {
     return meta.total;
   }
 
+  private observer?: (op: StoredOperationRecord) => Promise<void>;
+
+  /** Run `task` with `observe` told of every operation record before it is written. */
+  async mirrored<T>(
+    observe: (op: StoredOperationRecord) => Promise<void>,
+    task: () => Promise<T>
+  ): Promise<T> {
+    this.observer = observe;
+    try {
+      return await task();
+    } finally {
+      this.observer = undefined;
+    }
+  }
+
   async writeOperation(op: StoredOperationRecord) {
+    await this.observer?.(op);
     const isOpen = OPEN_STATUSES.has(op.status);
     if (isOpen) await this.addOpenOperation(op.id);
     // The index entry is written before the record, so a crash in between leaves an entry whose

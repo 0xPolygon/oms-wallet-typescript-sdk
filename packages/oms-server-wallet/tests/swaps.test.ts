@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { WalletError } from '@polygonlabs/oms-server-wallet-sdk';
+
 import { swapView } from '../src/trails/view.js';
 import {
   destinationToken,
@@ -834,6 +836,106 @@ describe('settled funding and recovery operations', () => {
         amount: '1'
       })
     ).resolves.toMatchObject({ status: 'quoted' });
+  });
+});
+
+describe('a send that fails before Execute', () => {
+  type Harness = Awaited<ReturnType<typeof swapHarness>>;
+  const outage = () => new WalletError('UPSTREAM_UNAVAILABLE', 'Simulated outage.', 502);
+
+  /** Make the next swap transaction fail after it is quoted and before it reaches Execute. */
+  const faults = {
+    'the API token exchange': (h: Harness) => {
+      const write = h.waas.store.write.bind(h.waas.store);
+      let armed = true;
+      h.waas.store.write = async (key, value) => {
+        await write(key, value);
+        if (armed && key.startsWith('operation:swp_') && value.includes('"status":"quoted"')) {
+          armed = false;
+          h.waas.remote.failAuthorize = outage();
+        }
+      };
+    },
+    'the wallet store write': (h: Harness) => {
+      const write = h.waas.store.write.bind(h.waas.store);
+      let armed = true;
+      h.waas.store.write = async (key, value) => {
+        if (armed && key.startsWith('operation:swp_') && value.includes('"status":"submitting"')) {
+          armed = false;
+          throw outage();
+        }
+        await write(key, value);
+      };
+    }
+  };
+
+  /** Bring a swap to the tick that sends `step`'s transaction, with `fault` armed for it. */
+  async function failingSend(
+    step: 'funding' | 'deployment' | 'recovery',
+    fault: (h: Harness) => void
+  ) {
+    const h = await swapHarness();
+    if (step === 'funding') {
+      await h.confirm();
+      fault(h);
+      await h.tick(4);
+      return h;
+    }
+    await funded(h);
+    h.intent.status = 'FAILED';
+    h.receipt.status = 'FAILED';
+    h.flags.intentBalance = '1000';
+    h.flags.deployed = step === 'recovery';
+    const view = await h.swaps.prepareRecovery({
+      swapId: 'swap-test-0001',
+      idempotencyKey: 'recovery-0001',
+      source: 'origin'
+    });
+    await h.swaps.confirmRecovery({
+      swapId: view.id,
+      recoveryId: 'recovery-0001',
+      reviewId: view.recoveries[0].reviewId
+    });
+    fault(h);
+    await h.tick(step === 'recovery' ? 3 : 1);
+    return h;
+  }
+
+  const sent = (record: Awaited<ReturnType<Harness['record']>>) => ({
+    funding: record.funding,
+    deployment: record.recoveries[0]?.deployment,
+    recovery: record.recoveries[0]?.transaction
+  });
+
+  it.each(
+    (['funding', 'deployment', 'recovery'] as const).flatMap((step) =>
+      (Object.keys(faults) as (keyof typeof faults)[]).map((fault) => [step, fault] as const)
+    )
+  )('sends the %s transaction once, after %s fails', async (step, fault) => {
+    const h = await failingSend(step, faults[fault]);
+    const before = step === 'funding' ? 0 : 1;
+    expect(executes(h)).toHaveLength(before);
+    expect(sent(await h.record())[step]).toMatchObject({ status: 'quoted' });
+    h.waas.remote.failAuthorize = undefined;
+    await h.tick(3);
+    expect(executes(h)).toHaveLength(before + 1);
+    expect(sent(await h.record())[step]).toMatchObject({ status: 'pending' });
+  });
+
+  it('sends nothing when the swap store refuses the claim', async () => {
+    const h = await swapHarness();
+    await h.confirm();
+    const save = h.store.save.bind(h.store);
+    h.store.save = async (entry, options) =>
+      (await h.store.codec!.decode(entry)).funding?.status === 'submitting'
+        ? 'conflict'
+        : save(entry, options);
+    await h.tick(5);
+    expect(executes(h)).toHaveLength(0);
+    expect((await h.record()).funding).toMatchObject({ status: 'quoted' });
+    expect(await h.waas.store.read(`operation:${(await h.record()).fundingId}`)).toContain(
+      '"status":"quoted"'
+    );
   });
 });
 

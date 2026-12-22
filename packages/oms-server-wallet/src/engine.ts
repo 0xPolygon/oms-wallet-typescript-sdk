@@ -103,6 +103,7 @@ export class WalletEngine {
         this.evm.prepareEvmTransferInternal(id, transfer, 'immediate', options),
       executeEvmOperationLocked: (id, kinds, options) =>
         this.evm.executeEvmInternal(id, kinds, options),
+      mirroredLocked: (observe, task) => this.core.mirrored(observe, task),
       prepareDeploymentLocked: (id, chainId) =>
         this.evm.prepareInternalEvm(id, chainId, 'deployment'),
       prepareRecoveryLocked: (id, transaction) => {
