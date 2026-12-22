@@ -310,8 +310,14 @@ export class TrailsCoordinator {
   /** Give this wallet store the swap's internal operations it lacks, from the record's copies. */
   private async adoptLocked(record: SwapRecord): Promise<void> {
     const recovery = this.currentRecovery(record, false);
+    // An ended recovery's final copies too: another store may still hold them as `submitting`.
+    const ended = record.recoveries
+      .filter((r) => r !== recovery)
+      .flatMap((r) => [r.deployment, r.transaction])
+      .filter((op) => !uncertain(op));
     const copies = [
       ...(record.retired ?? []),
+      ...ended,
       record.funding,
       recovery?.deployment,
       recovery?.transaction
@@ -690,8 +696,7 @@ export class TrailsCoordinator {
       const recovery = this.currentRecovery(record, false);
       const copies = [
         record.funding,
-        recovery?.deployment,
-        recovery?.transaction,
+        ...record.recoveries.flatMap((r) => [r.deployment, r.transaction]),
         ...(record.retired ?? [])
       ];
       if (copies.some((op) => op?.quote?.txnId === txnId && !uncertain(op)))

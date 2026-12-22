@@ -156,6 +156,56 @@ describe('several processes advancing one swap', () => {
 });
 
 describe('settling a step another process refused unsent', () => {
+  it("lets another store clear its copy of an ended recovery's transaction", async () => {
+    const h = await swapHarness();
+    await h.confirm();
+    await h.tick(4);
+    h.waas.remote.txnStatus = 'executed';
+    await h.tick();
+    h.intent.status = 'FAILED';
+    h.receipt.status = 'FAILED';
+    h.flags.intentBalance = '1000';
+    const view = await h.swaps.prepareRecovery({
+      swapId: 'swap-test-0001',
+      idempotencyKey: 'recovery-0001',
+      source: 'origin'
+    });
+    await h.swaps.confirmRecovery({
+      swapId: view.id,
+      recoveryId: 'recovery-0001',
+      reviewId: view.recoveries[0].reviewId
+    });
+    await h.tick(2);
+    const otherStore = new MemoryStore();
+    const other = await h.worker(otherStore);
+    // The other process adopts the journaled recovery, then this process's Execute is refused.
+    const save = h.store.save.bind(h.store);
+    h.store.save = async (entry, options) => {
+      const result = await save(entry, options);
+      const transaction = (await h.store.codec!.decode(entry)).recoveries[0]?.transaction;
+      if (transaction?.status === 'submitting') {
+        h.store.save = save;
+        await other.swaps
+          .resolveReconciliation({ swapId: entry.id, txnId: 'adopt', resolution: 'not-broadcast' })
+          .catch(() => undefined);
+      }
+      return result;
+    };
+    h.waas.remote.evmExecuteRefusal = 7200;
+    await h.tick(2);
+    const { recoveries, activeRecoveryId } = await h.record();
+    expect(activeRecoveryId).toBeUndefined();
+    const { transactionId, transaction } = recoveries[0];
+    const copy = () => JSON.parse(otherStore.values.get(`operation:${transactionId}`)!);
+    expect(copy().status).toBe('submitting');
+    await other.swaps.resolveReconciliation({
+      swapId: 'swap-test-0001',
+      txnId: transaction!.quote!.txnId,
+      resolution: 'not-broadcast'
+    });
+    expect(copy()).toMatchObject({ status: 'failed', error: 'EXECUTE_REFUSED' });
+  });
+
   it('lets another store resolve its copy after the swap expired', async () => {
     const h = await swapHarness();
     await h.confirm();
