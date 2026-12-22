@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { ApiAccessSource } from './apiAccess.js';
 import type { ResolvedEnvironment } from './environment.js';
 
-import { CHAINS, requireChain } from './environment.js';
+import { EVM_NETWORKS, requireChain } from './environment.js';
 import { WalletError } from './errors.js';
 import { boundedText } from './http.js';
 import { isSolanaAddress, isTronAddress } from './internal/protocol/addresses.js';
@@ -290,7 +290,7 @@ export class IndexerClient {
       throw new WalletError('INVALID_PAGE', 'Invalid balance page.');
     const requestedChainIds = options.chainIds
       ? [...new Set(options.chainIds)]
-      : CHAINS.map((c) => c.id);
+      : EVM_NETWORKS.map((c) => c.id);
     if (!Array.isArray(requestedChainIds) || !requestedChainIds.length)
       throw new WalletError('UNSUPPORTED_CHAIN', 'Select one or more configured EVM networks.');
     for (const id of requestedChainIds) requireChain(id);
@@ -345,8 +345,12 @@ export class IndexerClient {
           items.push({
             chainId: row.chainId,
             asset: native ? 'native' : getAddress(row.contractAddress!),
-            name: native ? (row.name ?? chain.name) : (row.contractInfo?.name ?? 'Unknown token'),
-            symbol: native ? (row.symbol ?? chain.symbol) : (row.contractInfo?.symbol ?? 'TOKEN'),
+            name: native
+              ? (row.name ?? chain.displayName)
+              : (row.contractInfo?.name ?? 'Unknown token'),
+            symbol: native
+              ? (row.symbol ?? chain.nativeTokenSymbol)
+              : (row.contractInfo?.symbol ?? 'TOKEN'),
             balance: amount,
             decimals: native ? 18 : row.contractInfo?.decimals,
             balanceUSD: row.balanceUSD

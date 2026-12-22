@@ -40,14 +40,6 @@ export function isSupportedEvmChainId(chainId: unknown): chainId is SupportedEvm
   return EVM_NETWORKS.some((network) => network.id === chainId);
 }
 
-/** Internal lookup shape used by the indexer and validation. */
-export const CHAINS = EVM_NETWORKS.map((network) => ({
-  id: network.id,
-  name: network.displayName,
-  symbol: network.nativeTokenSymbol,
-  explorer: network.explorerUrl
-}));
-
 export interface AttestationOptions {
   /**
    * Explicit enclave PCR0 allowlist (each 48 bytes / 96 hex chars). Replaces the SDK's
@@ -72,7 +64,7 @@ export interface ResolvedEnvironment {
 }
 
 export function requireChain(id: number) {
-  const chain = CHAINS.find((entry) => entry.id === id);
+  const chain = EVM_NETWORKS.find((entry) => entry.id === id);
   if (!chain)
     throw new WalletError('UNSUPPORTED_CHAIN', 'Select one of the configured EVM networks.');
   return chain;

@@ -38,7 +38,6 @@ import { sha256 } from '../encoding.js';
 import { WalletError } from '../errors.js';
 import { registerSwapsBinder } from '../internal/swapsBridge.js';
 import { canonicalJson } from '../json.js';
-import { isStaleExpiryRead } from '../settlement.js';
 import { NamespaceCipher } from '../storage.js';
 import { parseOrThrow } from '../validation.js';
 import { EvmChainReader } from './chain.js';
@@ -411,15 +410,9 @@ export class TrailsCoordinator {
         !['transfer', 'call', 'deployment', 'recovery'].includes(operation.kind)
       )
         continue;
-      if (!disabled) {
-        try {
-          operation =
-            (await this.config.primitives.refreshEvmOperationLocked(operation.id)) ?? operation;
-        } catch (error) {
-          // A stale TransactionExpired read inside the grace window leaves the debit uncertain.
-          if (!isStaleExpiryRead(error)) throw error;
-        }
-      }
+      if (!disabled)
+        operation =
+          (await this.config.primitives.refreshEvmOperationLocked(operation.id)) ?? operation;
       if (uncertain(operation))
         throw new WalletError(
           'DEBIT_PENDING',

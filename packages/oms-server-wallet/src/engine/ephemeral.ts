@@ -108,7 +108,6 @@ export class EphemeralLifecycle {
 
   /** Every wallet WaaS holds for this identity, including duplicates. */
   listWallets(): Promise<readonly IdentityWallet[]> {
-    if (this.executor.closed) return Promise.reject(closedError());
     return this.core.listWallets();
   }
 

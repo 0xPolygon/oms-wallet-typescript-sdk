@@ -64,12 +64,12 @@ import { SecretKeyAccess } from './apiAccess.js';
 import { WalletEngine } from './engine.js';
 import { ClosableExecutor, EphemeralLifecycle } from './engine/ephemeral.js';
 import { validateTxnId } from './engine/inputs.js';
-import { environmentFromSecretKey, resolveAttestationPolicy } from './environment.js';
+import { environmentFromSecretKey } from './environment.js';
 import { UpstreamError, WalletError } from './errors.js';
 import { IndexerClient } from './indexer.js';
 import { WaasErrorCode } from './internal/protocol/waasErrors.js';
 import { resolveSwapsBinder } from './internal/swapsBridge.js';
-import { CLAIM_GRACE_MS, isStaleExpiryRead } from './settlement.js';
+import { CLAIM_GRACE_MS } from './settlement.js';
 import {
   computeIdentityNamespace,
   EncryptedStore,
@@ -81,7 +81,6 @@ import { WaasTransport } from './transport.js';
 type Overrides = {
   transport?: RpcTransport;
   clock?: () => number;
-  indexer?: IndexerClient;
   creationRecheckDelaysMs?: readonly number[];
   executeResendDelaysMs?: readonly number[];
 };
@@ -409,14 +408,7 @@ async function waitFor<TOperation extends WalletOperation>(
   for (;;) {
     if (signal?.aborted) return { outcome: 'aborted', operation: last };
     if (now() >= deadline) return { outcome: 'timed-out', operation: last };
-    let read: Awaited<ReturnType<typeof bounded<TOperation | null>>>;
-    try {
-      read = await bounded(refresh(id, skip));
-    } catch (error) {
-      // A stale TransactionExpired read inside the grace window: keep the last view and poll again.
-      if (!isStaleExpiryRead(error)) throw error;
-      read = { done: true, value: last };
-    }
+    const read = await bounded(refresh(id, skip));
     if (!read.done) return { outcome: read.why, operation: last };
     if (!read.value) throw new WalletError('NOT_FOUND', 'Operation not found.', 404);
     last = read.value;
@@ -786,14 +778,11 @@ function instantiateServerWallet(
   if (typeof options.oidc?.getIdToken !== 'function')
     throw new WalletError('CONFIGURATION', 'Configure oidc.getIdToken.', 503);
 
-  // Resolve attestation policy eagerly so misconfiguration fails immediately at construction time.
-  if (!overrides.transport) resolveAttestationPolicy(environment, options.attestation);
-
   const fetcher = options.fetch ?? fetch;
   const access = new SecretKeyAccess(options.apiKey, options.apiSecret, environment, fetcher);
   const transport =
     overrides.transport ?? new WaasTransport(access, environment, options.attestation, fetcher);
-  const indexer = overrides.indexer ?? new IndexerClient(access, environment, fetcher);
+  const indexer = new IndexerClient(access, environment, fetcher);
   const swapsBinder =
     options.swaps !== undefined ? resolveSwapsBinder(options.swaps, 'wallet') : undefined;
 
@@ -911,13 +900,12 @@ function instantiateServerWalletService(
   );
   if (typeof options.oidc?.getIdToken !== 'function')
     throw new WalletError('CONFIGURATION', 'Configure oidc.getIdToken(subject).', 503);
-  if (!overrides.transport) resolveAttestationPolicy(environment, options.attestation);
 
   const fetcher = options.fetch ?? fetch;
   const access = new SecretKeyAccess(options.apiKey, options.apiSecret, environment, fetcher);
   const transport =
     overrides.transport ?? new WaasTransport(access, environment, options.attestation, fetcher);
-  const indexer = overrides.indexer ?? new IndexerClient(access, environment, fetcher);
+  const indexer = new IndexerClient(access, environment, fetcher);
   const swapsBinder =
     options.swaps !== undefined ? resolveSwapsBinder(options.swaps, 'service') : undefined;
 

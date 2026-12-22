@@ -1083,18 +1083,12 @@ export class EngineCore {
     kind: StoredEvmOperation['kind'],
     input: unknown,
     submissionMode: SubmissionMode = 'review',
-    allowSwapsPrefix = false,
-    acceptedKinds?: readonly StoredEvmOperation['kind'][]
+    allowSwapsPrefix = false
   ): Promise<{ operation: StoredEvmOperation | null; hash: string }> {
-    return this.existingAny(
-      id,
-      kind,
-      input,
-      'evm',
-      submissionMode,
-      allowSwapsPrefix,
-      acceptedKinds
-    ) as Promise<{ operation: StoredEvmOperation | null; hash: string }>;
+    return this.existingAny(id, kind, input, 'evm', submissionMode, allowSwapsPrefix) as Promise<{
+      operation: StoredEvmOperation | null;
+      hash: string;
+    }>;
   }
 
   async existingAny(
@@ -1103,18 +1097,14 @@ export class EngineCore {
     input: unknown,
     family: NetworkFamily,
     submissionMode: SubmissionMode,
-    allowSwapsPrefix = false,
-    acceptedKinds?: readonly string[]
+    allowSwapsPrefix = false
   ): Promise<{ operation: StoredOperationRecord | null; hash: string }> {
     validateIdempotencyKey(id, allowSwapsPrefix);
     const hash = await sha256(JSON.stringify(input));
     const stored = await this.readOperation(id);
     if (stored) {
       const storedFamily: NetworkFamily = 'family' in stored ? stored.family : 'evm';
-      const kindMatches = acceptedKinds
-        ? acceptedKinds.includes(stored.kind)
-        : stored.kind === kind;
-      if (stored.inputHash !== hash || !kindMatches || storedFamily !== family)
+      if (stored.inputHash !== hash || stored.kind !== kind || storedFamily !== family)
         throw new WalletError(
           'IDEMPOTENCY_CONFLICT',
           'This operation ID was already used with different input.',

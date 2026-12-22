@@ -606,8 +606,6 @@ export class ChainEngine {
     const op = this.core.executable(await this.core.readChainOperation(id, family), kinds);
     if (options.reviewId !== undefined) assertReviewId(op, options.reviewId);
     if (op.status !== 'quoted' || !op.quote) return this.refreshChain(op);
-    if (!op.quote.sponsored && !op.fee)
-      throw new WalletError('SPONSORSHIP_REQUIRED', 'This transaction is not sponsored.', 409);
     const state = await this.core.load();
     const project = family === 'solana' ? projectSolanaOperation : projectTronOperation;
     const onPrepared = options.onPrepared;

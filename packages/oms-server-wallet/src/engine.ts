@@ -7,7 +7,6 @@ import { ChainEngine } from './engine/chain.js';
 import { EngineCore } from './engine/core.js';
 import { EvmEngine } from './engine/evm.js';
 import { OPEN_STATUSES } from './engine/inputs.js';
-import { WalletError } from './errors.js';
 
 export { parseAmount } from './engine/inputs.js';
 
@@ -26,10 +25,8 @@ export class WalletEngine {
     this.chain = new ChainEngine(this.core);
   }
 
-  /** Attach the swaps debit gate once, before exposing any public wallet facade. */
+  /** Attach the swaps debit gate before exposing any public wallet facade. */
   attachGate(gate: CoordinatorGate): void {
-    if (this.core.gate)
-      throw new WalletError('CONFIGURATION', 'Swaps coordinator is already attached.', 503);
     this.core.gate = gate;
   }
 

@@ -16,8 +16,6 @@ import {
 } from './internal/protocol/attestation.js';
 import { signatureHeader } from './protocol.js';
 
-export { boundedText } from './http.js';
-
 /** Internal RPC seam. The public factory always builds an attested `WaasTransport`. */
 export interface RpcTransport {
   /** API access for the next request; throws before anything is sent. */
