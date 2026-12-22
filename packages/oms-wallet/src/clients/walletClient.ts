@@ -2927,10 +2927,20 @@ export class WalletClientImpl implements WalletClient {
   }
 
   private loadGuestRecord(): StoredGuestRecord | undefined {
+    let serialized: string | null;
+    try {
+      serialized = this.storage.get(this.storageKeys.guest);
+    } catch (error) {
+      // Not "no record": that would sign in without the guest's stored wallets.
+      throw new OMSWalletStorageError({
+        operation: WalletOperation.signInAsGuest,
+        message: 'Guest account read failed',
+        cause: error
+      });
+    }
+    if (!serialized) return undefined;
     let parsed: unknown;
     try {
-      const serialized = this.storage.get(this.storageKeys.guest);
-      if (!serialized) return undefined;
       parsed = JSON.parse(serialized);
     } catch {
       return undefined;

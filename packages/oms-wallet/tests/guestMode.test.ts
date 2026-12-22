@@ -135,6 +135,28 @@ describe('guest mode', () => {
     expect(waas.requestsOf('CreateWallet')).toHaveLength(1);
   });
 
+  it('fails a guest sign-in when the stored wallet IDs cannot be read', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const { wallet } = createWallet({ storage });
+    await wallet.signInAsGuest();
+    await wallet.signOut();
+    const stored = storage.get(testStorageKeys.guest);
+    const sent = waas.requests.length;
+    const read = storage.get.bind(storage);
+    vi.spyOn(storage, 'get').mockImplementation((key) => {
+      if (key === testStorageKeys.guest) throw new Error('read failed');
+      return read(key);
+    });
+
+    await expect(wallet.signInAsGuest()).rejects.toMatchObject({
+      code: 'OMS_STORAGE_ERROR',
+      operation: 'wallet.signInAsGuest'
+    });
+    expect(waas.requests).toHaveLength(sent);
+    expect(read(testStorageKeys.guest)).toBe(stored);
+  });
+
   it('needs a guest signer next to a custom credential signer', async () => {
     const { wallet } = createWallet({ guest: null });
     await expect(wallet.signInAsGuest()).rejects.toMatchObject({
