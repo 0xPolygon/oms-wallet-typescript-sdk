@@ -930,42 +930,6 @@ export class TrailsCoordinator {
   }
 
   /**
-   * Execute a swap transaction with the engine as the only journal writer: the swap record gets
-   * each state before the wallet store does. Saving `submitting` there is the claim, made after
-   * the engine's checks and before Execute, so a worker that takes over polls that txnId.
-   */
-  private async journaled<T>(
-    record: SwapRecord,
-    id: string,
-    slot: {
-      get(): StoredEvmOperation | undefined;
-      set(op: StoredEvmOperation | undefined): void;
-    },
-    task: () => Promise<T>
-  ): Promise<T> {
-    const quoted = slot.get();
-    try {
-      return await this.config.primitives.mirroredLocked(async (op) => {
-        if (op.id !== id || 'family' in op) return;
-        const before = slot.get();
-        slot.set({ ...op });
-        if (op.status !== 'submitting') return;
-        try {
-          await this.saveLocked(record);
-        } catch (error) {
-          slot.set(before);
-          throw error;
-        }
-      }, task);
-    } catch (error) {
-      // The engine fails with the claim still `submitting` only when it could not write its own
-      // record, before Execute: nothing was sent, so give the claim up.
-      if (slot.get()?.status === 'submitting') slot.set(quoted);
-      throw error;
-    }
-  }
-
-  /**
    * Replace an attempt that was refused because the credential changed, so it sent nothing. Its
    * final copy is kept, so that a store which adopted its `submitting` copy replaces that too
    * (see `adoptLocked`) instead of holding the chain.
@@ -979,23 +943,43 @@ export class TrailsCoordinator {
   }
 
   /**
-   * Execute the slot's quoted transaction. False when the credential changed first: nothing was
-   * sent, the record holds the refused copy, and the next step replaces it. An expired funding
-   * quote is judged from its stored copy like any other outcome; an expired recovery one is thrown.
+   * Execute the slot's quoted transaction with the engine as the only journal writer: the swap
+   * record gets each state before the wallet store does. Saving `submitting` there is the claim,
+   * made after the engine's checks and before Execute, so a worker that takes over polls that
+   * txnId. False when the credential changed first: nothing was sent, the record holds the
+   * refused copy, and the next step replaces it.
    */
   private async send(
     record: SwapRecord,
     slot: TransactionSlot,
     kind: 'transfer' | 'deployment' | 'recovery'
   ): Promise<boolean> {
+    const id = slot.id();
+    const quoted = slot.get();
     try {
-      slot.set(
-        await this.journaled(record, slot.id(), slot, () =>
-          this.config.primitives.executeEvmOperationLocked(slot.id(), [kind], { skipGate: true })
-        )
+      const sent = await this.config.primitives.mirroredLocked(
+        async (op) => {
+          if (op.id !== id || 'family' in op) return;
+          const before = slot.get();
+          slot.set({ ...op });
+          if (op.status !== 'submitting') return;
+          try {
+            await this.saveLocked(record);
+          } catch (error) {
+            slot.set(before);
+            throw error;
+          }
+        },
+        () => this.config.primitives.executeEvmOperationLocked(id, [kind], { skipGate: true })
       );
+      slot.set(sent);
     } catch (error) {
+      // The engine fails with the claim still `submitting` only when it could not write its own
+      // record, before Execute: nothing was sent, so give the claim up.
+      if (slot.get()?.status === 'submitting') slot.set(quoted);
       if (credentialChanged(error)) return false;
+      // An expired funding quote is judged from its stored copy like any other outcome; an expired
+      // recovery one is thrown.
       const expired = error instanceof WalletError && error.code === 'QUOTE_EXPIRED';
       if (kind !== 'transfer' || !expired) throw error;
     }
@@ -1008,14 +992,6 @@ export class TrailsCoordinator {
     record.funding = undefined;
     record.phase = 'preparing';
     record.action = 'prepare-funding';
-  }
-
-  /**
-   * Keep the final copy of an attempt that was refused unsent before replacing it, so a store that
-   * adopted its `submitting` copy replaces that too (see `adoptLocked`) instead of holding the chain.
-   */
-  private retire(record: SwapRecord, op: StoredEvmOperation) {
-    (record.retired ??= []).push(op);
   }
 
   private sponsored(op: StoredEvmOperation) {
@@ -1648,16 +1624,10 @@ export class TrailsCoordinator {
   private async submitRecoveryLocked(record: SwapRecord) {
     const recovery = this.currentRecovery(record, true);
     await this.enabledLocked(true);
-    let op =
-      (await this.config.primitives.readEvmOperationsLocked([recovery.transactionId])).find(
-        (candidate) => candidate.id === recovery.transactionId
-      ) ?? recovery.transaction;
-    if (op?.status === 'failed' && op.error === 'CREDENTIAL_CHANGED') {
-      this.retire(record, op);
-      recovery.transactionId = retryId(recovery.transactionId);
-      recovery.transaction = undefined;
-      op = undefined;
-    }
+    const [, slot] = this.recoverySlots(recovery);
+    await this.readCopiesLocked([slot]);
+    this.retireUnsent(record, slot);
+    let op = slot.get();
     if (op && op.status !== 'quoted' && op.status !== 'preparing') {
       recovery.transaction =
         (await this.config.primitives.refreshEvmOperationLocked(recovery.transactionId)) ?? op;
@@ -1684,28 +1654,10 @@ export class TrailsCoordinator {
       op = await this.config.primitives.prepareRecoveryLocked(recovery.transactionId, permit);
     }
     this.sponsored(op);
-    if (!(await this.ownQuoteLocked(op))) {
-      recovery.transactionId = retryId(recovery.transactionId);
-      recovery.transaction = undefined;
-      return;
-    }
+    if (!(await this.ownQuoteLocked(op))) return slot.renew();
     recovery.transaction = op;
     recovery.status = 'submitting';
-    try {
-      recovery.transaction = await this.journaled(
-        record,
-        recovery.transactionId,
-        { get: () => recovery.transaction, set: (next) => (recovery.transaction = next) },
-        () =>
-          this.config.primitives.executeEvmOperationLocked(recovery.transactionId, ['recovery'], {
-            skipGate: true
-          })
-      );
-    } catch (error) {
-      // See fundLocked: the next step retires the refused copy and prepares again.
-      if (credentialChanged(error)) return;
-      throw error;
-    }
+    if (!(await this.send(record, slot, 'recovery'))) return;
     recovery.status = 'pending';
     record.action = 'observe-recovery';
   }
