@@ -119,17 +119,55 @@ describe('WalletClient signing', () => {
     }
   });
 
-  it('refuses missing typed data without sending a request', async () => {
+  it.each([
+    ['missing typed data', undefined, 'typedData is required'],
+    ['2^53', { message: { amount: 2 ** 53 } }, 'bigint or a decimal string'],
+    ['-(2^53)', { message: { amounts: [-(2 ** 53)] } }, 'bigint or a decimal string'],
+    ['NaN', { message: { amount: Number.NaN } }, 'bigint or a decimal string'],
+    ['Infinity', { domain: { chainId: Infinity } }, 'bigint or a decimal string']
+  ])('refuses %s in every method without sending a request', async (_, typedData, message) => {
     const waas = new FakeWaas();
     waas.install();
+    const ethereum = createWalletWithSession();
+    const tron = createWalletWithSession('TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL', 'tron');
+    const signature = '0xsig';
 
-    await expect(
-      createWalletWithSession().signTypedData({
-        network: Networks.polygon,
-        typedData: undefined
-      })
-    ).rejects.toMatchObject({ code: 'OMS_VALIDATION_ERROR' });
+    for (const [operation, call] of [
+      ['signTypedData', () => ethereum.signTypedData({ network: Networks.polygon, typedData })],
+      [
+        'isValidTypedDataSignature',
+        () => ethereum.isValidTypedDataSignature({ typedData, signature })
+      ],
+      ['signTronTypedData', () => tron.signTronTypedData({ typedData })],
+      [
+        'isValidTronTypedDataSignature',
+        () => tron.isValidTronTypedDataSignature({ typedData, signature })
+      ]
+    ] as const) {
+      await expect(call()).rejects.toMatchObject({
+        code: 'OMS_VALIDATION_ERROR',
+        operation: `wallet.${operation}`,
+        message: expect.stringContaining(message)
+      });
+    }
     expect(waas.requests).toHaveLength(0);
+  });
+
+  it('sends safe integers, fractions and the digits of a JSON string as they are', async () => {
+    const waas = new FakeWaas();
+    waas.install();
+    waas.on('SignTypedData', () => jsonResponse({ signature: '0xsig' }));
+    const wallet = createWalletWithSession();
+    const text = '{"message":{"amount":1e999}}';
+
+    for (const typedData of [{ a: Number.MAX_SAFE_INTEGER, b: 1.5 }, text]) {
+      await wallet.signTypedData({ network: Networks.polygon, typedData });
+    }
+
+    expect(waas.requestsOf('SignTypedData').map((request) => request.body.typedData)).toEqual([
+      '{"a":9007199254740991,"b":1.5}',
+      text
+    ]);
   });
 });
 

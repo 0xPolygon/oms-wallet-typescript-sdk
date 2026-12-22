@@ -68,6 +68,21 @@ On wallets co-signed by a WaaS guard, preparing, signing and Execute can fail wi
 the guard is final and carries no `txnId`; before, `GuardUnavailable` was resent and reported as
 `OMS_TRANSACTION_EXECUTION_UNCONFIRMED`.
 
+### Inexact numbers in typed data are refused
+
+`signTypedData`, `signTronTypedData`, `isValidTypedDataSignature` and
+`isValidTronTypedDataSignature` throw `OMSWalletValidationError` for a `typedData` object that holds
+`NaN`, `Infinity` or an integer number outside `Number.MAX_SAFE_INTEGER`. Pass such a value as a
+`bigint` or a decimal string:
+
+```typescript
+// Before
+message: { amount: 1e18 }
+
+// After
+message: { amount: 10n ** 18n }
+```
+
 ### Wallet import seals with X-Wing
 
 `importWallet` seals the private key with HPKE X-Wing (ML-KEM-768 with X25519) and fails rather than

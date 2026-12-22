@@ -526,6 +526,11 @@ const isValid = await omsWallet.wallet.isValidTypedDataSignature({
 })
 ```
 
+`typedData` is an object or a JSON string. In an object, pass an integer above
+`Number.MAX_SAFE_INTEGER` as a `bigint` or a decimal string: the sign and verify methods, including
+`RemoteAccessClient.signTypedData`, refuse such a number, `NaN` and `Infinity` with
+`OMSWalletValidationError`. A JSON string is sent as it is, and its values are not checked.
+
 ### Query Balances
 
 ```typescript

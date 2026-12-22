@@ -241,6 +241,20 @@ describe('RemoteAccessClient', () => {
   it('refuses invalid input locally with a validation error', async () => {
     const { waas, client } = setup();
 
+    for (const typedData of [undefined, { amount: 2 ** 53 }, { amount: Number.NaN }]) {
+      await expect(
+        client.signTypedData({
+          walletId: 'wallet-1',
+          sessionId: 'session-1',
+          network: Networks.polygon,
+          typedData
+        })
+      ).rejects.toMatchObject({
+        code: 'OMS_VALIDATION_ERROR',
+        operation: 'remoteAccess.signTypedData'
+      });
+    }
+
     await expect(
       client.signTypedData({
         walletId: 'wallet-1',
