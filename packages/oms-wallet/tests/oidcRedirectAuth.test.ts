@@ -587,7 +587,7 @@ describe('WalletClient OIDC redirect callback checks', () => {
     { field: 'scope', tampered: { scope: 'other-project' }, message: 'OIDC state scope mismatch' },
     {
       field: 'redirect_uri',
-      tampered: { redirect_uri: 'https://evil.example/auth/callback' },
+      tampered: { redirect_uri: 'https://other.example/auth/callback' },
       message: 'OIDC state redirect_uri mismatch'
     }
   ])(
@@ -619,6 +619,26 @@ describe('WalletClient OIDC redirect callback checks', () => {
       expect(waas.requestsOf('CompleteAuth')).toHaveLength(0);
     }
   );
+
+  it('redeems a callback once when it is completed twice at the same time', async () => {
+    const { waas, redirectAuthStorage } = setup();
+    waas.addWallet(google);
+    const wallet = createWalletClient({ redirectAuthStorage });
+    const started = await startGoogle(wallet);
+    const complete = () =>
+      wallet.completeOidcRedirectAuth({
+        callbackUrl: `${callbackBase}?code=auth-code&state=${authorizationState(started)}`
+      });
+
+    const [first, second] = await Promise.allSettled([complete(), complete()]);
+
+    expect(first.status).toBe('fulfilled');
+    expect(second).toMatchObject({
+      status: 'rejected',
+      reason: { message: 'No pending OIDC redirect auth found' }
+    });
+    expect(waas.requestsOf('CompleteAuth')).toHaveLength(1);
+  });
 
   it('names a callback state that is not readable', () => {
     for (const state of ['bogus', btoa('null')]) {
