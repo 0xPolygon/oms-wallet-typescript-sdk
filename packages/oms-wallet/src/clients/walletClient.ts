@@ -295,7 +295,7 @@ export class WalletClientImpl implements WalletClient {
   /**
    * Starts an OIDC authorization-code redirect flow and returns the provider URL.
    *
-   * Store or navigate to the returned `url`, then call `completeOidcRedirectAuth`
+   * Store or navigate to the returned `authorizationUrl`, then call `completeOidcRedirectAuth`
    * after the provider redirects back to your application.
    */
   async startOidcRedirectAuth(
