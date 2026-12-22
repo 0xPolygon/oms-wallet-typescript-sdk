@@ -1183,6 +1183,11 @@ export class TrailsCoordinator {
   }
 
   private async observeLocked(record: SwapRecord) {
+    // A refused funding sent nothing, so no receipt will ever settle this swap.
+    if (record.funding?.status === 'failed' && record.funding.preClaimRefused) {
+      record.action = null;
+      return;
+    }
     const { intent } = await this.config.trails.getIntent(record.quote.intent.intentId);
     this.identity(record, intent);
     record.upstreamStatus = intent.status;

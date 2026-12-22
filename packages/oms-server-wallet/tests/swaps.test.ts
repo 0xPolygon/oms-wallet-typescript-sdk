@@ -732,6 +732,15 @@ describe('settled funding and recovery operations', () => {
         amount: '1'
       })
     ).resolves.toMatchObject({ status: 'quoted' });
+    // Nothing was deposited, so there is nothing left to observe.
+    h.advance(30_000);
+    await h.tick();
+    expect(await h.record()).toMatchObject({
+      action: null,
+      nextAt: null,
+      phase: 'attention',
+      error: 'FUNDING_FAILED'
+    });
   });
 
   it('keeps an ambiguous funding submission open (RECONCILIATION_REQUIRED) and retains origin debit reservation past grace', async () => {
