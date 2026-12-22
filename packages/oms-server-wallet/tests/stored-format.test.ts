@@ -17,6 +17,7 @@ import type { FakeChainTxn } from './helpers.js';
 
 import { sha256 } from '../src/encoding.js';
 import { environmentFromSecretKey } from '../src/environment.js';
+import { canonicalJson } from '../src/json.js';
 import { computeIdentityNamespace, EncryptedStore } from '../src/storage.js';
 import { createServerWalletInternal } from '../src/wallet.js';
 import {
@@ -176,6 +177,37 @@ function stable(raw: string): unknown {
   });
 }
 
+/** Every stored quote's `reviewId`, next to the one its record and wallet must hash to. */
+async function reviewIds(records: Map<string, string>) {
+  const { wallets } = JSON.parse(records.get('wallet')!);
+  const found: [stored: string, derived: string][] = [];
+  for (const [key, value] of records) {
+    if (!key.startsWith('operation:')) continue;
+    const op = JSON.parse(value);
+    if (!op.reviewId) continue;
+    const family: 'evm' | 'solana' | 'tron' = op.family ?? 'evm';
+    const { id, address } = wallets[family];
+    const derived = await sha256(
+      canonicalJson({
+        v: 1,
+        walletId: id,
+        walletAddress: family === 'evm' ? address.toLowerCase() : address,
+        family,
+        kind: op.kind,
+        inputHash: op.inputHash,
+        txnId: op.quote.txnId,
+        sponsored: op.quote.sponsored,
+        expiresAt: op.quote.expiresAt,
+        ...(family === 'evm'
+          ? { chainId: op.chainId }
+          : { network: op.network, fee: op.fee ?? null, maxBurn: op.quote.maxBurn })
+      })
+    );
+    found.push([op.reviewId, derived]);
+  }
+  return found;
+}
+
 /** Operation input exactly as `inputHash` serializes it: the key order is part of the format. */
 const hashed: Record<keyof typeof requests, string> = {
   'evm-sign': '{"chainId":137,"message":"hello"}',
@@ -236,6 +268,8 @@ describe('stored formats', () => {
     expect([...written.keys()].sort()).toEqual([...before.keys()].sort());
     for (const [key, value] of written)
       expect(stable(value), key).toEqual(stable(before.get(key)!));
+    for (const records of [before, written])
+      for (const [stored, derived] of await reviewIds(records)) expect(stored).toBe(derived);
   });
 
   it('shows exactly the fields 0.3.0 showed for its records', async () => {
