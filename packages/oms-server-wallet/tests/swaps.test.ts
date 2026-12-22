@@ -1103,6 +1103,36 @@ describe('a recovery transaction that needed reconciliation and then executed', 
   });
 });
 
+describe('the recovery history limit', () => {
+  it.each([
+    ['expired reviews nobody confirmed', 'quoted', 'prepared'],
+    ['ended recoveries', 'failed', 'RECOVERY_LIMIT']
+  ] as const)('a history full of %s leaves the next one %s', async (_, status, outcome) => {
+    const h = await swapHarness();
+    await funded(h);
+    h.intent.status = 'FAILED';
+    h.receipt.status = 'FAILED';
+    h.flags.intentBalance = '1000';
+    const prepare = (idempotencyKey: string) =>
+      h.swaps.prepareRecovery({ swapId: 'swap-test-0001', idempotencyKey, source: 'origin' });
+    await prepare('recovery-first');
+    const record = await h.record();
+    const [first] = record.recoveries;
+    record.recoveries = Array.from({ length: 100 }, (_, i) => ({
+      ...first,
+      id: `recovery-old-${i}`,
+      status
+    }));
+    await h.store.putRecord(record);
+    h.advance(300_001);
+    const next = await prepare('recovery-next').then(
+      (view) => view.recoveries.map((recovery) => recovery.id),
+      (error: WalletError) => error.code
+    );
+    expect(next).toEqual(outcome === 'prepared' ? ['recovery-next'] : outcome);
+  });
+});
+
 describe('swap store entries that cannot be trusted', () => {
   it('keeps readable swaps advancing and reports an unreadable entry, while debits fail closed', async () => {
     const h = await swapHarness();

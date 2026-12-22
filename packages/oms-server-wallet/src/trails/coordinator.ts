@@ -1357,6 +1357,11 @@ export class TrailsCoordinator {
           'Recovery response changed the reviewed intent side.',
           502
         );
+      // At the limit, drop reviews that expired unconfirmed: they never had a transaction.
+      if (record.recoveries.length >= 100)
+        record.recoveries = record.recoveries.filter(
+          (r) => r.status !== 'quoted' || Date.parse(r.expiresAt) > this.now()
+        );
       if (record.recoveries.length >= 100)
         throw new WalletError(
           'RECOVERY_LIMIT',
