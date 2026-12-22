@@ -126,7 +126,7 @@ export async function settleExecuteError(
 }
 
 /** Whether WaaS has already shown that it claimed (or executed) the transaction. */
-function claimed(op: Settleable): boolean {
+export function claimed(op: { readonly status: string; readonly txnHash?: string }): boolean {
   return op.status === 'pending' || op.status === 'executed' || !!op.txnHash;
 }
 

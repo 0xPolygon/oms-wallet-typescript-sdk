@@ -72,7 +72,7 @@ import { UpstreamError, WalletError } from './errors.js';
 import { IndexerClient } from './indexer.js';
 import { WaasErrorCode } from './internal/protocol/waasErrors.js';
 import { resolveSwapsBinder } from './internal/swapsBridge.js';
-import { CLAIM_GRACE_MS } from './settlement.js';
+import { claimed, CLAIM_GRACE_MS } from './settlement.js';
 import {
   assertEncryptionKey,
   computeIdentityNamespace,
@@ -451,7 +451,7 @@ async function waitForTxn(
     abandoned = true;
   });
   let last: TransactionStatusView | undefined;
-  let claimed = false;
+  let seenClaim = false;
   for (;;) {
     if (signal?.aborted) return { outcome: 'aborted', status: last };
     if (now() >= deadline) return { outcome: 'timed-out', status: last };
@@ -471,11 +471,11 @@ async function waitForTxn(
     }
     if (status) {
       last = status;
-      if (status.status === 'pending' || status.txnHash) claimed = true;
+      seenClaim ||= claimed(status);
     }
     if (status?.status === 'executed' || status?.status === 'failed')
       return { outcome: status.status, status };
-    if (!claimed && now() >= expiresAt + CLAIM_GRACE_MS)
+    if (!seenClaim && now() >= expiresAt + CLAIM_GRACE_MS)
       return { outcome: 'reconciliation-required', status: last };
     const remaining = deadline - now();
     if (remaining <= 0) return { outcome: 'timed-out', status: last };
