@@ -26,7 +26,7 @@ import {
 import { IdentityType } from '../generated/waas.gen.js';
 import { isWalletNotFoundCode } from '../internal/protocol/waasErrors.js';
 import { WalletOperation } from '../operations.js';
-import { wasRequestSent, withWebLock } from '../signedFetch.js';
+import { inTurn, wasRequestSent } from '../signedFetch.js';
 import { WalletType } from '../types/waas.js';
 import { invalidResponseError } from '../utils/invalidResponse.js';
 import { DEFAULT_SESSION_LIFETIME_SECONDS } from '../wallet.js';
@@ -38,9 +38,6 @@ import { Session, sameCredential } from './state.js';
  * to an account. A guest never gets a replacement wallet: its funds are in the one it has.
  */
 export class Guest {
-  /** Settles when the last queued guest sign-in or guest link is done; they never overlap. */
-  private queue: Promise<unknown> = Promise.resolve();
-
   constructor(
     private readonly api: WaasApi,
     private readonly sessions: Sessions,
@@ -190,22 +187,21 @@ export class Guest {
     }
     if (!at.renewal) {
       // Tabs share the guest key: one signs in again, the others adopt its stored session.
-      const signInAgain = () =>
-        withWebLock(this.lockName, undefined, async () => {
-          if (this.sessions.current !== at) return false;
-          // An upgrade that finished first leaves a fresh account session.
-          if (at.signIn.auth.type !== 'guest') return true;
-          // A key that is gone would sign in as a new guest, who cannot reach this wallet.
-          if (!(await this.sessions.holdsKey(at))) return false;
-          // Signed out in another tab: follow that instead of signing in again.
-          if (!this.store.read()) {
-            await this.sessions.reconcileOnce();
-            return false;
-          }
-          if (this.adoptRenewal(at)) return true;
-          await this.refreshGuestSession(at, WalletOperation.signInAsGuest, false);
-          return true;
-        });
+      const signInAgain = async () => {
+        if (this.sessions.current !== at) return false;
+        // An upgrade that finished first leaves a fresh account session.
+        if (at.signIn.auth.type !== 'guest') return true;
+        // A key that is gone would sign in as a new guest, who cannot reach this wallet.
+        if (!(await this.sessions.holdsKey(at))) return false;
+        // Signed out in another tab: follow that instead of signing in again.
+        if (!this.store.read()) {
+          await this.sessions.reconcileOnce();
+          return false;
+        }
+        if (this.adopt(at)) return true;
+        await this.refreshGuestSession(at, WalletOperation.signInAsGuest, false);
+        return true;
+      };
       const attempt = this.inTurn(signInAgain).catch(() => false);
       at.renewal = attempt;
       void attempt.finally(() => {
@@ -215,20 +211,25 @@ export class Guest {
     return at.renewal;
   }
 
-  /** Takes the later expiry of a guest sign-in another tab stored for this key. */
-  private adoptRenewal(at: Session): boolean {
+  /**
+   * Takes what another tab stored for this key: a later guest sign-in, or the account it upgraded
+   * the guest to, which signing the guest in again would take the key back from.
+   */
+  private adopt(at: Session): boolean {
     const stored = this.store.load()?.record;
     if (
       !stored ||
       this.sessions.current !== at ||
-      stored.auth.type !== 'guest' ||
       stored.signerSlot !== 'guest' ||
-      stored.wallet.id !== at.wallet?.id ||
       !sameCredential(stored.signerCredentialId, at.signIn.signerCredentialId) ||
-      !(Date.parse(stored.expiresAt) > Math.max(Date.now(), Date.parse(at.signIn.expiresAt)))
+      !(Date.parse(stored.expiresAt) > Date.now())
     ) {
       return false;
     }
+    const isSameGuest =
+      stored.wallet.id === at.wallet?.id &&
+      Date.parse(stored.expiresAt) > Date.parse(at.signIn.expiresAt);
+    if (stored.auth.type === 'guest' && !isSameGuest) return false;
     at.readAt = Date.now();
     this.sessions.follow(at, stored);
     return true;
@@ -254,11 +255,9 @@ export class Guest {
     });
   }
 
-  /** Runs `action` once no other guest sign-in or guest link is running. */
+  /** Runs `action` once no other guest sign-in or guest link is running, in this tab or another. */
   private inTurn<T>(action: () => Promise<T>): Promise<T> {
-    const result = this.queue.then(action);
-    this.queue = result.catch(() => {});
-    return result;
+    return inTurn(this.lockName, undefined, action);
   }
 
   /**

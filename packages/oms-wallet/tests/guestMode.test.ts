@@ -233,6 +233,46 @@ describe('guest mode', () => {
     expect(wallet.session?.expiresAt).toBe(renewedAt);
   });
 
+  it('follows an upgrade another tab finished instead of signing the guest in again', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const { wallet, guest } = createWallet({ storage });
+    await wallet.signInAsGuest();
+    const other = createWallet({ storage, guest: guest! }).wallet;
+    await wallet.startEmailLink({ email: 'user@example.com' });
+    await wallet.completeEmailLink({ code: waas.sentCodes.get('user@example.com')! });
+    const signIns = waas.requestsOf('CompleteAuth').length;
+    waas.fail('ListAccounts', 'KeyExpired');
+
+    await expect(other.listAccounts()).rejects.toMatchObject({ status: 400 });
+
+    expect(waas.requestsOf('CompleteAuth')).toHaveLength(signIns);
+    expect(waas.credentialOf(GUEST_CREDENTIAL)?.identity.type).toBe('email');
+    expect(other.session?.auth).toEqual({ type: 'email', email: 'user@example.com' });
+  });
+
+  it('waits with an upgrade while another tab signs the guest in again', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const { wallet, guest } = createWallet({ storage });
+    await wallet.signInAsGuest();
+    await wallet.startEmailLink({ email: 'user@example.com' });
+    const other = createWallet({ storage, guest: guest! }).wallet;
+    let upgrade: Promise<void> | undefined;
+    waas.on('CommitVerifier', async () => {
+      upgrade ??= wallet.completeEmailLink({ code: waas.sentCodes.get('user@example.com')! });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return undefined;
+    });
+    waas.fail('ListAccounts', 'KeyExpired');
+
+    await expect(other.listAccounts()).rejects.toMatchObject({ status: 400 });
+    await upgrade;
+
+    expect(waas.credentialOf(GUEST_CREDENTIAL)?.identity.type).toBe('email');
+    expect(wallet.session?.auth.type).toBe('email');
+  });
+
   it('upgrades by linking an email: the account takes over the guest wallet and session', async () => {
     const waas = installWaas();
     const storage = new MemoryStorageManager();

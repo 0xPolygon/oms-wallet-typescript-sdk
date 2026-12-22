@@ -244,25 +244,38 @@ export function createDeadlineFetch(fetch: Fetch, service = 'WaaS'): Fetch {
  * whose key was replaced while it waited is not sent.
  */
 export function createSerialFetch(fetch: Fetch, signer: CredentialSigner): Fetch {
-  const queues = signedRequestQueues();
   return async (input: RequestInfo, init?: RequestInit): Promise<Response> => {
     const signal = init?.signal ?? undefined;
     requireOpenSession((init as SigningRequestInit | undefined)?.sessionEnded);
     const credentialId = (await untilAborted(signer.credentialId(), signal)).toLowerCase();
     const queued: SigningRequestInit = { ...init, queuedCredentialId: credentialId };
     const lockName = `oms-wallet-signed-requests:${credentialId}`;
-    const previous = queues.get(credentialId) ?? Promise.resolve();
-    const result = untilAborted(previous, signal).then(() =>
-      withWebLock(lockName, signal, () => fetch(input, queued))
-    );
-    // A request that gives up early still keeps those behind it waiting for those ahead.
-    const turn = previous.then(() => settledOrNeverSent(result, signal));
-    queues.set(credentialId, turn);
-    void turn.then(() => {
-      if (queues.get(credentialId) === turn) queues.delete(credentialId);
-    });
-    return result;
+    return inTurn(lockName, signal, () => fetch(input, queued), credentialId);
   };
+}
+
+/**
+ * Runs `task` once no earlier task of the same `queue` is running: in this process, whose clients
+ * share the queues, and across browser contexts of one origin under the Web Lock `lockName`, where
+ * the browser has Web Locks. A task leaves the queue when it settles, or when `signal` aborts before
+ * its request was sent.
+ */
+export function inTurn<T>(
+  lockName: string,
+  signal: AbortSignal | undefined,
+  task: () => Promise<T>,
+  queue = lockName
+): Promise<T> {
+  const queues = sharedQueues();
+  const previous = queues.get(queue) ?? Promise.resolve();
+  const result = untilAborted(previous, signal).then(() => withWebLock(lockName, signal, task));
+  // A task that gives up early still keeps those behind it waiting for those ahead.
+  const turn = previous.then(() => settledOrNeverSent(result, signal));
+  queues.set(queue, turn);
+  void turn.then(() => {
+    if (queues.get(queue) === turn) queues.delete(queue);
+  });
+  return result;
 }
 
 /** Resolves once `result` settles, or once `signal` aborts before its request was sent. */
@@ -283,11 +296,11 @@ function settledOrNeverSent(
   });
 }
 
-/** On `globalThis`, so every client, and every copy of this SDK version, shares one queue per credential. */
+/** On `globalThis`, so every client, and every copy of this SDK version, shares the queues. */
 const signedRequestQueuesKey = Symbol.for('@polygonlabs/oms-wallet/signed-request-queues/v1');
 
-/** The tail of each credential's queue of signed requests, by lowercase credential ID. */
-function signedRequestQueues(): Map<string, Promise<void>> {
+/** The tail of each queue; signed requests queue by lowercase credential ID. */
+function sharedQueues(): Map<string, Promise<void>> {
   const holder = globalThis as { [signedRequestQueuesKey]?: Map<string, Promise<void>> };
   holder[signedRequestQueuesKey] ??= new Map();
   return holder[signedRequestQueuesKey];
@@ -303,7 +316,7 @@ interface WebLocks {
 }
 
 /** Runs `run` holding the Web Lock `name`, or just runs it where Web Locks are unavailable. */
-export async function withWebLock<T>(
+async function withWebLock<T>(
   name: string,
   signal: AbortSignal | undefined,
   run: () => Promise<T>
