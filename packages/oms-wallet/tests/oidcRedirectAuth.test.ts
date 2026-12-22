@@ -13,7 +13,14 @@ import {
 } from '../src/utils/oidcRedirect';
 import { sessionStorageKeys } from '../src/utils/constants';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { MockSigner, jsonResponse, testEnvironment, testStorageKeys } from './fixtures/helpers.js';
+import {
+  MockSigner,
+  RotatingSigner,
+  holdNext,
+  jsonResponse,
+  testEnvironment,
+  testStorageKeys
+} from './fixtures/helpers.js';
 import { testWalletAccount } from './fixtures/walletAccount.js';
 vi.mock('../src/attestation', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
@@ -638,6 +645,60 @@ describe('WalletClient OIDC redirect callback checks', () => {
       reason: { message: 'No pending OIDC redirect auth found' }
     });
     expect(waas.requestsOf('CompleteAuth')).toHaveLength(1);
+  });
+
+  it('keeps a newer redirect pending when an earlier completion finishes', async () => {
+    const { waas, redirectAuthStorage } = setup();
+    waas.addWallet(google);
+    const wallet = createWalletClient({
+      redirectAuthStorage,
+      credentialSigner: new RotatingSigner()
+    });
+    const started = await startGoogle(wallet);
+    const completeAuth = holdNext('CompleteAuth');
+
+    const older = wallet
+      .completeOidcRedirectAuth({
+        callbackUrl: `${callbackBase}?code=auth-code&state=${authorizationState(started)}`
+      })
+      .catch((error: unknown) => error);
+    await completeAuth.requestSent;
+    await startGoogle(wallet);
+    const newer = redirectAuthStorage.get(testStorageKeys.redirectAuth);
+    completeAuth.release();
+
+    expect(await older).toMatchObject({ code: 'OMS_SESSION_MISSING' });
+    expect(redirectAuthStorage.get(testStorageKeys.redirectAuth)).toBe(newer);
+  });
+
+  it('saves no redirect for a start that a sign-out follows at once', async () => {
+    const { waas, redirectAuthStorage } = setup();
+    const wallet = createWalletClient({ redirectAuthStorage });
+
+    const start = startGoogle(wallet);
+    const signOut = wallet.signOut();
+
+    await expect(start).rejects.toMatchObject({ code: 'OMS_SESSION_MISSING' });
+    await signOut;
+    expect(redirectAuthStorage.get(testStorageKeys.redirectAuth)).toBeNull();
+    expect(waas.requests).toHaveLength(0);
+  });
+
+  it('does not sign in from a callback that a sign-out follows at once', async () => {
+    const { waas, redirectAuthStorage } = setup();
+    waas.addWallet(google);
+    const wallet = createWalletClient({ redirectAuthStorage });
+    const started = await startGoogle(wallet);
+
+    const completion = wallet.completeOidcRedirectAuth({
+      callbackUrl: `${callbackBase}?code=auth-code&state=${authorizationState(started)}`
+    });
+    const signOut = wallet.signOut();
+
+    await expect(completion).rejects.toMatchObject({ code: 'OMS_SESSION_MISSING' });
+    await signOut;
+    expect(waas.requestsOf('CompleteAuth')).toHaveLength(0);
+    expect(wallet.session).toBeUndefined();
   });
 
   it('names a callback state that is not readable', () => {

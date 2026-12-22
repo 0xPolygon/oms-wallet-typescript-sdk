@@ -38,6 +38,7 @@ import type {
 import type { Network, SolanaNetwork, TronNetwork } from '../networks.js';
 import type { OidcProviderConfig, ResolvedOidcProviderConfig } from '../oidc.js';
 import type { OMSWalletEnvironment } from '../publishableKey.js';
+import type { SigningRequestInit } from '../signedFetch.js';
 import type { StorageManager } from '../storageManager.js';
 import type {
   AccessGrant,
@@ -170,6 +171,7 @@ import {
   createDeadlineFetch,
   createSerialFetch,
   createSignedFetch,
+  isWithdrawnRequest,
   untilAborted,
   wasRequestSent,
   withWebLock
@@ -382,16 +384,13 @@ interface ActivePendingWalletSelection {
 }
 
 interface ActiveWalletActivationContext {
+  revision: number;
   walletId: string;
   metadata: WalletSessionMetadata;
 }
 
 type WalletImportActivationContext =
-  | {
-      type: 'active';
-      walletId: string;
-      metadata: WalletSessionMetadata;
-    }
+  | ({ type: 'active' } & ActiveWalletActivationContext)
   | {
       type: 'pending';
       selectionId: string;
@@ -559,6 +558,8 @@ export class WalletClientImpl implements WalletClient {
   private reconcilingStoredSession = false;
   private reconcileStoredSessionAgain = false;
   private sessionRevision = 0;
+  /** Aborted, and replaced, with every new revision; requests not yet sent are dropped then. */
+  private sessionEnd = new AbortController();
   /** Revision of the last session that ended by expiry, locally or reported by WaaS. */
   private expiredSessionRevision: number | undefined;
   /**
@@ -664,36 +665,38 @@ export class WalletClientImpl implements WalletClient {
     const sessionFetch = this.sessionActivityFetch(this.sessionRequestFetch(signedFetch));
     this.client = new WaasClient(
       params.environment.walletApiUrl,
-      createDeadlineFetch(sessionFetch)
+      this.ofCurrentSession(createDeadlineFetch(sessionFetch))
     );
     this.credentialClient = new WaasClient(
       params.environment.walletApiUrl,
-      createDeadlineFetch(this.credentialReadFetch(signedFetch))
+      this.ofCurrentSession(createDeadlineFetch(this.credentialReadFetch(signedFetch)))
     );
     // Attested requests verify each response where the request is sent, after signing, so a
     // `Sequence/2` attestation is checked against the signature header WaaS received.
     const attestedClient = (trustedPcr0s: ReadonlyArray<string>): WaasClient =>
       new WaasClient(
         params.environment.walletApiUrl,
-        createDeadlineFetch(
-          this.sessionActivityFetch(
-            this.sessionRequestFetch(
-              bySigner((signer) =>
-                createSerialFetch(
-                  createSignedFetch(
-                    publishableKey,
-                    signer,
-                    this.projectId,
-                    createAttestedFetch(
-                      (input, init) => globalThis.fetch(input, init),
-                      trustedPcr0s,
-                      // Only `Sequence/2` binds the signature header, so only it proves the enclave
-                      // answered the credential that signed the request. A relay that re-signs
-                      // with its own credential fails here, before a code, token or key is sent.
-                      { minimumVersion: 2, endorsement: params.endorsement }
-                    )
-                  ),
-                  signer
+        this.ofCurrentSession(
+          createDeadlineFetch(
+            this.sessionActivityFetch(
+              this.sessionRequestFetch(
+                bySigner((signer) =>
+                  createSerialFetch(
+                    createSignedFetch(
+                      publishableKey,
+                      signer,
+                      this.projectId,
+                      createAttestedFetch(
+                        (input, init) => globalThis.fetch(input, init),
+                        trustedPcr0s,
+                        // Only `Sequence/2` binds the signature header, so only it proves the enclave
+                        // answered the credential that signed the request. A relay that re-signs
+                        // with its own credential fails here, before a code, token or key is sent.
+                        { minimumVersion: 2, endorsement: params.endorsement }
+                      )
+                    ),
+                    signer
+                  )
                 )
               )
             )
@@ -719,6 +722,14 @@ export class WalletClientImpl implements WalletClient {
     // Nobody can be subscribed yet: the restored session is the state later changes compare with.
     this.publishedSessionState = { activeWallet: this.activeWallet, session: this.session };
     this.listenForStoredSessionChanges();
+  }
+
+  /** Binds each request, when it is made, to the current session. */
+  private ofCurrentSession(fetch: Fetch): Fetch {
+    return (input, init) => {
+      const bound: SigningRequestInit = { ...init, sessionEnded: this.sessionEnd.signal };
+      return fetch(input, bound);
+    };
   }
 
   /**
@@ -830,12 +841,14 @@ export class WalletClientImpl implements WalletClient {
         this.signerSlot = stored.signerSlot ?? 'main';
       }
       const current = this.activeSessionSnapshot();
-      if (current && Date.parse(stored.expiresAt) > Date.parse(current.expiresAt)) {
+      const extended = !!current && Date.parse(stored.expiresAt) > Date.parse(current.expiresAt);
+      if (extended) {
         this.sessionExpiresAt = stored.expiresAt;
         // A guest signed in again elsewhere has a new lifetime cap.
         this.sessionExpiryBounds = storedSessionExpiryBounds(stored);
-        this.scheduleSessionExpiry({ ...current, expiresAt: stored.expiresAt });
       }
+      // The alarm was set for the previous wallet and expiry.
+      if (extended || walletChanged) this.scheduleSessionExpiry(this.activeSessionSnapshot()!);
       this.publishSessionChange({
         reason: authChanged ? 'signedIn' : walletChanged ? 'walletChanged' : 'expiryUpdated'
       });
@@ -1066,7 +1079,7 @@ export class WalletClientImpl implements WalletClient {
         params.sessionLifetimeSeconds,
         WalletOperation.startEmailAuth
       );
-      await this.clearSession({ operation: WalletOperation.startEmailAuth });
+      const revision = await this.beginSignIn(WalletOperation.startEmailAuth);
       const request: CommitVerifierRequest = {
         identityType: IdentityType.Email,
         authMode: GeneratedAuthMode.OTP,
@@ -1074,6 +1087,7 @@ export class WalletClientImpl implements WalletClient {
         handle: params.email
       };
       const response = await this.authClient.commitVerifier(request);
+      this.requireCurrentSessionRevision(revision, WalletOperation.startEmailAuth);
       this.activeEmailAuthAttempt = {
         email: params.email,
         verifier: response.verifier,
@@ -1162,15 +1176,19 @@ export class WalletClientImpl implements WalletClient {
     params: SignInWithOidcIdTokenParams
   ): Promise<CompleteOidcIdTokenAuthResult | PendingWalletSelection> {
     return this.runOperation(WalletOperation.signInWithOidcIdToken, async () => {
-      await this.clearSession({ operation: WalletOperation.signInWithOidcIdToken });
-      const authRevision = this.sessionRevision;
+      // Invalid input leaves the current session alone.
       const sessionLifetimeSeconds = this.sessionLifetimeSeconds(
         params.sessionLifetimeSeconds,
         WalletOperation.signInWithOidcIdToken
       );
-
       const idTokenExpiresAt = oidcIdTokenExpiresAtEpochSeconds(params.idToken);
-      const request: CommitVerifierRequest = {
+      const authRevision = await this.beginSignIn(WalletOperation.signInWithOidcIdToken);
+      const requireCurrentAuth = () =>
+        this.requireCurrentSessionRevision(authRevision, WalletOperation.signInWithOidcIdToken);
+
+      const handle = await oidcIdTokenHandleHash(params.idToken);
+      requireCurrentAuth();
+      const commitment = await this.authClient.commitVerifier({
         identityType: IdentityType.OIDC,
         authMode: GeneratedAuthMode.IDToken,
         metadata: {
@@ -1178,9 +1196,9 @@ export class WalletClientImpl implements WalletClient {
           aud: params.audience,
           exp: idTokenExpiresAt.toString()
         },
-        handle: await oidcIdTokenHandleHash(params.idToken)
-      };
-      const commitment = await this.authClient.commitVerifier(request);
+        handle
+      });
+      requireCurrentAuth();
       const completeRequest: CompleteAuthRequest = {
         identityType: IdentityType.OIDC,
         authMode: GeneratedAuthMode.IDToken,
@@ -1190,6 +1208,7 @@ export class WalletClientImpl implements WalletClient {
       };
       const sentAt = Date.now();
       const response = await this.authClient.completeAuth(completeRequest);
+      requireCurrentAuth();
       return this.completeWalletAuth(
         response,
         { sentAt, lifetimeSeconds: sessionLifetimeSeconds },
@@ -1197,10 +1216,7 @@ export class WalletClientImpl implements WalletClient {
         params.walletSelection ?? 'automatic',
         this.oidcIdTokenSessionAuthFromParams(params, response),
         WalletOperation.signInWithOidcIdToken,
-        {
-          validate: () =>
-            this.requireCurrentSessionRevision(authRevision, WalletOperation.signInWithOidcIdToken)
-        }
+        { validate: requireCurrentAuth }
       );
     });
   }
@@ -1224,8 +1240,9 @@ export class WalletClientImpl implements WalletClient {
               params.sessionLifetimeSeconds,
               WalletOperation.startOidcRedirectAuth
             );
-      await this.clearSession({ operation: WalletOperation.startOidcRedirectAuth });
+      const revision = await this.beginSignIn(WalletOperation.startOidcRedirectAuth);
       return this.beginOidcRedirect(redirect, WalletOperation.startOidcRedirectAuth, {
+        revision,
         walletType: params.walletType ?? WalletType.Ethereum,
         walletSelection: params.walletSelection,
         sessionLifetimeSeconds,
@@ -1271,6 +1288,8 @@ export class WalletClientImpl implements WalletClient {
     redirect: ResolvedOidcRedirect,
     operation: WalletOperation,
     options: {
+      /** The session revision the redirect was asked for in. */
+      revision: number;
       walletType: WalletType;
       walletSelection?: WalletSelectionBehavior;
       sessionLifetimeSeconds?: number;
@@ -1279,7 +1298,9 @@ export class WalletClientImpl implements WalletClient {
     }
   ): Promise<StartOidcRedirectAuthResult> {
     const { provider, authMode, providerRedirectUri, omsRelayReturnUri } = redirect;
-    const authRevision = this.sessionRevision;
+    const requireCurrentAuth = () =>
+      this.requireCurrentSessionRevision(options.revision, operation);
+    requireCurrentAuth();
     const isOAuth2 = provider.identityType === 'oauth2';
     const request: CommitVerifierRequest = {
       identityType: isOAuth2 ? IdentityType.OAuth2 : IdentityType.OIDC,
@@ -1292,8 +1313,9 @@ export class WalletClientImpl implements WalletClient {
       ...(options.linkWalletIds ? { purpose: GeneratedAuthPurpose.Link } : {})
     };
     const response = await this.authClient.commitVerifier(request);
+    requireCurrentAuth();
     const signerCredentialId = await this.credentialSigner.credentialId();
-    this.requireCurrentSessionRevision(authRevision, operation);
+    requireCurrentAuth();
     const nonce = generateOidcNonce();
     const state = encodeOidcState({
       nonce,
@@ -1331,7 +1353,7 @@ export class WalletClientImpl implements WalletClient {
       authorizeParams: redirect.authorizeParams,
       loginHint: this.loginHintForProvider(provider, options.loginHint)
     });
-    this.requireCurrentSessionRevision(authRevision, operation);
+    requireCurrentAuth();
 
     return {
       authorizationUrl: url
@@ -1360,7 +1382,10 @@ export class WalletClientImpl implements WalletClient {
     params: CompleteOidcRedirectAuthParams = {}
   ): Promise<CompleteOidcRedirectAuthResult | PendingWalletSelection | void> {
     return this.runOperation(WalletOperation.completeOidcRedirectAuth, async () => {
-      let shouldClearPendingRedirectAuth = false;
+      let consumed: PendingOidcRedirectAuth | undefined;
+      const authRevision = this.sessionRevision;
+      const requireCurrentAuth = () =>
+        this.requireCurrentSessionRevision(authRevision, WalletOperation.completeOidcRedirectAuth);
 
       try {
         const taken = await this.takeOidcRedirectCallback(
@@ -1368,8 +1393,8 @@ export class WalletClientImpl implements WalletClient {
           WalletOperation.completeOidcRedirectAuth,
           'completeOidcRedirectAuth',
           false,
-          () => {
-            shouldClearPendingRedirectAuth = true;
+          (pending) => {
+            consumed = pending;
           }
         );
         if (!taken) return undefined;
@@ -1379,7 +1404,7 @@ export class WalletClientImpl implements WalletClient {
           params.sessionLifetimeSeconds ?? pending.sessionLifetimeSeconds,
           WalletOperation.completeOidcRedirectAuth
         );
-        const authRevision = this.sessionRevision;
+        requireCurrentAuth();
 
         const request: CompleteAuthRequest = {
           identityType: pending.identityType === 'oauth2' ? IdentityType.OAuth2 : IdentityType.OIDC,
@@ -1390,6 +1415,7 @@ export class WalletClientImpl implements WalletClient {
         };
         const sentAt = Date.now();
         const response = await this.authClient.completeAuth(request);
+        requireCurrentAuth();
         const result = await this.completeWalletAuth(
           response,
           { sentAt, lifetimeSeconds: sessionLifetimeSeconds },
@@ -1397,13 +1423,7 @@ export class WalletClientImpl implements WalletClient {
           walletSelection,
           this.oidcRedirectSessionAuthFromPending(pending, response),
           WalletOperation.completeOidcRedirectAuth,
-          {
-            validate: () =>
-              this.requireCurrentSessionRevision(
-                authRevision,
-                WalletOperation.completeOidcRedirectAuth
-              )
-          }
+          { validate: requireCurrentAuth }
         );
 
         if (walletSelection === 'automatic' && !this.activeWalletAccount) {
@@ -1412,9 +1432,9 @@ export class WalletClientImpl implements WalletClient {
 
         return result;
       } finally {
-        if (shouldClearPendingRedirectAuth) {
+        if (consumed) {
           try {
-            this.clearPendingOidcRedirectAuth();
+            this.clearConsumedOidcRedirectAuth(consumed);
           } catch {
             // Auth result and primary failure take precedence over best-effort pending-state cleanup.
           }
@@ -1433,7 +1453,7 @@ export class WalletClientImpl implements WalletClient {
     operation: WalletOperation,
     method: string,
     link: boolean,
-    onConsumed: () => void
+    onConsumed: (pending: PendingOidcRedirectAuth) => void
   ): Promise<{ pending: PendingOidcRedirectAuth; code: string } | undefined> {
     const callbackUrl = params.callbackUrl ?? this.browserCurrentUrl(method, 'callbackUrl');
     const callback = parseOidcCallbackUrl(callbackUrl);
@@ -1452,7 +1472,7 @@ export class WalletClientImpl implements WalletClient {
       throw new Error('No pending OIDC redirect auth found');
     }
     this.markPendingOidcRedirectAuthConsumed(redirectAuthStorage, pending);
-    onConsumed();
+    onConsumed(pending);
 
     if (params.cleanUrl ?? params.callbackUrl === undefined) {
       this.replaceOidcCallbackUrl(callbackUrl, params.replaceUrl);
@@ -1482,12 +1502,11 @@ export class WalletClientImpl implements WalletClient {
       const operation = WalletOperation.signInAsGuest;
       this.requireGuestSigner(operation);
       const walletType = params.walletType ?? WalletType.Ethereum;
-      await this.clearSession({ operation });
-      const revision = this.sessionRevision;
+      const revision = await this.beginSignIn(operation);
       this.signerSlot = 'guest';
       try {
         const record = this.loadGuestRecord();
-        const { response, sent } = await this.authenticateGuest();
+        const { response, sent } = await this.authenticateGuest(revision, operation);
         this.requireCurrentSessionRevision(revision, operation);
         const storedWalletId = record?.walletIds[walletType];
         let wallet: WalletAccount;
@@ -1675,6 +1694,7 @@ export class WalletClientImpl implements WalletClient {
   ): Promise<StartOidcRedirectAuthResult> {
     return this.runOperation(WalletOperation.startOidcRedirectLink, async () => {
       const walletId = this.walletId;
+      const revision = this.sessionRevision;
       const redirect = this.resolveOidcRedirect(params, 'startOidcRedirectLink');
       await this.requireActiveSession(WalletOperation.startOidcRedirectLink);
       const linkWalletIds = await this.linkWalletIds(
@@ -1682,6 +1702,7 @@ export class WalletClientImpl implements WalletClient {
         WalletOperation.startOidcRedirectLink
       );
       return this.beginOidcRedirect(redirect, WalletOperation.startOidcRedirectLink, {
+        revision,
         walletType: this.activeWalletAccount!.type,
         loginHint: params.loginHint,
         linkWalletIds
@@ -1695,15 +1716,15 @@ export class WalletClientImpl implements WalletClient {
    */
   async completeOidcRedirectLink(params: CompleteOidcRedirectLinkParams = {}): Promise<boolean> {
     return this.runOperation(WalletOperation.completeOidcRedirectLink, async () => {
-      let shouldClearPendingRedirectAuth = false;
+      let consumed: PendingOidcRedirectAuth | undefined;
       try {
         const taken = await this.takeOidcRedirectCallback(
           params,
           WalletOperation.completeOidcRedirectLink,
           'completeOidcRedirectLink',
           true,
-          () => {
-            shouldClearPendingRedirectAuth = true;
+          (pending) => {
+            consumed = pending;
           }
         );
         if (!taken) return false;
@@ -1730,9 +1751,9 @@ export class WalletClientImpl implements WalletClient {
         );
         return true;
       } finally {
-        if (shouldClearPendingRedirectAuth) {
+        if (consumed) {
           try {
-            this.clearPendingOidcRedirectAuth();
+            this.clearConsumedOidcRedirectAuth(consumed);
           } catch {
             // The link result and primary failure take precedence over best-effort cleanup.
           }
@@ -2024,6 +2045,8 @@ export class WalletClientImpl implements WalletClient {
   /** Ends this client's session and pending sign-in in memory, leaving storage and the signer alone. */
   private resetSessionStateInMemory(): void {
     this.sessionRevision += 1;
+    this.sessionEnd.abort();
+    this.sessionEnd = new AbortController();
     this.activeWalletAccount = undefined;
     this.sessionExpiresAt = undefined;
     this.sessionAuth = undefined;
@@ -2065,6 +2088,14 @@ export class WalletClientImpl implements WalletClient {
 
   private clearPendingOidcRedirectAuth(): void {
     this.redirectAuthStorage?.delete(this.storageKeys.redirectAuth);
+  }
+
+  /** Removes the redirect a completion redeemed, unless a newer start has replaced it. */
+  private clearConsumedOidcRedirectAuth({ nonce }: PendingOidcRedirectAuth): void {
+    const storage = this.requireRedirectAuthStorage();
+    if (this.loadPendingOidcRedirectAuth(storage).nonce === nonce) {
+      this.clearPendingOidcRedirectAuth();
+    }
   }
 
   async signMessage(input: SignMessageParams): Promise<string> {
@@ -2572,7 +2603,10 @@ export class WalletClientImpl implements WalletClient {
    * Signs in with the guest key, which must be the signer in use. The key signs in again whenever
    * the credential ends, so a guest always gets the default lifetime.
    */
-  private async authenticateGuest(): Promise<{
+  private async authenticateGuest(
+    revision: number,
+    operation: WalletOperation
+  ): Promise<{
     response: CompleteAuthResponse;
     sent: CompleteAuthSent;
   }> {
@@ -2582,6 +2616,7 @@ export class WalletClientImpl implements WalletClient {
       authMode: GeneratedAuthMode.Device,
       metadata: {}
     });
+    this.requireCurrentSessionRevision(revision, operation);
     const sentAt = Date.now();
     const response = await this.authClient.completeAuth({
       identityType: IdentityType.Device,
@@ -2607,7 +2642,7 @@ export class WalletClientImpl implements WalletClient {
   ): Promise<string[]> {
     const revision = this.sessionRevision;
     const activeWalletId = this.walletId;
-    const { response, sent } = await this.authenticateGuest();
+    const { response, sent } = await this.authenticateGuest(revision, operation);
     this.requireCurrentSessionRevision(revision, operation);
     const bound: string[] = [];
     if (bindOwnedWallets) {
@@ -2639,6 +2674,7 @@ export class WalletClientImpl implements WalletClient {
       });
       this.requireCurrentSessionRevision(revision, operation);
     } while (walletId !== this.walletId);
+    this.requireStoredSession(metadata.signerCredentialId, operation);
     this.persistSession(wallet, metadata, operation, { reason: 'expiryUpdated' });
     return [...new Set([...bound, activeWalletId, walletId])];
   }
@@ -2666,6 +2702,11 @@ export class WalletClientImpl implements WalletClient {
           if (this.sessionAuth?.type !== 'guest') return true;
           // A key that is gone would sign in as a new guest, who cannot reach this wallet.
           if (!(await this.sessionSignerMatches())) return false;
+          // Signed out in another tab: follow that instead of signing in again.
+          if (!this.storage.get(this.storageKeys.session)) {
+            await this.reconcileOnceWithStoredSession();
+            return false;
+          }
           if (this.adoptRenewedGuestSession()) return true;
           await this.refreshGuestSession(WalletOperation.signInAsGuest, false);
           return true;
@@ -2864,6 +2905,7 @@ export class WalletClientImpl implements WalletClient {
     const revision = this.sessionRevision;
     const metadata = await this.sessionMetadataFromAuthResponse(response, sent, auth);
     this.requireCurrentSessionRevision(revision, operation);
+    this.requireStoredSession(metadata.signerCredentialId, operation);
     // Stored before the wallet is bound, so a page closed now does not restore a guest.
     this.persistSession(this.activeWalletAccount!, metadata, operation, null);
     this.unsettledGuestUpgrade = undefined;
@@ -3063,6 +3105,7 @@ export class WalletClientImpl implements WalletClient {
       normalizeCredentialId(current.signerCredentialId) ===
         normalizeCredentialId(metadata.signerCredentialId) &&
       current.signerKeyType === metadata.signerKeyType;
+    if (inActiveSession) this.requireStoredSession(metadata.signerCredentialId, operation);
     this.persistSession(wallet, isSameSession && current ? current : metadata, operation);
     this.activePendingWalletSelection = undefined;
     return { wallet: cloneWalletAccount(wallet) };
@@ -3077,8 +3120,6 @@ export class WalletClientImpl implements WalletClient {
     operation: WalletOperation,
     guard?: WalletAuthCommitGuard
   ): Promise<CompleteWalletAuthResult | PendingWalletSelection> {
-    this.activePendingWalletSelection = undefined;
-
     const metadata = await this.sessionMetadataFromAuthResponse(response, sent, auth);
     const wallets = await this.listAllWalletsFromAuthResponse(response);
     // CompleteAuth is the only place WaaS reports preallocated wallets; ListWallets omits them.
@@ -3088,6 +3129,7 @@ export class WalletClientImpl implements WalletClient {
     const requireCurrentAuth = () => guard?.validate();
 
     requireCurrentAuth();
+    this.activePendingWalletSelection = undefined;
 
     if (walletSelection === 'manual') {
       const selection = await this.createPendingWalletSelection(
@@ -3293,6 +3335,22 @@ export class WalletClientImpl implements WalletClient {
     if (change) this.publishSessionChange(change);
   }
 
+  /**
+   * A change to the active session never creates the stored record or overwrites another sign-in's:
+   * with its record gone or replaced, another tab ended this session, which this client now follows.
+   */
+  private requireStoredSession(signerCredentialId: string, operation?: WalletOperation): void {
+    const stored = this.loadStoredSessionRecord()?.record;
+    if (
+      stored &&
+      normalizeCredentialId(stored.signerCredentialId) === normalizeCredentialId(signerCredentialId)
+    ) {
+      return;
+    }
+    this.reconcileWithStoredSession();
+    throw new OMSWalletSessionError({ operation, message: 'Active wallet session changed' });
+  }
+
   private loadStoredSessionRecord(): LoadedSessionRecord | undefined {
     const serialized = this.storage.get(this.storageKeys.session);
     if (!serialized) return undefined;
@@ -3388,6 +3446,7 @@ export class WalletClientImpl implements WalletClient {
   private async activeWalletActivationContext(
     operation: WalletOperation
   ): Promise<ActiveWalletActivationContext> {
+    const revision = this.sessionRevision;
     await this.requireActiveSession(operation);
     const metadata = this.currentSessionMetadata();
     if (!metadata) {
@@ -3397,6 +3456,7 @@ export class WalletClientImpl implements WalletClient {
       });
     }
     return {
+      revision,
       walletId: this.walletId,
       metadata
     };
@@ -3466,6 +3526,10 @@ export class WalletClientImpl implements WalletClient {
     operation: WalletOperation
   ): Promise<void> {
     await this.requireSameActiveWalletSession(context.walletId, operation);
+    // A new sign-in of the same account has the same wallet.
+    if (this.sessionRevision !== context.revision) {
+      throw new OMSWalletSessionError({ operation, message: 'Active wallet session changed' });
+    }
   }
 
   /**
@@ -3602,6 +3666,7 @@ export class WalletClientImpl implements WalletClient {
     operation: WalletOperation,
     action: () => Promise<T>
   ): Promise<T> {
+    const revision = this.sessionRevision;
     if (selectionSession.inFlight) {
       throw new OMSWalletSelectionError({
         code: 'OMS_WALLET_SELECTION_IN_FLIGHT',
@@ -3623,7 +3688,7 @@ export class WalletClientImpl implements WalletClient {
     try {
       return await action();
     } catch (error) {
-      throw toOMSWalletError(error, operation);
+      throw this.walletError(error, operation, revision);
     } finally {
       selectionSession.inFlight = false;
     }
@@ -4827,21 +4892,18 @@ export class WalletClientImpl implements WalletClient {
    * Stores a refreshed expiry. Clients (tabs) signing with the same key share the stored record,
    * and another one may have activated another wallet in it since this client last wrote it (this
    * client follows that through `reconcileWithStoredSession`), so only its expiry changes. A record
-   * of another credential belongs to a newer session elsewhere and is left alone. Throws when
-   * storage fails.
+   * of another credential belongs to a newer session elsewhere, and a missing one was signed out
+   * there: neither is written. Throws when storage fails.
    */
   private persistRefreshedSessionExpiry(
     wallet: WalletAccount,
     refreshed: WalletSessionMetadata
   ): void {
     const stored = this.loadStoredSessionRecord()?.record;
-    if (!stored) {
-      this.persistSession(wallet, refreshed, undefined, { reason: 'expiryUpdated' });
-      return;
-    }
     if (
+      stored &&
       normalizeCredentialId(stored.signerCredentialId) ===
-      normalizeCredentialId(refreshed.signerCredentialId)
+        normalizeCredentialId(refreshed.signerCredentialId)
     ) {
       const record: StoredSessionRecord = { ...stored, expiresAt: refreshed.expiresAt };
       this.storage.set(this.storageKeys.session, JSON.stringify(record));
@@ -4989,6 +5051,18 @@ export class WalletClientImpl implements WalletClient {
     return lifetime;
   }
 
+  /**
+   * Ends the session and any pending sign-in for a new one. The new revision is read before the
+   * first await, so a sign-in or sign-out that starts meanwhile supersedes this one.
+   */
+  private async beginSignIn(operation: WalletOperation): Promise<number> {
+    const cleared = this.clearSession({ operation });
+    const revision = this.sessionRevision;
+    await cleared;
+    this.requireCurrentSessionRevision(revision, operation);
+    return revision;
+  }
+
   private requireCurrentSessionRevision(revision: number, operation: WalletOperation): void {
     if (this.sessionRevision !== revision) {
       throw new OMSWalletSessionError({
@@ -5009,6 +5083,33 @@ export class WalletClientImpl implements WalletClient {
   }
 
   /**
+   * `toOMSWalletError`, reporting a request that was not sent because its session ended as a session
+   * error. `revision` is the one the operation started in.
+   */
+  private walletError(
+    error: unknown,
+    operation: WalletOperation,
+    revision: number
+  ): OMSWalletError {
+    const cause = (error as { cause?: unknown } | undefined)?.cause;
+    if (!isWithdrawnRequest(error) && !isWithdrawnRequest(cause)) {
+      return toOMSWalletError(error, operation);
+    }
+    return this.expiredSessionRevision === revision
+      ? new OMSWalletSessionError({
+          code: 'OMS_SESSION_EXPIRED',
+          operation,
+          message: 'Wallet session expired',
+          cause: error
+        })
+      : new OMSWalletSessionError({
+          operation,
+          message: 'Active wallet session changed',
+          cause: error
+        });
+  }
+
+  /**
    * Maps an operation failure. When WaaS rejected a request signed with the active session's
    * credential as not found or expired, the session ends like a local expiry and the operation fails with
    * `OMS_SESSION_EXPIRED`. A rejected Execute is mapped the same way (it never ran); status-polling
@@ -5020,7 +5121,7 @@ export class WalletClientImpl implements WalletClient {
     revision: number,
     hadActiveSession: boolean
   ): Promise<OMSWalletError> {
-    const sdkError = toOMSWalletError(error, operation);
+    const sdkError = this.walletError(error, operation, revision);
     if (
       !hadActiveSession ||
       !isCredentialEndedError(sdkError) ||

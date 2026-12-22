@@ -7,6 +7,7 @@ import { WalletType } from '../src/types/waas';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import {
   MockSigner,
+  fakeJwt,
   testEnvironment,
   testStorageKeys,
   waasErrorResponse
@@ -85,6 +86,43 @@ describe('guest mode', () => {
     const second = await wallet.signInAsGuest();
     expect(second.wallet.id).toBe(first.wallet.id);
     expect(waas.requestsOf('CreateWallet')).toHaveLength(1);
+  });
+
+  it('lets only the later of two guest sign-ins started together create a wallet', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+
+    const [first, second] = await Promise.allSettled([
+      wallet.signInAsGuest(),
+      wallet.signInAsGuest()
+    ]);
+
+    expect(first).toMatchObject({ status: 'rejected', reason: { code: 'OMS_SESSION_MISSING' } });
+    expect(second.status).toBe('fulfilled');
+    expect(waas.requestsOf('CreateWallet')).toHaveLength(1);
+    expect(wallet.session?.auth.type).toBe('guest');
+  });
+
+  it('signs a sign-in started right after a guest sign-in with the main key only', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const { wallet, guest } = createWallet({ storage });
+    const google = 'https://accounts.google.com';
+
+    const [first, second] = await Promise.allSettled([
+      wallet.signInAsGuest(),
+      wallet.signInWithOidcIdToken({
+        idToken: fakeJwt({ iss: google, sub: 'google-sub-1', exp: 1_910_000_100 }),
+        issuer: google,
+        audience: 'google-client-id'
+      })
+    ]);
+
+    expect(first).toMatchObject({ status: 'rejected', reason: { code: 'OMS_SESSION_MISSING' } });
+    expect(second.status).toBe('fulfilled');
+    expect(signedWith(guest!)).toBe(0);
+    expect(waas.requestsOf('CreateWallet')).toHaveLength(1);
+    expect(JSON.parse(storage.get(testStorageKeys.session)!).signerSlot).toBeUndefined();
   });
 
   it('restores a stored guest session signing with the guest key', async () => {

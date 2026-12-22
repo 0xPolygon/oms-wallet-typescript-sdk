@@ -45,6 +45,40 @@ export class MockSigner implements CredentialSigner {
   }
 }
 
+/** A signer that signs with a new key after `clear`, as the default signer does. */
+export class RotatingSigner extends MockSigner {
+  private generation = 0;
+
+  async clear(): Promise<void> {
+    this.generation += 1;
+    this.setCredential('0x04' + String(this.generation).padStart(2, '0').repeat(64));
+  }
+}
+
+/**
+ * Holds the answer of the next request of `method` until `release`. Wraps the `fetch` stubbed when
+ * it is called, so call it after installing the fake.
+ */
+export function holdNext(method: string) {
+  const realFetch = fetch;
+  let held = false;
+  let release!: () => void;
+  let sent!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const requestSent = new Promise<void>((resolve) => (sent = resolve));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (held || !input.toString().endsWith(`/${method}`)) return realFetch(input, init);
+      held = true;
+      sent();
+      await gate;
+      return realFetch(input, init);
+    })
+  );
+  return { requestSent, release: () => release() };
+}
+
 export function testEnvironment(): OMSWalletEnvironment {
   return {
     walletApiUrl: 'https://wallet.example',

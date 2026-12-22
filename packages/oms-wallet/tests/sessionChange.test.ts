@@ -6,6 +6,8 @@ import { FakeWaas } from './fixtures/fakeWaas.js';
 import { testWalletAccount } from './fixtures/walletAccount.js';
 import {
   MockSigner,
+  fakeJwt,
+  holdNext,
   listenToSessionChanges,
   sessionChangeReasons,
   testEnvironment,
@@ -16,6 +18,7 @@ vi.mock('../src/attestation', async (importOriginal) =>
 );
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -368,6 +371,22 @@ describe('session changes from other tabs', () => {
     expect(sessionChangeReasons(onTabBChange)).toEqual(['signedIn', 'expiryUpdated']);
   });
 
+  it("still ends at the local expiry after following another tab's wallet switch", async () => {
+    vi.useFakeTimers();
+    const { browser, waas, tabA, tabB, onTabBChange } = twoTabs();
+    await tabA.startEmailAuth({ email, sessionLifetimeSeconds: 600 });
+    await tabA.completeEmailAuth({ code: waas.sentCodes.get(email)! });
+    browser.storageChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    await tabA.useWallet({ walletId: 'wallet-2' });
+    browser.storageChanged();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(600_000);
+
+    expect(sessionChangeReasons(onTabBChange)).toEqual(['signedIn', 'walletChanged', 'expired']);
+  });
+
   it('ignores a sign-in whose key this tab does not hold', async () => {
     const browser = stubBrowserEvents();
     const waas = installWaas();
@@ -421,6 +440,89 @@ describe('session changes from other tabs', () => {
 
     expect(tab.activeWallet?.address).toBe(secondAddress);
     expect(JSON.parse(storage.get(testStorageKeys.session)!).wallet.address).toBe(secondAddress);
+  });
+
+  describe('a sign-out another tab has made but this tab has not heard of yet', () => {
+    /** Tab A signed in as a guest, whose key outlives the sign-out tab B then makes. */
+    async function signedOutGuest() {
+      const waas = installWaas();
+      const storage = new MemoryStorageManager();
+      const signer = new MockSigner();
+      const guestSigner = new MockSigner(otherCredentialId);
+      const tab = () =>
+        new WalletClientImpl({
+          publishableKey: 'publishable-key',
+          projectId: 'project-id',
+          environment: testEnvironment(),
+          storage,
+          credentialSigner: signer,
+          guestCredentialSigner: guestSigner,
+          trustedPcr0s: null
+        });
+      const tabA = tab();
+      await tabA.signInAsGuest();
+      const onTabAChange = listenToSessionChanges(tabA);
+      const signOutInTabB = () => tab().signOut();
+      return { waas, storage, tabA, onTabAChange, signOutInTabB };
+    }
+
+    it('is not undone by an expiry read that finishes late', async () => {
+      const { waas, storage, tabA, signOutInTabB } = await signedOutGuest();
+      const read = holdNext('GetCredential');
+      waas.fail('ListWallets', 'Unauthorized');
+
+      // An unexplained 7207 makes the client read the credential.
+      await expect(tabA.listWallets()).rejects.toBeDefined();
+      await read.requestSent;
+      await signOutInTabB();
+      read.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(storage.get(testStorageKeys.session)).toBeNull();
+    });
+
+    it('is not undone by a wallet activation', async () => {
+      const { storage, tabA, onTabAChange, signOutInTabB } = await signedOutGuest();
+      await signOutInTabB();
+
+      await expect(tabA.createWallet()).rejects.toMatchObject({ code: 'OMS_SESSION_MISSING' });
+
+      expect(storage.get(testStorageKeys.session)).toBeNull();
+      await vi.waitFor(() => expect(sessionChangeReasons(onTabAChange)).toEqual(['signedOut']));
+    });
+
+    it('is not undone by a guest upgrade that finishes late', async () => {
+      const { storage, tabA, signOutInTabB } = await signedOutGuest();
+      const upgrade = holdNext('LinkAndSwitchAccount');
+      const google = 'https://accounts.google.com';
+
+      const link = tabA
+        .linkOidcIdToken({
+          idToken: fakeJwt({ iss: google, sub: 'google-sub-1', exp: 1_910_000_100 }),
+          issuer: google,
+          audience: 'google-client-id'
+        })
+        .catch((error: unknown) => error);
+      await upgrade.requestSent;
+      await signOutInTabB();
+      upgrade.release();
+
+      expect(await link).toMatchObject({ code: 'OMS_SESSION_MISSING' });
+      expect(storage.get(testStorageKeys.session)).toBeNull();
+    });
+
+    it('is not undone by the guest signing in again', async () => {
+      const { waas, storage, tabA, onTabAChange, signOutInTabB } = await signedOutGuest();
+      await signOutInTabB();
+      waas.expireCredential(otherCredentialId);
+
+      await expect(tabA.listWallets()).rejects.toMatchObject({ code: 'OMS_SESSION_EXPIRED' });
+
+      expect(storage.get(testStorageKeys.session)).toBeNull();
+      expect(waas.requestsOf('CompleteAuth')).toHaveLength(1);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(sessionChangeReasons(onTabAChange)).toEqual(['signedOut']);
+    });
   });
 
   it('follows a burst of storage events once, writing nothing', async () => {

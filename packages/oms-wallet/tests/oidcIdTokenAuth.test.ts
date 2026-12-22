@@ -136,6 +136,44 @@ describe('WalletClient OIDC ID-token auth', () => {
     expect(redirectAuthStorage.get(testStorageKeys.redirectAuth)).toBeNull();
   });
 
+  it('sends nothing for a sign-in that a sign-out follows at once', async () => {
+    const { waas, wallet, storage, identity } = setup();
+
+    const signIn = wallet.signInWithOidcIdToken({
+      idToken: fakeJwt({ ...identity, exp: 1_910_000_100 }),
+      issuer: google,
+      audience: 'google-client-id'
+    });
+    const signOut = wallet.signOut();
+
+    await expect(signIn).rejects.toMatchObject({ code: 'OMS_SESSION_MISSING' });
+    await signOut;
+    expect(waas.requests).toHaveLength(0);
+    expect(storage.get(testStorageKeys.session)).toBeNull();
+  });
+
+  it.each([
+    ['an ID token without exp', { iss: google, sub: 'google-sub-1' }, undefined],
+    ['an invalid lifetime', { iss: google, sub: 'google-sub-1', exp: 1_910_000_100 }, 0]
+  ])('keeps the current session when refusing %s', async (_, claims, sessionLifetimeSeconds) => {
+    const { wallet, identity } = setup();
+    const signIn = (idToken: string, lifetime?: number) =>
+      wallet.signInWithOidcIdToken({
+        idToken,
+        issuer: google,
+        audience: 'google-client-id',
+        ...(lifetime === undefined ? {} : { sessionLifetimeSeconds: lifetime })
+      });
+    await signIn(fakeJwt({ ...identity, exp: 1_910_000_100 }));
+    const session = wallet.session;
+
+    await expect(signIn(fakeJwt(claims), sessionLifetimeSeconds)).rejects.toMatchObject({
+      code: 'OMS_VALIDATION_ERROR'
+    });
+
+    expect(wallet.session).toBe(session);
+  });
+
   it('does not persist an ID-token auth result that resolves after sign-out', async () => {
     const { fetchMock, wallet, storage, identity } = setup();
     let release!: () => void;

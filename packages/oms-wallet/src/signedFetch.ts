@@ -37,6 +37,27 @@ const notResentOnPreconditionFailed: ReadonlySet<string> = new Set([
  */
 const REQUEST_TIMEOUT_MS = 30_000;
 
+/** `RequestInit` as the signing layers pass it to each other; neither added field is sent. */
+export interface SigningRequestInit extends RequestInit {
+  /** Aborts when the session the request was made for ends. */
+  sessionEnded?: AbortSignal;
+  /** The credential the request waited its turn for: it is signed with this one or not sent. */
+  queuedCredentialId?: string;
+}
+
+const WITHDRAWN_REQUEST_MESSAGE = 'The wallet session ended before the request was sent';
+
+/** Whether `error` says a request was not sent because its session or key was gone by its turn. */
+export function isWithdrawnRequest(error: unknown): boolean {
+  const { message, cause } = (error ?? {}) as { message?: unknown; cause?: unknown };
+  // The generated client wraps what `fetch` throws, keeping only its message.
+  return message === WITHDRAWN_REQUEST_MESSAGE || cause === `fetch(): ${WITHDRAWN_REQUEST_MESSAGE}`;
+}
+
+function requireOpenSession(sessionEnded: AbortSignal | undefined): void {
+  if (sessionEnded?.aborted) throw new Error(WITHDRAWN_REQUEST_MESSAGE);
+}
+
 /** Signals of requests that reached `fetch`: a request whose signal is not here was never sent. */
 const sentRequestSignals = new WeakSet<AbortSignal>();
 
@@ -49,12 +70,24 @@ async function buildWalletSignatureHeader(
   endpoint: string,
   signer: CredentialSigner,
   payload: string,
-  projectId: string
+  projectId: string,
+  { sessionEnded, queuedCredentialId }: SigningRequestInit
 ): Promise<string> {
+  requireOpenSession(sessionEnded);
+  // Asking a signer whose key is gone for its ID would create the next one.
+  if (queuedCredentialId !== undefined && signer.hasCredential && !(await signer.hasCredential())) {
+    throw new Error(WITHDRAWN_REQUEST_MESSAGE);
+  }
   const credentialId = await signer.credentialId();
+  if (queuedCredentialId !== undefined && credentialId.toLowerCase() !== queuedCredentialId) {
+    throw new Error(WITHDRAWN_REQUEST_MESSAGE);
+  }
+  requireOpenSession(sessionEnded);
   const nonce = await signer.nextNonce();
+  requireOpenSession(sessionEnded);
   const preimage = walletRequestPreimage(`/v1/Waas${endpoint}`, nonce, projectId, payload);
   const signature = await signer.sign(preimage);
+  requireOpenSession(sessionEnded);
   // Another tab can replace a shared key while concurrent requests are signed, so the signature may
   // come from a key the header's credential ID does not name. Such a request is never sent.
   if ((await signer.credentialId()) !== credentialId) {
@@ -96,7 +129,13 @@ export function createSignedFetch(
     const segments = new URL(url).pathname.split('/');
     const endpoint = '/' + segments[segments.length - 1];
 
-    const body = typeof init?.body === 'string' ? init.body : '';
+    const { sessionEnded, queuedCredentialId, ...request } = (init ?? {}) as SigningRequestInit;
+    const body = typeof request.body === 'string' ? request.body : '';
+    const sign = () =>
+      buildWalletSignatureHeader(endpoint, signer, body, projectId, {
+        sessionEnded,
+        queuedCredentialId
+      });
 
     const headers: Record<string, string> = {};
     if (init?.headers instanceof Headers) {
@@ -110,18 +149,17 @@ export function createSignedFetch(
     }
     headers['Api-Key'] = typeof publishableKey === 'function' ? publishableKey() : publishableKey;
 
+    let signatureHeader = await sign();
     for (let retry = 0; ; retry += 1) {
-      // Each attempt is signed again, so a resent request carries a fresh, higher nonce.
-      const signatureHeader = await buildWalletSignatureHeader(endpoint, signer, body, projectId);
       // A request that timed out while it was signed is never sent, however late the signer finishes.
-      if (init?.signal?.aborted) {
+      if (request.signal?.aborted) {
         throw new Error('WaaS request was aborted before it was sent', {
-          cause: init.signal.reason
+          cause: request.signal.reason
         });
       }
-      if (init?.signal) sentRequestSignals.add(init.signal);
+      if (request.signal) sentRequestSignals.add(request.signal);
       const response = await send(input, {
-        ...init,
+        ...request,
         headers: { ...headers, [WALLET_SIGNATURE_HEADER]: signatureHeader }
       });
       if (
@@ -133,8 +171,16 @@ export function createSignedFetch(
       }
       await untilAborted(
         new Promise<void>((resolve) => setTimeout(resolve, RESEND_BACKOFF_MS * 2 ** retry)),
-        init?.signal ?? undefined
+        request.signal ?? undefined
       );
+      try {
+        // Each attempt is signed again, so a resent request carries a fresh, higher nonce.
+        signatureHeader = await sign();
+      } catch (error) {
+        // The session or key is gone, so nothing is resent and WaaS's answer stands.
+        if (isWithdrawnRequest(error)) return response;
+        throw error;
+      }
     }
   };
 }
@@ -194,13 +240,16 @@ export function createDeadlineFetch(fetch: Fetch, service = 'WaaS'): Fetch {
  * interleave, so the signed fetch keeps resending rejected nonces.
  *
  * A request leaves the queue when it settles, or when its signal aborts before it was sent: it can
- * no longer reach WaaS then, even if its signer finishes later.
+ * no longer reach WaaS then, even if its signer finishes later. A request whose session ended or
+ * whose key was replaced while it waited is not sent.
  */
 export function createSerialFetch(fetch: Fetch, signer: CredentialSigner): Fetch {
   const queues = signedRequestQueues();
   return async (input: RequestInfo, init?: RequestInit): Promise<Response> => {
     const signal = init?.signal ?? undefined;
+    requireOpenSession((init as SigningRequestInit | undefined)?.sessionEnded);
     const credentialId = (await untilAborted(signer.credentialId(), signal)).toLowerCase();
+    const queued: SigningRequestInit = { ...init, queuedCredentialId: credentialId };
     const previous = queues.get(credentialId) ?? Promise.resolve();
     let releaseTurn!: () => void;
     const turn = new Promise<void>((resolve) => (releaseTurn = resolve));
@@ -225,7 +274,7 @@ export function createSerialFetch(fetch: Fetch, signer: CredentialSigner): Fetch
     signal?.addEventListener('abort', releaseIfNotSent, { once: true });
     const lockName = `oms-wallet-signed-requests:${credentialId}`;
     try {
-      return await withWebLock(lockName, signal, () => fetch(input, init));
+      return await withWebLock(lockName, signal, () => fetch(input, queued));
     } finally {
       signal?.removeEventListener('abort', releaseIfNotSent);
       release();

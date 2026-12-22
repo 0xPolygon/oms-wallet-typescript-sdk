@@ -10,6 +10,9 @@ import { testWalletAccount } from './fixtures/walletAccount.js';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import {
   MockSigner as FixtureMockSigner,
+  RotatingSigner,
+  fakeJwt,
+  holdNext,
   listenToSessionChanges,
   sessionChangeReasons,
   testEnvironment,
@@ -128,7 +131,7 @@ function createClient(
   options: {
     storage?: MemoryStorageManager;
     redirectAuthStorage?: MemoryStorageManager;
-    signer?: MockSigner;
+    signer?: FixtureMockSigner;
     trustedPcr0s?: string[] | null;
   } = {}
 ) {
@@ -521,6 +524,68 @@ describe('WalletClient session storage', () => {
     expect(waas.requestsOf('CreateWallet')[0].body).toMatchObject({
       networkFamily: 'evm',
       reference: 'fresh'
+    });
+  });
+
+  it('keeps a newer sign-in when a wallet switch of the earlier one finishes late', async () => {
+    const waas = installWaas();
+    addEmailWallet(waas, 'user@example.com', 'wallet-1');
+    addEmailWallet(waas, 'user@example.com', 'wallet-2');
+    const storage = new MemoryStorageManager();
+    const wallet = createClient({ storage, signer: new RotatingSigner() });
+    await signIn(wallet, waas);
+    const useWallet = holdNext('UseWallet');
+
+    const late = wallet.useWallet({ walletId: 'wallet-2' }).catch((error: unknown) => error);
+    await useWallet.requestSent;
+    await wallet.signOut();
+    await signIn(wallet, waas);
+    const record = storedSession(storage);
+    useWallet.release();
+
+    expect(await late).toMatchObject({
+      code: 'OMS_SESSION_MISSING',
+      operation: 'wallet.useWallet'
+    });
+    expect(storedSession(storage)).toEqual(record);
+    expect(wallet.activeWallet?.id).toBe('wallet-1');
+  });
+
+  it('keeps the newest email attempt when an earlier start is answered late', async () => {
+    const waas = installWaas();
+    const wallet = createClient({ signer: new RotatingSigner() });
+    const commit = holdNext('CommitVerifier');
+
+    const older = wallet
+      .startEmailAuth({ email: 'older@example.com' })
+      .catch((error: unknown) => error);
+    await commit.requestSent;
+    await wallet.startEmailAuth({ email: 'newer@example.com' });
+    commit.release();
+
+    expect(await older).toMatchObject({
+      code: 'OMS_SESSION_MISSING',
+      operation: 'wallet.startEmailAuth'
+    });
+    await wallet.completeEmailAuth({ code: waas.sentCodes.get('newer@example.com')! });
+    expect(wallet.session?.auth.email).toBe('newer@example.com');
+  });
+
+  it('forgets an email start that a sign-out overtakes', async () => {
+    installWaas();
+    const wallet = createClient({ signer: new RotatingSigner() });
+    const commit = holdNext('CommitVerifier');
+
+    const start = wallet
+      .startEmailAuth({ email: 'user@example.com' })
+      .catch((error: unknown) => error);
+    await commit.requestSent;
+    await wallet.signOut();
+    commit.release();
+
+    expect(await start).toMatchObject({ code: 'OMS_SESSION_MISSING' });
+    await expect(wallet.completeEmailAuth({ code: '000000' })).rejects.toMatchObject({
+      message: 'No email sign-in in progress. Call startEmailAuth first.'
     });
   });
 
@@ -949,6 +1014,30 @@ describe('PendingWalletSelection', () => {
 
     await expect(staleCreate).rejects.toMatchObject({ code: 'OMS_WALLET_SELECTION_STALE' });
     expect(wallet.activeWallet?.address).toBe(ADDRESS_2);
+  });
+
+  it('stays usable when a sign-in it replaced finishes late', async () => {
+    const waas = installWaas();
+    addEmailWallet(waas, 'user@example.com', 'wallet-1');
+    const wallet = createClient({ signer: new RotatingSigner() });
+    const completeAuth = holdNext('CompleteAuth');
+    const issuer = 'https://accounts.google.com';
+
+    const older = wallet
+      .signInWithOidcIdToken({
+        idToken: fakeJwt({ iss: issuer, sub: 'google-sub-1', exp: 1_910_000_100 }),
+        issuer,
+        audience: 'google-client-id'
+      })
+      .catch((error: unknown) => error);
+    await completeAuth.requestSent;
+    const selection = await signIn(wallet, waas, { walletSelection: 'manual' });
+    completeAuth.release();
+
+    expect(await older).toMatchObject({ code: 'OMS_SESSION_MISSING' });
+    await expect(selection.selectWallet({ walletId: 'wallet-1' })).resolves.toMatchObject({
+      wallet: { id: 'wallet-1' }
+    });
   });
 
   it('refuses the public activation methods while a manual selection is pending', async () => {

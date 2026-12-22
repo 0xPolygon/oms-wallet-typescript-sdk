@@ -8,6 +8,7 @@ import { createSerialFetch, createSignedFetch } from '../src/signedFetch';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import {
   MockSigner,
+  RotatingSigner,
   createWalletWithSession,
   jsonResponse,
   requestCount,
@@ -197,6 +198,81 @@ describe('wallet request ordering', () => {
 
     expect(stats.maxInFlight).toBe(1);
     expect(stats.rejected).toBe(0);
+  });
+
+  /**
+   * A signed-in wallet with one `SignMessage` unanswered and a second one waiting behind it for the
+   * same key. `answer` answers the first.
+   */
+  async function oneWaiting() {
+    let answer: ((response: Response) => void) | undefined;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      if (!input.toString().endsWith('/SignMessage')) return waasErrorResponse('WebrpcBadRoute');
+      if (answer) return jsonResponse({ signature: '0xlater' });
+      return new Promise<Response>((resolve) => (answer = resolve));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const signer = new RotatingSigner();
+    const wallet = createWalletWithSession(walletAddress, undefined, { signer });
+    const signMessage = () =>
+      wallet
+        .signMessage({ network: Networks.polygon, message: 'hello' })
+        .catch((error: unknown) => error);
+
+    const first = signMessage();
+    await vi.waitFor(() => expect(requestCount(fetchMock, '/SignMessage')).toBe(1));
+    const second = signMessage();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return {
+      fetchMock,
+      signer,
+      wallet,
+      first,
+      second,
+      answer: (response: Response) => answer!(response)
+    };
+  }
+
+  it('sends nothing for a request still waiting when its session ends', async () => {
+    const { fetchMock, signer, wallet, first, second, answer } = await oneWaiting();
+
+    await wallet.signOut();
+    answer(jsonResponse({ signature: '0xfirst' }));
+
+    expect(await second).toMatchObject({
+      name: 'OMSWalletSessionError',
+      code: 'OMS_SESSION_MISSING',
+      operation: 'wallet.signMessage'
+    });
+    // The request already sent keeps its answer.
+    expect(await first).toBe('0xfirst');
+    expect(requestCount(fetchMock, '/SignMessage')).toBe(1);
+    expect(signer.preimages).toHaveLength(1);
+  });
+
+  it('does not sign a waiting request with a key that replaced the one it waits for', async () => {
+    const { fetchMock, signer, first, second, answer } = await oneWaiting();
+
+    // Another tab signed in again: the shared key changed, and this client has not heard yet.
+    await signer.clear();
+    answer(jsonResponse({ signature: '0xfirst' }));
+    await first;
+
+    expect(await second).toMatchObject({ code: 'OMS_SESSION_MISSING' });
+    expect(requestCount(fetchMock, '/SignMessage')).toBe(1);
+    expect(signer.preimages).toHaveLength(1);
+  });
+
+  it('does not resend a rejected request after its session ended', async () => {
+    const { fetchMock, signer, wallet, first, second, answer } = await oneWaiting();
+
+    await wallet.signOut();
+    answer(waasErrorResponse('PreconditionFailed'));
+
+    expect(await first).toMatchObject({ status: 412, upstreamError: { code: '7206' } });
+    await second;
+    expect(requestCount(fetchMock, '/SignMessage')).toBe(1);
+    expect(signer.preimages).toHaveLength(1);
   });
 
   it('does not hold a request signed with a new credential behind one of the old credential', async () => {
