@@ -11,9 +11,9 @@ import {
   unreadableResponseMessage,
   withKeyHint
 } from '../errors.js';
-import { HttpClient } from '../httpClient.js';
 import { SolanaNetworks, TronNetworks } from '../networks.js';
 import { IndexerOperation } from '../operations.js';
+import { createDeadlineFetch } from '../signedFetch.js';
 import { requireEvmWalletAddress, requireNetworkId } from '../utils/requireInput.js';
 
 const IndexerWebrpcHeaderValue = 'webrpc@v0.31.2;gen-typescript@v0.23.1;sequence-indexer@v0.4.0';
@@ -359,19 +359,9 @@ interface GetTokenBalancesDetailsResponse {
   balances?: GatewayChainGroup[];
 }
 
-interface GetSolanaTokenBalancesDetailsRequest {
-  networks: SolanaNetwork[];
-  filter: {
-    accountAddresses: string[];
-    omitNativeBalances?: boolean;
-    contractWhitelist?: string[];
-    contractBlacklist?: string[];
-  };
-  omitMetadata: boolean;
-}
-
-interface GetTronTokenBalancesDetailsRequest {
-  networks: TronNetwork[];
+// Request of the Solana and Tron indexer gateways.
+interface GetNetworkBalancesRequest<Network> {
+  networks: Network[];
   filter: {
     accountAddresses: string[];
     omitNativeBalances?: boolean;
@@ -434,12 +424,11 @@ export interface IndexerClient {
 export class IndexerClientImpl implements IndexerClient {
   private publishableKey: string;
   private readonly environment: IndexerClientEnvironment;
-  private readonly client: HttpClient;
+  private readonly client = createDeadlineFetch((input, init) => fetch(input, init), 'Indexer');
 
   constructor(params: { publishableKey: string; environment: IndexerClientEnvironment }) {
     this.publishableKey = params.publishableKey;
     this.environment = params.environment;
-    this.client = new HttpClient();
   }
 
   /** Sends later requests with `publishableKey`, a rotated key of the same project. */
@@ -495,7 +484,7 @@ export class IndexerClientImpl implements IndexerClient {
   }
 
   async getSolanaBalances(params: GetSolanaBalancesParams): Promise<SolanaBalancesResult> {
-    const request: GetSolanaTokenBalancesDetailsRequest = {
+    const request: GetNetworkBalancesRequest<SolanaNetwork> = {
       networks: params.networks ?? [SolanaNetworks.mainnet, SolanaNetworks.devnet],
       filter: {
         accountAddresses: [params.walletAddress],
@@ -526,7 +515,7 @@ export class IndexerClientImpl implements IndexerClient {
   }
 
   async getTronBalances(params: GetTronBalancesParams): Promise<TronBalancesResult> {
-    const request: GetTronTokenBalancesDetailsRequest = {
+    const request: GetNetworkBalancesRequest<TronNetwork> = {
       networks: params.networks ?? [TronNetworks.mainnet, TronNetworks.nile],
       filter: {
         accountAddresses: [params.walletAddress],
@@ -596,11 +585,16 @@ export class IndexerClientImpl implements IndexerClient {
 
   private async postJson<T>(
     operation: IndexerOperation,
-    args: Parameters<HttpClient['postJson']>[0]
+    args: { baseUrl: string; path: string; body: string; headers: Record<string, string> }
   ): Promise<{ statusCode: number; payload: T }> {
-    let response;
+    let response: { statusCode: number; body: string };
     try {
-      response = await this.client.postJson(args);
+      const answer = await this.client(`${args.baseUrl.replace(/\/+$/, '')}${args.path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...args.headers },
+        body: args.body
+      });
+      response = { statusCode: answer.status, body: await answer.text() };
     } catch (error) {
       throw new OMSWalletRequestError({
         operation,
