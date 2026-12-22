@@ -10,6 +10,22 @@ export default defineConfig({
     conditions: ['@polygonlabs/source', ...defaultClientConditions],
     alias: reactAliasesForExample(import.meta.url)
   },
+  server: {
+    fs: {
+      // The example root holds secrets and the server's and Wrangler's data. Setting `deny`
+      // replaces Vite's defaults, which are the first four entries.
+      deny: [
+        '.env',
+        '.env.*',
+        '*.{crt,pem}',
+        '**/.git/**',
+        '.dev.vars',
+        '**/.data/**',
+        'secrets.json',
+        '**/.wrangler/**'
+      ]
+    }
+  },
   // Two pages: the demo, and the SDK overview at /overview/.
   build: {
     rollupOptions: {
