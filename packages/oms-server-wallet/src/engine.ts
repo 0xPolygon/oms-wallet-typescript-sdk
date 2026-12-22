@@ -70,8 +70,8 @@ export class WalletEngine {
             await this.core.writeOperation(op);
         }
       },
-      resolveEvmReconciliationLocked: (id, txnId) =>
-        this.evm.resolveEvmReconciliationInternal(id, txnId, { allowInternal: true }),
+      resolveEvmReconciliationLocked: async (id, txnId) =>
+        this.evm.operations.resolveLocked(await this.evm.operations.read(id), txnId),
       readEvmOperationsLocked: async (ids) => {
         const out: StoredEvmOperation[] = [];
         for (const id of new Set(ids)) {
@@ -94,12 +94,12 @@ export class WalletEngine {
       },
       refreshEvmOperationLocked: async (id) => {
         const op = await this.core.readEvmOperation(id);
-        return op ? this.evm.refreshEvm(op) : null;
+        return op ? this.evm.operations.settle(op) : null;
       },
       prepareEvmTransferLocked: (id, transfer, options) =>
         this.evm.prepareEvmTransferInternal(id, transfer, 'immediate', options),
       executeEvmOperationLocked: (id, kinds, options) =>
-        this.evm.executeEvmInternal(id, kinds, options),
+        this.evm.operations.executeLocked(id, kinds, options),
       mirroredLocked: (observe, task) => this.core.mirrored(observe, task),
       prepareDeploymentLocked: (id, chainId) =>
         this.evm.prepareInternalEvm(id, chainId, 'deployment'),

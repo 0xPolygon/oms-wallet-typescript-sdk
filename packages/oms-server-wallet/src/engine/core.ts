@@ -54,7 +54,6 @@ import {
   isInternalEvmOperation,
   okSchema,
   credentialRejectedCodes,
-  isTransientFailure,
   OPEN_STATUSES,
   validateIdempotencyKey
 } from './inputs.js';
@@ -947,34 +946,6 @@ export class EngineCore {
       return await task();
     } finally {
       this.observer = undefined;
-    }
-  }
-
-  /**
-   * Run the request that completes a `preparing` operation. A transient failure leaves it
-   * `preparing`, holding nothing of the request, so repeating the key runs it again; any other
-   * failure is final. Either outcome is written before the error reaches the caller.
-   */
-  async attempt(op: StoredOperationRecord, request: () => Promise<void>): Promise<void> {
-    try {
-      await request();
-    } catch (error) {
-      op.signature = undefined;
-      op.verified = undefined;
-      if (isTransientFailure(error)) {
-        op.status = 'preparing';
-        op.quote = undefined;
-        op.reviewId = undefined;
-        if ('family' in op) {
-          op.fee = undefined;
-          op.feeIndex = undefined;
-        }
-      } else {
-        op.status = 'failed';
-        op.error = (error as WalletError).code;
-      }
-      await this.writeOperation(op);
-      throw error;
     }
   }
 

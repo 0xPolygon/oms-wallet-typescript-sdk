@@ -39,6 +39,8 @@ export interface Family<Op extends StoredOperationRecord, View extends WalletOpe
   project(op: Op): View;
   /** The family's part of what a `reviewId` commits to. */
   reviewed(op: Op, wallet: RemoteWallet): Record<string, unknown>;
+  /** Refuses a quoted operation that may not be sent, before anything is journaled. */
+  beforeExecute?(op: Op, skipGate?: boolean): Promise<void>;
 }
 
 /** The lifecycle of one family's stored operations. */
@@ -56,7 +58,8 @@ export class Operations<Op extends StoredOperationRecord, View extends WalletOpe
     return this.owns(op) && !this.family.hidden?.(op);
   }
 
-  private async read(id: string): Promise<Op | null> {
+  /** The family's record, hidden from its public API or not. */
+  async read(id: string): Promise<Op | null> {
     const op = await this.core.readOperation(id);
     return op && this.owns(op) ? op : null;
   }
@@ -100,7 +103,8 @@ export class Operations<Op extends StoredOperationRecord, View extends WalletOpe
     );
   }
 
-  private async resolveLocked(op: Op | null, txnId: string): Promise<Op> {
+  /** Settle an operation the operator has confirmed was never broadcast. */
+  async resolveLocked(op: Op | null, txnId: string): Promise<Op> {
     if (!op) throw new WalletError('NOT_FOUND', 'Operation not found.', 404);
     const state = await this.core.load();
     await resolveNotBroadcast(
@@ -160,11 +164,12 @@ export class Operations<Op extends StoredOperationRecord, View extends WalletOpe
   async executeLocked(
     id: string,
     kinds: readonly StoredOperationRecord['kind'][],
-    options: { reviewId?: string; onPrepared?: PreparedHook } = {}
+    options: { reviewId?: string; onPrepared?: PreparedHook; skipGate?: boolean } = {}
   ): Promise<Op> {
     const op = this.core.executable(await this.read(id), kinds);
     if (options.reviewId !== undefined) assertReviewId(op, options.reviewId);
     if (op.status !== 'quoted' || !op.quote) return this.settle(op);
+    await this.family.beforeExecute?.(op, options.skipGate);
     const state = await this.core.load();
     const onPrepared = options.onPrepared;
     await this.core.submit(

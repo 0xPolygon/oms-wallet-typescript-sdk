@@ -523,31 +523,32 @@ function buildWalletFacade(params: {
     >(
       input: EvmCallInput<abi, functionName>
     ) => engine.evm.prepareEvmCall(input),
-    execute: (input: ExecuteInput) => engine.evm.executeEvm(input?.idempotencyKey, input?.reviewId),
+    execute: (input: ExecuteInput) =>
+      engine.evm.operations.execute(input?.idempotencyKey, input?.reviewId),
     signMessage: (input: EvmSignMessageInput) =>
       engine.evm.signEvmMessage(input?.idempotencyKey, input?.chainId, input?.message),
-    getOperation: (id: string) => engine.evm.getEvmOperationLocal(id),
-    refreshOperation: (id: string) => engine.evm.refreshEvmOperation(id),
+    getOperation: (id: string) => engine.evm.operations.get(id),
+    refreshOperation: (id: string) => engine.evm.operations.refresh(id),
     waitForOperation: (id: string, options: WaitForOperationOptions) =>
       waitFor<EvmOperation>(
         id,
-        (opId) => engine.evm.getEvmOperationLocal(opId),
-        (opId, skip) => engine.evm.refreshEvmOperation(opId, skip),
+        (opId) => engine.evm.operations.get(opId),
+        (opId, skip) => engine.evm.operations.refresh(opId, skip),
         options,
         clock
       ),
     resolveReconciliation: (input: ResolveReconciliationInput) =>
-      engine.evm.resolveEvmReconciliation(input),
-    listOperations: (options?: ListOperationsOptions) => engine.evm.listEvmOperations(options),
-    getTransactionStatus: (txnId: string) => engine.evm.getTransactionStatus(txnId),
+      engine.evm.operations.resolve(input),
+    listOperations: (options?: ListOperationsOptions) => engine.evm.operations.list(options),
+    getTransactionStatus: (txnId: string) => engine.evm.operations.transactionStatus(txnId),
     waitForTransaction: (transaction: TransactionRef, options: WaitForOperationOptions) =>
       waitForTxn(
         transaction,
-        (txnId, skip) => engine.evm.getTransactionStatus(txnId, skip),
+        (txnId, skip) => engine.evm.operations.transactionStatus(txnId, skip),
         options,
         clock
       ),
-    cancel: (input: CancelInput) => engine.evm.cancelEvm(input?.idempotencyKey)
+    cancel: (input: CancelInput) => engine.evm.operations.cancel(input?.idempotencyKey)
   };
   const evmImmediate: EvmImmediateFacet = {
     sendTransfer: async (input: EvmTransferInput & SendHooks<EvmOperation>) =>
