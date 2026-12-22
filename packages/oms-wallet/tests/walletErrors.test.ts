@@ -4,7 +4,7 @@ import { WalletClientImpl } from '../src/clients/walletClient';
 import { MemoryStorageManager } from '../src/storageManager';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import { MockSigner, jsonResponse, testEnvironment } from './fixtures/helpers.js';
-vi.mock('../src/attestation', async (importOriginal) =>
+vi.mock('../src/attestedFetch', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
 vi.mock('../src/internal/protocol/attestation', async (importOriginal) => ({

@@ -12,7 +12,7 @@ import {
   testStorageKeys,
   waasErrorResponse
 } from './fixtures/helpers.js';
-vi.mock('../src/attestation', async (importOriginal) =>
+vi.mock('../src/attestedFetch', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
 

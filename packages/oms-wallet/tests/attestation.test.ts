@@ -6,7 +6,7 @@ import {
   normalizeTrustedPcr0s,
   verifyAttestationDocument
 } from '../src/internal/protocol/attestation';
-import { parsePublishableKey } from '../src/publishableKey';
+import { parsePublishableKey } from '../src/environment';
 
 // Runs the protocol copy against this package's own @peculiar/x509 and cbor-x, which the protocol
 // package's tests do not use.

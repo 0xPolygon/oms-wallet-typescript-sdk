@@ -4,7 +4,7 @@ import { WalletClientImpl } from '../src/clients/walletClient';
 import { Networks } from '../src/networks';
 import { OMSWallet } from '../src/omsWallet';
 import { MemoryStorageManager } from '../src/storageManager';
-import { sessionStorageKeys } from '../src/utils/constants';
+import { sessionStorageKeys } from '../src/utils/storageKeys';
 import { WalletType } from '../src/types/waas';
 import { testWalletAccount } from './fixtures/walletAccount.js';
 import { FakeWaas } from './fixtures/fakeWaas.js';
@@ -22,7 +22,7 @@ import {
   waasErrorResponse,
   testStorageKeys
 } from './fixtures/helpers.js';
-vi.mock('../src/attestation', async (importOriginal) =>
+vi.mock('../src/attestedFetch', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
 vi.mock('../src/internal/protocol/attestation', async (importOriginal) => ({

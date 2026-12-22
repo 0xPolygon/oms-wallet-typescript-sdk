@@ -7,7 +7,7 @@ import {
 } from '../src/credentialSigner';
 import { Networks } from '../src/networks';
 import { MemoryStorageManager } from '../src/storageManager';
-import { sessionStorageKeys } from '../src/utils/constants';
+import { sessionStorageKeys } from '../src/utils/storageKeys';
 import { testWalletAccount } from './fixtures/walletAccount.js';
 import {
   jsonResponse,

@@ -8,8 +8,8 @@ import { OMSWalletValidationError } from '../errors.js';
 import { WalletOperation } from '../operations.js';
 import { isReservedMessage, RESERVED_MESSAGE_PREFIX } from '../reservedMessages.js';
 import { WalletType } from '../types/waas.js';
-import { typedDataJson } from '../utils/jsonBigInts.js';
 import { requireEvmWalletAddress, requireNetworkId } from '../utils/requireInput.js';
+import { typedDataJson } from '../utils/typedDataJson.js';
 import { toGeneratedNetworkFamily } from '../utils/waasTypes.js';
 
 /** What a signature verification asks about. Only Ethereum takes a network. */

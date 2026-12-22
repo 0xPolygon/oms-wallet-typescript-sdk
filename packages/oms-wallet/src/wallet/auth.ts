@@ -24,8 +24,8 @@ import { OMSWalletSessionError, toOMSWalletError } from '../errors.js';
 import { AuthPurpose as GeneratedAuthPurpose } from '../generated/waas.gen.js';
 import { WalletOperation } from '../operations.js';
 import { WalletType } from '../types/waas.js';
+import { hashEmailAuthAnswer } from '../utils/emailAuthAnswer.js';
 import { oidcIdTokenExpiresAtEpochSeconds, oidcIdTokenHandleHash } from '../utils/oidcIdToken.js';
-import { hashEmailAuthAnswer } from '../utils/requestUtils.js';
 import { fromGeneratedAccessGrant, fromGeneratedWallet } from '../utils/walletResponse.js';
 import {
   commit,

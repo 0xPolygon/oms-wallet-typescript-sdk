@@ -5,10 +5,10 @@ import type { SignMessageParams, WalletClient } from './wallet.js';
 
 import { IndexerClientImpl } from './clients/indexerClient.js';
 import { WalletClientImpl } from './clients/walletClient.js';
+import { parsePublishableKey } from './environment.js';
 import { OMSWalletValidationError } from './errors.js';
-import { parsePublishableKey } from './publishableKey.js';
 import { LocalStorageManager, createDefaultStorage } from './storageManager.js';
-import { sessionStorageKeys } from './utils/constants.js';
+import { sessionStorageKeys } from './utils/storageKeys.js';
 
 /**
  * What must accept the measurement (PCR0) of the enclave that answers sign-in and wallet import:

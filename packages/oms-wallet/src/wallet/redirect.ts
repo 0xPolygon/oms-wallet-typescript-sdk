@@ -1,5 +1,5 @@
+import type { OMSWalletEnvironment } from '../environment.js';
 import type { OidcProviderConfig, ResolvedOidcProviderConfig } from '../oidc.js';
-import type { OMSWalletEnvironment } from '../publishableKey.js';
 import type {
   CompleteOidcRedirectLinkParams,
   StartOidcRedirectLinkParams

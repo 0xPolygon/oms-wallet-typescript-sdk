@@ -6,7 +6,7 @@ import { MemoryStorageManager } from '../src/storageManager';
 import { decodeOidcState } from '../src/utils/oidcRedirect';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import { MockSigner, jsonResponse, testEnvironment } from './fixtures/helpers.js';
-vi.mock('../src/attestation', async (importOriginal) =>
+vi.mock('../src/attestedFetch', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
 

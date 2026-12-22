@@ -6,7 +6,7 @@ import { OMSWallet } from '../src/omsWallet';
 import { MemoryStorageManager } from '../src/storageManager';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import { MockSigner } from './fixtures/helpers.js';
-vi.mock('../src/attestation', async (importOriginal) =>
+vi.mock('../src/attestedFetch', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
 

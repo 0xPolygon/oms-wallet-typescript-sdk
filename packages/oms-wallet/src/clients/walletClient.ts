@@ -1,8 +1,8 @@
 import type { ContractFunctionName, Abi } from 'viem';
 
 import type { CredentialSigner } from '../credentialSigner.js';
+import type { OMSWalletEnvironment } from '../environment.js';
 import type { Network } from '../networks.js';
-import type { OMSWalletEnvironment } from '../publishableKey.js';
 import type { StorageManager } from '../storageManager.js';
 import type {
   AccessGrant,
@@ -76,7 +76,7 @@ import { WebCryptoP256CredentialSigner } from '../credentialSigner.js';
 import { WalletOperation } from '../operations.js';
 import { createDefaultStorage } from '../storageManager.js';
 import { WalletType } from '../types/waas.js';
-import { sessionStorageKeys } from '../utils/constants.js';
+import { sessionStorageKeys } from '../utils/storageKeys.js';
 import { Access } from '../wallet/access.js';
 import { WaasApi } from '../wallet/api.js';
 import { Auth } from '../wallet/auth.js';

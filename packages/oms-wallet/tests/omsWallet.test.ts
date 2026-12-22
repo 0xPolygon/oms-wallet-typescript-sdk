@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Networks, OMSWallet, SolanaNetworks, TronNetworks } from '../src';
-import { parsePublishableKey } from '../src/publishableKey';
+import { parsePublishableKey } from '../src/environment';
 import { MemoryStorageManager } from '../src/storageManager';
 import { jsonResponse } from './fixtures/helpers.js';
 

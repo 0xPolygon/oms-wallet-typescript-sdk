@@ -17,7 +17,7 @@ import {
 import { FakeWaas, type FakeWaasRequest } from './fixtures/fakeWaas.js';
 import { testWalletAccount } from './fixtures/walletAccount.js';
 import { xWingVectors } from './fixtures/xWingVectors.js';
-vi.mock('../src/attestation', async (importOriginal) =>
+vi.mock('../src/attestedFetch', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
 vi.mock('../src/internal/protocol/attestation', async (importOriginal) => ({

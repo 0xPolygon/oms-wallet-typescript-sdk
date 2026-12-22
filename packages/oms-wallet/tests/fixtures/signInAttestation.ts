@@ -1,7 +1,7 @@
-import type * as Attestation from '../../src/attestation';
+import type * as Attestation from '../../src/attestedFetch';
 
 /**
- * `vi.mock('../src/attestation', ...)` factory for tests whose fake WaaS sends no attestation
+ * `vi.mock('../src/attestedFetch', ...)` factory for tests whose fake WaaS sends no attestation
  * documents: sign-in requests skip verification, every other attested request keeps it. `signInAttestation.test.ts` covers sign-in verification itself.
  */
 export async function withoutSignInAttestation(

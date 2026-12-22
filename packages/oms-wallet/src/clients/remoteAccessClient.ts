@@ -17,10 +17,10 @@ import type {
 } from '../types/remoteAccess.js';
 import type { TransactionStatusResponse } from '../types/waas.js';
 
+import { parsePublishableKey } from '../environment.js';
 import { toOMSWalletError } from '../errors.js';
 import { Waas } from '../generated/waas.gen.js';
 import { RemoteAccessOperation } from '../operations.js';
-import { parsePublishableKey } from '../publishableKey.js';
 import { createDeadlineFetch, createSerialFetch, createSignedFetch } from '../signedFetch.js';
 import { TransactionMode } from '../types/waas.js';
 import {
@@ -30,8 +30,8 @@ import {
 } from '../utils/accessGrant.js';
 import { requireAddressChecksum } from '../utils/evmAddress.js';
 import { executeWithResends } from '../utils/executeResend.js';
-import { typedDataJson } from '../utils/jsonBigInts.js';
 import { requireNetworkId, requireWeiValue } from '../utils/requireInput.js';
+import { typedDataJson } from '../utils/typedDataJson.js';
 import {
   fromGeneratedFeeOption,
   fromGeneratedTransactionStatus,

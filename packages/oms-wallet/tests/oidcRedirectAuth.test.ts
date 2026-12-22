@@ -11,7 +11,7 @@ import {
   encodeOidcState,
   redirectUriFromCurrentUrl
 } from '../src/utils/oidcRedirect';
-import { sessionStorageKeys } from '../src/utils/constants';
+import { sessionStorageKeys } from '../src/utils/storageKeys';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import {
   MockSigner,
@@ -23,7 +23,7 @@ import {
   testEnvironment,
   testStorageKeys
 } from './fixtures/helpers.js';
-vi.mock('../src/attestation', async (importOriginal) =>
+vi.mock('../src/attestedFetch', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
 

@@ -2,10 +2,10 @@ import { vi } from 'vitest';
 
 import { WalletClientImpl } from '../../src/clients/walletClient';
 import type { CredentialSigner } from '../../src/credentialSigner';
-import { type OMSWalletEnvironment, parsePublishableKey } from '../../src/publishableKey';
+import { type OMSWalletEnvironment, parsePublishableKey } from '../../src/environment';
 import { MemoryStorageManager, type StorageManager } from '../../src/storageManager';
 import { testWalletAccount } from './walletAccount.js';
-import { sessionStorageKeys } from '../../src/utils/constants';
+import { sessionStorageKeys } from '../../src/utils/storageKeys';
 import { base64UrlEncodeString } from '../../src/utils/oidcRedirect';
 import type { OMSWalletSessionChangeListener, WalletClient } from '../../src/wallet';
 

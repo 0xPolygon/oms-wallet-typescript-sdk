@@ -1,10 +1,10 @@
 import type { CredentialSigner } from '../credentialSigner.js';
+import type { OMSWalletEnvironment } from '../environment.js';
 import type { Fetch } from '../generated/waas.gen.js';
-import type { OMSWalletEnvironment } from '../publishableKey.js';
 import type { SigningRequestInit } from '../signedFetch.js';
 import type { KeySlot, State } from './state.js';
 
-import { createAttestedFetch } from '../attestation.js';
+import { createAttestedFetch } from '../attestedFetch.js';
 import { Waas, WaasPublic } from '../generated/waas.gen.js';
 import { createDeadlineFetch, createSerialFetch, createSignedFetch } from '../signedFetch.js';
 

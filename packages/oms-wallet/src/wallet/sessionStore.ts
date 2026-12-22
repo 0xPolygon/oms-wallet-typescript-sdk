@@ -2,7 +2,7 @@ import { isAddress } from 'viem';
 
 import type { CredentialSigningAlgorithm } from '../credentialSigner.js';
 import type { StorageManager } from '../storageManager.js';
-import type { SessionStorageKeys } from '../utils/constants.js';
+import type { SessionStorageKeys } from '../utils/storageKeys.js';
 import type {
   OMSWalletOidcSessionAuthFlow,
   OMSWalletSessionAuth,
