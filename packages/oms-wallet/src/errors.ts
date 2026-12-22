@@ -179,6 +179,16 @@ export class OMSWalletStorageError extends OMSWalletError {
   }
 }
 
+/** The WaaS codes that have their own SDK code whatever the operation. */
+const waasCodeErrors: Partial<
+  Record<number, { code: OMSWalletRequestErrorCode; retryable: boolean }>
+> = {
+  [WaasErrorCode.CommitmentConsumed]: { code: 'OMS_AUTH_COMMITMENT_CONSUMED', retryable: false },
+  [WaasErrorCode.StepUpRequired]: { code: 'OMS_STEP_UP_REQUIRED', retryable: false },
+  [WaasErrorCode.GuardRejected]: { code: 'OMS_GUARD_REJECTED', retryable: false },
+  [WaasErrorCode.GuardUnavailable]: { code: 'OMS_GUARD_UNAVAILABLE', retryable: true }
+};
+
 /** Appended where the publishable key, or the page's origin, may be what was refused. */
 export const publishableKeyHint =
   'Check the publishable key and, for web apps, that this origin is in its allowed origins in the OMS Dashboard.';
@@ -225,7 +235,8 @@ const walletOutcomeUnconfirmedErrorName = 'WalletOutcomeUnconfirmed';
  * grant can fail with 7206, so the wallet may exist.
  */
 export function walletOutcomeUnconfirmed(error: unknown, action: string): unknown {
-  if (isOMSWalletError(error) || generatedCodeFromError(error) !== 7206) return error;
+  if (isOMSWalletError(error)) return error;
+  if (generatedCodeFromError(error) !== WaasErrorCode.PreconditionFailed) return error;
   const unconfirmed = new Error(
     `WaaS may have ${action} the wallet; list the account's wallets before trying again`,
     { cause: error }
@@ -275,7 +286,7 @@ export function toOMSWalletError(
   // What an error keeps of the upstream failure, unless its branch says otherwise.
   const failure = { operation, upstreamError, cause: error, message };
 
-  if (name === 'AddressAlreadyImported' || generatedCode === 7313) {
+  if (name === 'AddressAlreadyImported' || generatedCode === WaasErrorCode.AddressAlreadyImported) {
     return new OMSWalletRequestError({
       ...failure,
       code: 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED',
@@ -321,38 +332,17 @@ export function toOMSWalletError(
     });
   }
 
-  if (generatedCode === 7209) {
-    return new OMSWalletRequestError({
-      ...failure,
-      code: 'OMS_STEP_UP_REQUIRED',
-      status,
-      retryable: false
-    });
-  }
-
-  if (generatedCode === 7315 || generatedCode === 7316) {
-    return new OMSWalletRequestError({
-      ...failure,
-      code: generatedCode === 7315 ? 'OMS_GUARD_REJECTED' : 'OMS_GUARD_UNAVAILABLE',
-      status,
-      retryable: generatedCode === 7316
-    });
-  }
-
   if (
     (operation === 'wallet.importWallet' || operation === 'wallet.importEncryptedWallet') &&
-    (name === 'InvalidRequest' || generatedCode === 7200)
+    (name === 'InvalidRequest' || generatedCode === WaasErrorCode.InvalidRequest)
   ) {
     return new OMSWalletValidationError(failure);
   }
 
-  if (name === 'CommitmentConsumed' || generatedCode === 7008) {
-    return new OMSWalletRequestError({
-      ...failure,
-      code: 'OMS_AUTH_COMMITMENT_CONSUMED',
-      status,
-      retryable: false
-    });
+  const waasCode = name === 'CommitmentConsumed' ? WaasErrorCode.CommitmentConsumed : generatedCode;
+  const ownCode = waasCode === undefined ? undefined : waasCodeErrors[waasCode];
+  if (ownCode) {
+    return new OMSWalletRequestError({ ...failure, ...ownCode, status });
   }
 
   if (name === 'WebrpcBadResponse' && !isHttpStatus(status)) {
@@ -379,12 +369,13 @@ export function toOMSWalletError(
   return new OMSWalletRequestError({
     ...failure,
     status,
-    // 7206 after the SDK's own resends: a nonce or account conflict that a later attempt can clear.
+    // `PreconditionFailed` after the SDK's own resends: a nonce or account conflict that a later
+    // attempt can clear.
     retryable:
       name === 'WebrpcRequestFailed' ||
       status === undefined ||
       status >= 500 ||
-      generatedCode === 7206
+      generatedCode === WaasErrorCode.PreconditionFailed
   });
 }
 
@@ -408,7 +399,7 @@ export function isCredentialEndedError(error: unknown): boolean {
  * also returns errors named `Unauthorized` (code 1000).
  */
 export function isUnauthorizedError(error: unknown): boolean {
-  return !isOMSWalletError(error) && generatedCodeFromError(error) === 7207;
+  return !isOMSWalletError(error) && generatedCodeFromError(error) === WaasErrorCode.Unauthorized;
 }
 
 export function errorMessage(error: unknown): string {

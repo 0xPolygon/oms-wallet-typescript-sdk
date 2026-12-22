@@ -6,6 +6,7 @@ export const WaasErrorCode = Object.freeze({
   AnswerIncorrect: 7003,
   ChallengeExpired: 7004,
   TooManyAttempts: 7005,
+  CommitmentConsumed: 7008,
   DataIntegrityError: 7103,
   InvalidRequest: 7200,
   InvalidSignature: 7201,
