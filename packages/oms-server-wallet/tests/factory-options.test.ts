@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { createSingleProcessExecutor, createSingleProcessExecutorPool } from '../src/index.js';
+import { trails } from '../src/trails/index.js';
 import { createServerWallet, createServerWalletService } from '../src/wallet.js';
 import { MemoryStore, TEST_API_KEYS, testOidc } from './helpers.js';
+import { MemorySwapStore, SWAP_ENCRYPTION_KEY } from './swap-harness.js';
 
 const encryptionKey = Buffer.alloc(32, 7).toString('base64');
 const adapter = new MemoryStore();
@@ -142,5 +144,63 @@ describe('factory options', () => {
     expect(() => made.forSubject('')).toThrow(
       expect.objectContaining({ code: 'INVALID_IDENTITY' })
     );
+  });
+});
+
+describe('trails options', () => {
+  const storage = {
+    scope: 'wallet',
+    adapter: new MemorySwapStore(),
+    encryptionKey: SWAP_ENCRYPTION_KEY
+  };
+  const asset = { chainId: 137, asset: 'native', decimals: 18 };
+  const valid: Options = {
+    apiKey: 'trails-key',
+    chains: { 137: 'https://polygon.rpc.example' },
+    assets: [asset, { ...asset, symbol: 'POL', extra: true }],
+    storage
+  };
+  const client = 'Configure a Trails key, HTTPS API origin and valid request settings.';
+  const storageShape =
+    'Configure trails storage as { scope: "wallet" | "service", adapter, encryptionKey }.';
+  const adapterShape = 'trails storage.adapter must implement get, findIntent, save, and list.';
+  const chains = 'Configure HTTPS RPC URLs in trails chains.';
+  const mapping = 'Invalid chain RPC mapping in trails options.';
+  const entry = 'Invalid swap asset entry in trails options.';
+  const environment = 'Configure a non-empty trails environment string.';
+
+  it('accepts the options the refusals below start from', () => {
+    expect(() => trails(valid as never)).not.toThrow();
+  });
+
+  it.each<[string, Options, string]>([
+    ['no storage', { storage: undefined }, storageShape],
+    [
+      'an unknown scope',
+      { storage: { ...storage, scope: 'process' } },
+      'trails storage.scope must be "wallet" or "service".'
+    ],
+    ['a short key', { storage: { ...storage, encryptionKey: 'c2hvcnQ=' } }, key],
+    ['no adapter', { storage: { ...storage, adapter: undefined } }, adapterShape],
+    ['an adapter without list', { storage: { ...storage, adapter: { get() {} } } }, adapterShape],
+    ['no chains', { chains: undefined }, chains],
+    ['a chain id that is not a positive integer', { chains: { 0: 'https://a.example' } }, mapping],
+    ['a chain URL that is not a string', { chains: { 137: 1 } }, mapping],
+    [
+      'assets that are not an array',
+      { assets: {} },
+      'Configure approved assets array in trails options.'
+    ],
+    ['an asset without an address', { assets: [{ ...asset, asset: undefined }] }, entry],
+    ['an asset with too many decimals', { assets: [{ ...asset, decimals: 256 }] }, entry],
+    ['an asset with a fractional chain', { assets: [{ ...asset, chainId: 1.5 }] }, entry],
+    ['a blank environment', { environment: ' ' }, environment],
+    ['a non-string environment', { environment: 1 }, environment],
+    ['a blank API key', { apiKey: ' ' }, client],
+    ['a plain-HTTP API', { baseUrl: 'http://trails.example' }, client],
+    ['an origin with a path', { origin: 'https://app.example/path' }, client],
+    ['a timeout above a minute', { timeoutMs: 60_001 }, client]
+  ])('refuses %s', (_name, change, message) => {
+    expect(() => trails({ ...valid, ...change } as never)).toThrow(refusal(message));
   });
 });

@@ -34,7 +34,7 @@ import { sha256 } from '../encoding.js';
 import { WalletError } from '../errors.js';
 import { registerSwapsBinder } from '../internal/swapsBridge.js';
 import { canonicalJson } from '../json.js';
-import { NamespaceCipher } from '../storage.js';
+import { assertEncryptionKey, NamespaceCipher } from '../storage.js';
 import { parseOrThrow } from '../validation.js';
 import { EvmChainReader } from './chain.js';
 import { TrailsClient, TrailsError } from './client.js';
@@ -1803,6 +1803,14 @@ export class TrailsCoordinator {
   }
 }
 
+/** A configured asset, copied without any other property. */
+const assetSchema = z.object({
+  chainId: z.number().int(),
+  asset: z.string(),
+  decimals: z.number().int().min(0).max(255),
+  symbol: z.custom<string>().optional()
+});
+
 function validateTrailsOptions(options: TrailsOptions): {
   chainsCopy: Record<number, string>;
   assetsCopy: SwapAsset[];
@@ -1824,8 +1832,7 @@ function validateTrailsOptions(options: TrailsOptions): {
       'trails storage.scope must be "wallet" or "service".',
       503
     );
-  // Fails with CONFIGURATION unless the key is 32 base64-encoded bytes.
-  new NamespaceCipher(encryptionKey, 'trails-swap', 'validate');
+  assertEncryptionKey(encryptionKey);
   if (
     !adapter ||
     typeof adapter !== 'object' ||
@@ -1855,22 +1862,10 @@ function validateTrailsOptions(options: TrailsOptions): {
       503
     );
   const assetsCopy: SwapAsset[] = options.assets.map((asset) => {
-    if (
-      !asset ||
-      typeof asset !== 'object' ||
-      !Number.isInteger(asset.chainId) ||
-      typeof asset.asset !== 'string' ||
-      !Number.isInteger(asset.decimals) ||
-      asset.decimals < 0 ||
-      asset.decimals > 255
-    )
+    const parsed = assetSchema.safeParse(asset);
+    if (!parsed.success)
       throw new WalletError('CONFIGURATION', 'Invalid swap asset entry in trails options.', 503);
-    return {
-      chainId: asset.chainId,
-      asset: asset.asset,
-      decimals: asset.decimals,
-      ...(asset.symbol !== undefined ? { symbol: asset.symbol } : {})
-    };
+    return parsed.data;
   });
   const environment = options.environment ?? 'default';
   if (typeof environment !== 'string' || !environment.trim())
@@ -1894,8 +1889,10 @@ export function trailsInternal<TStorage extends TrailsStorageOption>(
   } = {}
 ): SwapsConfig<TStorage['scope'], SwapsFacet> {
   const { chainsCopy, assetsCopy, environment, enabled } = validateTrailsOptions(options);
-  // Validate TrailsClient configuration eagerly when using the real gateway.
-  if (!overrides.gateway) {
+  // Both providers are stateless, so every bound wallet shares them. Built here, along with the
+  // copies below, so that mutating the caller's objects later cannot redirect a binding.
+  const gateway =
+    overrides.gateway ??
     new TrailsClient({
       apiKey: options.apiKey,
       baseUrl: options.baseUrl,
@@ -1903,16 +1900,8 @@ export function trailsInternal<TStorage extends TrailsStorageOption>(
       fetch: options.fetch,
       timeoutMs: options.timeoutMs
     });
-  }
-  // Snapshot ALL options eagerly so mutating caller objects later cannot redirect binding.
-  const apiKey = options.apiKey;
-  const baseUrl = options.baseUrl;
-  const configuredOrigin = options.origin;
-  const configuredFetch = options.fetch;
-  const timeoutMs = options.timeoutMs;
-  const storeScope = options.storage.scope;
-  const storeAdapter = options.storage.adapter;
-  const encryptionKey = options.storage.encryptionKey;
+  const chainReader = overrides.chains ?? new EvmChainReader(chainsCopy, options.fetch ?? fetch);
+  const { scope: storeScope, adapter: storeAdapter, encryptionKey } = options.storage;
   let boundWalletNamespace: string | undefined;
 
   return registerSwapsBinder<TStorage['scope'], SwapsFacet>({
@@ -1931,18 +1920,6 @@ export function trailsInternal<TStorage extends TrailsStorageOption>(
       } else {
         store = scopeSwapStore(storeAdapter as NamespacedSwapStore, primitives.namespace);
       }
-
-      const gateway =
-        overrides.gateway ??
-        new TrailsClient({
-          apiKey,
-          baseUrl,
-          origin: configuredOrigin,
-          fetch: configuredFetch,
-          timeoutMs
-        });
-      const chainReader =
-        overrides.chains ?? new EvmChainReader(chainsCopy, configuredFetch ?? fetch);
 
       const codec = new SwapRecordCodec(encryptionKey, primitives.namespace);
       overrides.onCodec?.(codec);
