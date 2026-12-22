@@ -784,6 +784,37 @@ describe('omsWalletConnector', () => {
     expect(omsWallet.sessionListenerCount()).toBe(0);
   });
 
+  it.each([
+    { chain: 'wagmi does not configure', chainId: 8453, error: 'Chain 8453 is not configured' },
+    { chain: 'OMS does not support', chainId: optimism.id, error: 'OMS does not support chain 10.' }
+  ])('stays disconnected when connect asks for a chain $chain', async ({ chainId, error }) => {
+    const omsWallet = createOmsWallet({ walletAddress: firstAddress });
+    const storage = createMemoryStorage();
+    const config = createWagmiConfig(omsWallet, {}, { storage, chains: [polygon, optimism] });
+    const connector = config.connectors[0];
+    await connect(config, { connector });
+    await disconnect(config);
+
+    await expect(connect(config, { connector, chainId: chainId as 10 })).rejects.toThrow(error);
+
+    await expect(connector.isAuthorized()).resolves.toBe(false);
+    expect(omsWallet.sessionListenerCount()).toBe(0);
+  });
+
+  it('stays disconnected when a connect without a session fails before a later sign-in', async () => {
+    const omsWallet = createOmsWallet({ walletAddress: firstAddress });
+    const config = createWagmiConfig(omsWallet, {}, { storage: createMemoryStorage() });
+    const connector = config.connectors[0];
+    await connect(config, { connector });
+    await disconnect(config);
+    omsWallet.changeSession(undefined);
+
+    await expect(connect(config, { connector })).rejects.toThrow('No active OMS Wallet session.');
+    omsWallet.changeSession(activeWallet(firstAddress));
+
+    await expect(connector.isAuthorized()).resolves.toBe(false);
+  });
+
   it('disconnects when the session ends, and stays disconnected after a later sign-in', async () => {
     const omsWallet = createOmsWallet({ walletAddress: firstAddress });
     const storage = createMemoryStorage();

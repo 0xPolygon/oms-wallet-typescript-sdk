@@ -86,6 +86,12 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
         throw new SwitchChainError(new Error(`OMS does not support chain ${nextChainId}.`));
       }
     };
+    /** The wagmi chain for `nextChainId`, if wagmi configures it and OMS supports it. */
+    const requireUsableChain = (nextChainId: number) => {
+      const chain = requireConfiguredChain(nextChainId);
+      requireOmsNetwork(nextChainId, configuredNetworks());
+      return chain;
+    };
     const resolveInitialChainId = (networks: readonly OMSWalletNetwork[]): number => {
       if (parameters.initialChainId !== undefined) {
         requireConfiguredChain(parameters.initialChainId);
@@ -102,10 +108,7 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
       return firstSupportedChain.id;
     };
 
-    const accounts = async (): Promise<readonly Address[]> => {
-      if (await isManuallyDisconnected()) {
-        return [];
-      }
+    const sessionAccounts = async (): Promise<readonly Address[]> => {
       const activeWallet = (await resolveOmsWallet()).wallet.activeWallet;
       if (!activeWallet) {
         return [];
@@ -118,6 +121,10 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
       }
       return [getAddress(activeWallet.address)];
     };
+
+    /** The accounts a connected app sees: none once it disconnected. */
+    const accounts = async (): Promise<readonly Address[]> =>
+      (await isManuallyDisconnected()) ? [] : sessionAccounts();
 
     const unfollowSession = (): void => {
       stopFollowingSession?.();
@@ -153,14 +160,15 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
     const connectWallet = async (
       connectParameters: { isReconnecting?: boolean } = {}
     ): Promise<readonly Address[]> => {
-      if (!connectParameters.isReconnecting) {
-        await setManuallyDisconnected(false);
-      }
       chainId ??= resolveInitialChainId(configuredNetworks());
       const omsWallet = await resolveOmsWallet();
       // Following before reading the account means no session change is missed in between.
       followSession(omsWallet);
       try {
+        // Cleared only when there is a wallet to connect, so a failed connect changes nothing.
+        if (!connectParameters.isReconnecting && (await sessionAccounts()).length) {
+          await setManuallyDisconnected(false);
+        }
         const nextAccounts = await accounts();
         if (!nextAccounts.length) {
           throw new OMSWalletProviderRpcError(
@@ -219,10 +227,11 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
         isReconnecting?: boolean;
         withCapabilities?: withCapabilities | boolean;
       } = {}) {
+        const switchTo = requestedChainId !== chainId ? requestedChainId : undefined;
+        // Checked before connecting, so a refused chain leaves the connector as it was.
+        if (switchTo) requireUsableChain(switchTo);
         const nextAccounts = await connectWallet({ isReconnecting });
-        if (requestedChainId && requestedChainId !== chainId) {
-          await connector.switchChain({ chainId: requestedChainId });
-        }
+        if (switchTo) await connector.switchChain({ chainId: switchTo });
         const nextChainId = chainId ?? requestedChainId ?? config.chains[0].id;
         return {
           accounts: (withCapabilities
@@ -268,8 +277,7 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
         chainId: number;
         addEthereumChainParameter?: unknown;
       }) {
-        const chain = requireConfiguredChain(requestedChainId);
-        requireOmsNetwork(requestedChainId, configuredNetworks());
+        const chain = requireUsableChain(requestedChainId);
         syncChainId(requestedChainId);
         provider?.emit('chainChanged', numberToHex(requestedChainId));
         return chain;
