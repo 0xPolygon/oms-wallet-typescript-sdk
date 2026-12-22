@@ -764,6 +764,23 @@ describe('omsWalletConnector', () => {
     await expect(refreshedConnector.isAuthorized()).resolves.toBe(true);
   });
 
+  it('leaves no unhandled rejection when storage cannot be read during setup', async () => {
+    // Vitest fails the run on a rejection nothing handles.
+    const unreadable = createStorage({
+      storage: {
+        getItem: (key) => {
+          if (key.endsWith('manuallyDisconnected')) throw new Error('storage unavailable');
+          return null;
+        },
+        setItem: () => {},
+        removeItem: () => {}
+      }
+    });
+    createWagmiConfig(createOmsWallet(), {}, { storage: unreadable });
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
   it('follows the session only while connected', async () => {
     // For example a config built again on every hot reload against one long-lived OMSWallet.
     const omsWallet = createOmsWallet();

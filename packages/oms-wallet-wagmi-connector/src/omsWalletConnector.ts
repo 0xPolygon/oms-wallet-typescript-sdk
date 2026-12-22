@@ -214,7 +214,6 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
           // `setup` runs outside the user's connect call in wagmi, so defer validation
           // errors until `connect` where consumers can catch them normally.
         }
-        void isManuallyDisconnected();
         // The session is followed from `connect` on, so a config that never connects, or is
         // dropped without disconnecting, leaves no listener on the shared wallet.
       },
