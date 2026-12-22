@@ -1,16 +1,12 @@
 import { z } from 'zod';
 
 import type { FeeOption, RemoteWallet } from '../protocol.js';
-import type { State, StoredChainOperation } from '../state.js';
+import type { StoredChainOperation } from '../state.js';
 import type {
-  ListOperationsOptions,
-  OperationPage,
-  ResolveReconciliationInput,
   SolanaOperation,
   SolanaTransfer,
   SolanaTransferInput,
   SubmissionMode,
-  TransactionStatusView,
   TronCallInput,
   TronNetwork,
   TronOperation,
@@ -26,25 +22,19 @@ import { WalletError } from '../errors.js';
 import { tronToHex } from '../internal/protocol/addresses.js';
 import { TRON_CHAIN_IDS } from '../internal/protocol/networks.js';
 import { chainQuoteSchema } from '../protocol.js';
-import { refreshStatus, resolveNotBroadcast, statusView } from '../settlement.js';
 import { validateTronTypedData } from '../typed-data.js';
-import { parseWaas } from '../validation.js';
 import {
-  assertReviewId,
   isSolanaSignature,
   isTronTxid,
-  needsRefresh,
   normalizeSolanaTransfer,
   normalizeTronCall,
   normalizeTronTransfer,
   requireMessage,
   requireTronNetwork,
-  validateIdempotencyKey,
-  validateReviewId,
-  validateTxnId
+  validateIdempotencyKey
 } from './inputs.js';
 import { Operations } from './operations.js';
-import { projectSolanaOperation, projectTronOperation, parseListOptions } from './projection.js';
+import { projectSolanaOperation, projectTronOperation } from './projection.js';
 import {
   assertNotSelfVerifying,
   authorizeTypedData,
@@ -54,7 +44,6 @@ import {
   tronTypedDataRequest
 } from './signing.js';
 
-/** Solana and Tron operations: transfers, transactions, contract calls and signatures. */
 interface TronLimits {
   readonly maxQuotedFee: string | undefined;
   readonly maxBurn: string | undefined;
@@ -85,8 +74,10 @@ function chainReviewed(op: StoredChainOperation, wallet: RemoteWallet) {
   };
 }
 
+/** Solana and Tron operations: transfers, transactions, contract calls and signatures. */
 export class ChainEngine {
   readonly solana: Operations<StoredChainOperation, SolanaOperation>;
+  readonly tron: Operations<StoredChainOperation, TronOperation>;
 
   constructor(private readonly core: EngineCore) {
     this.solana = new Operations(core, {
@@ -94,6 +85,13 @@ export class ChainEngine {
       quoteSchema: chainQuoteSchema,
       statusSchema: chainStatusSchema('solana'),
       project: projectSolanaOperation,
+      reviewed: chainReviewed
+    });
+    this.tron = new Operations(core, {
+      name: 'tron',
+      quoteSchema: chainQuoteSchema,
+      statusSchema: chainStatusSchema('tron'),
+      project: projectTronOperation,
       reviewed: chainReviewed
     });
   }
@@ -162,7 +160,7 @@ export class ChainEngine {
         'immediate'
       );
       return projectTronOperation(
-        await this.executeChainInternal('tron', idempotencyKey, ['transfer'], { onPrepared })
+        await this.tron.executeLocked(idempotencyKey, ['transfer'], { onPrepared })
       );
     });
   }
@@ -193,19 +191,9 @@ export class ChainEngine {
         'immediate'
       );
       return projectTronOperation(
-        await this.executeChainInternal('tron', idempotencyKey, ['call'], { onPrepared })
+        await this.tron.executeLocked(idempotencyKey, ['call'], { onPrepared })
       );
     });
-  }
-
-  async executeTron(idempotencyKey: string, reviewId: string): Promise<TronOperation> {
-    const id = validateIdempotencyKey(idempotencyKey);
-    const rev = validateReviewId(reviewId);
-    return this.core.config.executor.run(async () =>
-      projectTronOperation(
-        await this.executeChainInternal('tron', id, ['transfer', 'call'], { reviewId: rev })
-      )
-    );
   }
 
   async signTronMessage(idempotencyKey: string, message: string): Promise<TronOperation> {
@@ -255,69 +243,6 @@ export class ChainEngine {
       );
       return projectTronOperation(op);
     });
-  }
-
-  getTronOperationLocal(id: string): Promise<TronOperation | null> {
-    return this.core.config.executor.run(async () => {
-      const op = await this.core.readChainOperation(id, 'tron');
-      return op ? projectTronOperation(op) : null;
-    });
-  }
-
-  refreshTronOperation(id: string, skip?: () => boolean): Promise<TronOperation | null> {
-    return this.core.config.executor.run(async () => {
-      const op = await this.core.readChainOperation(id, 'tron');
-      if (!op) return null;
-      return projectTronOperation(skip?.() ? op : await this.refreshChain(op));
-    });
-  }
-
-  async resolveTronReconciliation(input: ResolveReconciliationInput): Promise<TronOperation> {
-    const { idempotencyKey, txnId } = this.core.validateResolveInput(input);
-    return this.core.config.executor.run(async () =>
-      projectTronOperation(
-        await this.resolveChainReconciliationInternal('tron', idempotencyKey, txnId)
-      )
-    );
-  }
-
-  cancelTron(idempotencyKey: string): Promise<TronOperation> {
-    return this.cancelChain('tron', idempotencyKey).then(projectTronOperation);
-  }
-
-  getTronTransactionStatus(txnId: string, skip?: () => boolean): Promise<TransactionStatusView> {
-    return this.transactionStatusByTxnId('tron', txnId, skip);
-  }
-
-  listTronOperations(options?: ListOperationsOptions): Promise<OperationPage<TronOperation>> {
-    const { status, limit, offset } = parseListOptions(options);
-    return this.core.config.executor.run(async () => {
-      if (status === 'all')
-        return this.core.listIndexedOperations('tron', offset, limit, (op) =>
-          'family' in op && op.family === 'tron' ? projectTronOperation(op) : null
-        );
-      return this.core.listOpenOperations(offset, limit, (op) =>
-        'family' in op && op.family === 'tron' ? projectTronOperation(op) : null
-      );
-    });
-  }
-
-  private async resolveChainReconciliationInternal(
-    family: 'solana' | 'tron',
-    id: string,
-    txnId: string
-  ): Promise<StoredChainOperation> {
-    const op = await this.core.readChainOperation(id, family);
-    if (!op) throw new WalletError('NOT_FOUND', 'Operation not found.', 404);
-    const state = await this.core.load();
-    await resolveNotBroadcast(
-      op,
-      txnId,
-      () => this.chainTransactionStatus(state, op),
-      () => this.core.now()
-    );
-    await this.core.writeOperation(op);
-    return op;
   }
 
   private prepareSolanaTransferInternal(
@@ -526,111 +451,12 @@ export class ChainEngine {
       submitted: false,
       ...stored
     };
-    await this.core.writeOperation(op);
-    await this.core.attempt(op, async () => {
-      op.quote = parseWaas(
-        chainQuoteSchema,
-        await this.core.activeCall(state, method, params, [family], {
-          minLifetimeMs: this.core.prepareLifetimeMs()
-        })
-      );
-      op.credentialId = state.credential!.credentialId;
-      const fee = selectFee(op);
-      if (fee) {
-        op.fee = fee;
-        op.feeIndex = op.quote.feeOptions.indexOf(fee);
-      }
-      op.reviewId = await this.core.computeReviewId({
-        walletId: wallet.id,
-        walletAddress: wallet.address,
-        family,
-        network: op.network,
-        kind,
-        inputHash: op.inputHash,
-        txnId: op.quote.txnId,
-        sponsored: op.quote.sponsored,
-        fee: op.fee ?? null,
-        ...(op.quote.maxBurn === undefined ? {} : { maxBurn: op.quote.maxBurn }),
-        expiresAt: op.quote.expiresAt
-      });
-      op.status = 'quoted';
-      await this.core.writeOperation(op);
+    return this[family].quote(op, state, { method, params }, (quoted) => {
+      const fee = selectFee(quoted);
+      if (!fee) return;
+      quoted.fee = fee;
+      quoted.feeIndex = quoted.quote!.feeOptions.indexOf(fee);
     });
-    return op;
-  }
-
-  /** Execute a quoted operation; `reviewId` is checked when given (`send*` omits it). */
-  private async executeChainInternal(
-    family: 'solana' | 'tron',
-    id: string,
-    kinds: readonly StoredChainOperation['kind'][],
-    options: { reviewId?: string; onPrepared?: PreparedHook }
-  ): Promise<StoredChainOperation> {
-    const op = this.core.executable(await this.core.readChainOperation(id, family), kinds);
-    if (options.reviewId !== undefined) assertReviewId(op, options.reviewId);
-    if (op.status !== 'quoted' || !op.quote) return this.refreshChain(op);
-    const state = await this.core.load();
-    const project = family === 'solana' ? projectSolanaOperation : projectTronOperation;
-    const onPrepared = options.onPrepared;
-    await this.core.submit(
-      state,
-      op,
-      {
-        txnId: op.quote.txnId,
-        ...(op.fee ? { feeOption: { token: op.fee.token.symbol, index: op.feeIndex } } : {})
-      },
-      chainStatusSchema(family),
-      () => this.chainTransactionStatus(state, op),
-      onPrepared && (() => onPrepared(project(op)))
-    );
-    return op;
-  }
-
-  private async refreshChain(op: StoredChainOperation): Promise<StoredChainOperation> {
-    if (await this.core.expireIfStale(op)) return op;
-    if (!op.quote || !needsRefresh(op)) return op;
-    const state = await this.core.load();
-    await refreshStatus(op, () => this.chainTransactionStatus(state, op), this.core.now());
-    await this.core.writeOperation(op);
-    return op;
-  }
-
-  private async cancelChain(
-    family: 'solana' | 'tron',
-    idempotencyKey: string
-  ): Promise<StoredChainOperation> {
-    const id = validateIdempotencyKey(idempotencyKey);
-    return this.core.config.executor.run(async () => {
-      const op = await this.core.readChainOperation(id, family);
-      if (!op || op.kind === 'sign' || op.kind === 'signTypedData')
-        throw new WalletError('NOT_FOUND', 'Prepared transaction not found.', 404);
-      await this.core.cancelOperation(op);
-      return op;
-    });
-  }
-
-  private async transactionStatusByTxnId(
-    family: 'solana' | 'tron',
-    txnId: string,
-    skip?: () => boolean
-  ): Promise<TransactionStatusView> {
-    const id = validateTxnId(txnId);
-    return this.core.config.executor.run(async () => {
-      if (skip?.()) return { txnId: id, status: 'unknown' };
-      const state = await this.core.load();
-      return statusView(id, () =>
-        this.core.statusCall(state, id).then((raw) => parseWaas(chainStatusSchema(family), raw))
-      );
-    });
-  }
-
-  private async chainTransactionStatus(state: State, op: StoredChainOperation) {
-    return parseWaas(
-      chainStatusSchema(op.family),
-      await this.core.activeCall(state, 'TransactionStatus', { txnId: op.quote!.txnId }, [
-        op.family
-      ])
-    );
   }
 
   private async signChainLocked(
@@ -657,13 +483,6 @@ export class ChainEngine {
       submissionMode: 'review',
       ...stored
     };
-    await this.core.writeOperation(op);
-    await this.core.attempt(op, async () => {
-      op.signature = await requestChainSignature(this.core, state, family, request);
-      op.verified = true;
-      op.status = 'signed';
-    });
-    await this.core.writeOperation(op);
-    return op;
+    return this[family].sign(op, () => requestChainSignature(this.core, state, family, request));
   }
 }

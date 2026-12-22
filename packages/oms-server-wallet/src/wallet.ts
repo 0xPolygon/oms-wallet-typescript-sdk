@@ -610,31 +610,30 @@ function buildWalletFacade(params: {
     prepareTransfer: (input: TronTransferInput) => engine.chain.prepareTronTransfer(input),
     prepareCall: (input: TronCallInput) => engine.chain.prepareTronCall(input),
     execute: (input: ExecuteInput) =>
-      engine.chain.executeTron(input?.idempotencyKey, input?.reviewId),
+      engine.chain.tron.execute(input?.idempotencyKey, input?.reviewId),
     signMessage: (input: TronSignMessageInput) =>
       engine.chain.signTronMessage(input?.idempotencyKey, input?.message),
-    getOperation: (id: string) => engine.chain.getTronOperationLocal(id),
-    refreshOperation: (id: string) => engine.chain.refreshTronOperation(id),
+    getOperation: (id: string) => engine.chain.tron.get(id),
+    refreshOperation: (id: string) => engine.chain.tron.refresh(id),
     waitForOperation: (id: string, options: WaitForOperationOptions) =>
       waitFor<TronOperation>(
         id,
-        (opId) => engine.chain.getTronOperationLocal(opId),
-        (opId, skip) => engine.chain.refreshTronOperation(opId, skip),
+        (opId) => engine.chain.tron.get(opId),
+        (opId, skip) => engine.chain.tron.refresh(opId, skip),
         options,
         clock
       ),
-    resolveReconciliation: (input: ResolveReconciliationInput) =>
-      engine.chain.resolveTronReconciliation(input),
-    listOperations: (options?: ListOperationsOptions) => engine.chain.listTronOperations(options),
-    getTransactionStatus: (txnId: string) => engine.chain.getTronTransactionStatus(txnId),
+    resolveReconciliation: (input: ResolveReconciliationInput) => engine.chain.tron.resolve(input),
+    listOperations: (options?: ListOperationsOptions) => engine.chain.tron.list(options),
+    getTransactionStatus: (txnId: string) => engine.chain.tron.transactionStatus(txnId),
     waitForTransaction: (transaction: TransactionRef, options: WaitForOperationOptions) =>
       waitForTxn(
         transaction,
-        (txnId, skip) => engine.chain.getTronTransactionStatus(txnId, skip),
+        (txnId, skip) => engine.chain.tron.transactionStatus(txnId, skip),
         options,
         clock
       ),
-    cancel: (input: CancelInput) => engine.chain.cancelTron(input?.idempotencyKey)
+    cancel: (input: CancelInput) => engine.chain.tron.cancel(input?.idempotencyKey)
   };
   const tronImmediate: TronImmediateFacet = {
     sendTransfer: async (input: TronTransferInput & SendHooks<TronOperation>) =>
