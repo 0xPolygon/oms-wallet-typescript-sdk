@@ -142,6 +142,21 @@ describe('createServerWallet({ storage: "memory" })', () => {
     expect(remote.revoked.has(credentialId!)).toBe(true);
   });
 
+  it('creates one wallet when two handles of an identity create at once', async () => {
+    const remote = new FakeWaas();
+    // Answer CreateWallet late, so the second handle has every chance to create as well.
+    const request = remote.request.bind(remote);
+    remote.request = async (...args: Parameters<typeof request>) => {
+      if (args[0] === 'CreateWallet')
+        for (let turn = 0; turn < 50; turn += 1) await new Promise(setImmediate);
+      return request(...args);
+    };
+    const handles = [ephemeral(remote), ephemeral(remote)];
+    const created = await Promise.all(handles.map((handle) => handle.create()));
+    expect(remote.callsTo('CreateWallet')).toHaveLength(1);
+    expect(created[0].wallets.evm?.address).toBe(created[1].wallets.evm?.address);
+  });
+
   it('rotates to a new credential for the restored wallets', async () => {
     const remote = await provisioned();
     const wallet = ephemeral(remote);
