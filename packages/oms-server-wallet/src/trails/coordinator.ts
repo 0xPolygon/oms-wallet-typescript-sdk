@@ -200,6 +200,37 @@ export interface CoordinatorConfig {
   readonly clock: () => number;
 }
 
+/** The swap is over: nothing advances it further. */
+function end(
+  record: SwapRecord,
+  phase: 'succeeded' | 'refunded' | 'expired' | 'failed',
+  error?: string
+): void {
+  record.phase = phase;
+  record.action = null;
+  record.error = error;
+}
+
+/** The swap needs someone to look; `action` is what still advances it meanwhile. */
+function attention(record: SwapRecord, error?: string, action = record.action): void {
+  record.phase = 'attention';
+  record.action = action;
+  record.error = error;
+}
+
+/** The recovery ends without a verified result and the swap goes back to being observed. */
+function endRecovery(
+  record: SwapRecord,
+  recovery: RecoveryRecord,
+  status: 'failed' | 'expired',
+  error: string | undefined
+): void {
+  recovery.status = status;
+  recovery.error = error;
+  record.activeRecoveryId = undefined;
+  attention(record, record.error, 'observe');
+}
+
 /**
  * Internal durable Trails coordinator bound to ONE identity executor and ONE submission gate.
  * Never reacquires the executor or invokes public wallet facade methods.
@@ -419,8 +450,7 @@ export class TrailsCoordinator {
       uncertain(record.funding) ||
       (record.confirmedAt &&
         !record.fundingConfirmed &&
-        ['prepare-funding', 'activate', 'fund'].includes(record.action ?? '') &&
-        !['failed', 'expired'].includes(record.phase))
+        ['prepare-funding', 'activate', 'fund'].includes(record.action ?? ''))
     )
       return record.request.originChainId;
     return undefined;
@@ -639,7 +669,7 @@ export class TrailsCoordinator {
     return this.config.primitives.runLocked(async () => {
       const record = await this.loadRecordLocked(swapId);
       if (record.phase === 'quoted' && this.expired(record)) {
-        record.phase = 'expired';
+        end(record, 'expired');
         await this.saveLocked(record);
       }
       return swapView(record);
@@ -754,17 +784,9 @@ export class TrailsCoordinator {
       slot.set(op);
       if (op.status === 'expired' && op.operatorResolved === true) {
         if (slot.recovery) {
-          slot.recovery.status = 'expired';
-          slot.recovery.error = 'RECOVERY_EXPIRED';
-          record.activeRecoveryId = undefined;
-          record.phase = 'attention';
-          record.action = 'observe';
           record.error = 'RECOVERY_EXPIRED';
-        } else {
-          record.phase = 'expired';
-          record.action = null;
-          record.error = 'QUOTE_EXPIRED';
-        }
+          endRecovery(record, slot.recovery, 'expired', record.error);
+        } else end(record, 'expired', 'QUOTE_EXPIRED');
       }
       await this.saveLocked(record);
       return swapView(record);
@@ -819,9 +841,7 @@ export class TrailsCoordinator {
         record.funding?.status !== 'executed' &&
         this.expired(record)
       ) {
-        record.phase = 'expired';
-        record.action = null;
-        record.error = 'QUOTE_EXPIRED';
+        end(record, 'expired', 'QUOTE_EXPIRED');
         await this.saveLocked(record);
         return;
       }
@@ -839,9 +859,7 @@ export class TrailsCoordinator {
           );
           // A refused prepare is stored failed and a retry returns it: end with that reason.
           if (record.funding.status === 'failed') {
-            record.phase = 'failed';
-            record.action = null;
-            record.error = record.funding.error;
+            end(record, 'failed', record.funding.error);
             break;
           }
           this.sponsored(record.funding);
@@ -897,15 +915,9 @@ export class TrailsCoordinator {
         ].includes(record.error)
       ) {
         if (recovery && !uncertain(recovery.transaction) && !uncertain(recovery.deployment)) {
-          recovery.status = 'failed';
-          recovery.error = record.error;
-          record.activeRecoveryId = undefined;
-          record.phase = 'attention';
-          record.action = 'observe';
-        } else if (!recovery && !record.fundingConfirmed && !uncertain(record.funding)) {
-          record.phase = 'failed';
-          record.action = null;
-        }
+          endRecovery(record, recovery, 'failed', record.error);
+        } else if (!recovery && !record.fundingConfirmed && !uncertain(record.funding))
+          end(record, 'failed', record.error);
       }
       await this.saveLocked(
         record,
@@ -1088,9 +1100,7 @@ export class TrailsCoordinator {
       return;
     }
     if (terminalUpstream.has(intent.status)) {
-      record.phase = 'failed';
-      record.action = null;
-      record.error = 'INTENT_NOT_FUNDABLE';
+      end(record, 'failed', 'INTENT_NOT_FUNDABLE');
     }
   }
 
@@ -1118,9 +1128,7 @@ export class TrailsCoordinator {
       const receipt = await this.receipt(record);
       if (!this.acceptsFunding(record, receipt)) {
         if (receipt && terminalUpstream.has(receipt.status)) {
-          record.phase = 'failed';
-          record.action = null;
-          record.error = 'INTENT_NOT_FUNDABLE';
+          end(record, 'failed', 'INTENT_NOT_FUNDABLE');
         }
         return;
       }
@@ -1153,24 +1161,16 @@ export class TrailsCoordinator {
         record.phase = 'settling';
         record.action = 'observe';
       } else if (receipt?.status === 'reverted') {
-        record.phase = 'attention';
-        record.action = 'observe';
-        record.error = 'FUNDING_REVERTED';
+        attention(record, 'FUNDING_REVERTED', 'observe');
       }
     } else if (record.funding.status === 'failed') {
-      record.phase = 'attention';
-      record.action = 'observe';
-      record.error = 'FUNDING_FAILED';
+      attention(record, 'FUNDING_FAILED', 'observe');
     } else if (record.funding.status === 'expired' && record.funding.preSubmitExpired === true) {
       // Only a proven pre-submit local quote expiry releases the swap & origin reservation.
-      record.phase = 'expired';
-      record.action = null;
-      record.error = 'QUOTE_EXPIRED';
+      end(record, 'expired', 'QUOTE_EXPIRED');
     } else if (uncertain(record.funding)) {
       if (record.funding.error === 'RECONCILIATION_REQUIRED') {
-        record.phase = 'attention';
-        record.action = 'fund';
-        record.error = 'RECONCILIATION_REQUIRED';
+        attention(record, 'RECONCILIATION_REQUIRED', 'fund');
       } else {
         record.phase = 'funding';
       }
@@ -1198,13 +1198,11 @@ export class TrailsCoordinator {
         BigInt(receipt.summary.destinationTokenAmount) <
           BigInt(record.quote.intent.quote.toAmountMin)
       ) {
-        record.phase = 'attention';
-        record.error = 'SETTLEMENT_REQUIRES_REVIEW';
+        attention(record, 'SETTLEMENT_REQUIRES_REVIEW');
         return;
       }
-      record.phase = 'succeeded';
+      end(record, 'succeeded');
       record.outcomeEvidence = 'provider-reported';
-      record.action = null;
     } else if (receipt.status === 'REFUNDED') {
       const refund = receipt.refundTransaction;
       if (
@@ -1215,16 +1213,13 @@ export class TrailsCoordinator {
         refund.toAddress !== record.owner ||
         ![record.request.originChainId, record.request.destinationChainId].includes(refund.chainId)
       ) {
-        record.phase = 'attention';
-        record.error = 'REFUND_REQUIRES_REVIEW';
+        attention(record, 'REFUND_REQUIRES_REVIEW');
         return;
       }
-      record.phase = 'refunded';
+      end(record, 'refunded');
       record.outcomeEvidence = 'provider-reported';
-      record.action = null;
     } else if (terminalUpstream.has(receipt.status)) {
-      record.phase = 'attention';
-      record.error = `TRAILS_${receipt.status}`;
+      attention(record, `TRAILS_${receipt.status}`);
     } else if (record.fundingConfirmed) record.phase = 'settling';
   }
 
@@ -1529,8 +1524,7 @@ export class TrailsCoordinator {
       recovery.deployment.error === 'RECONCILIATION_REQUIRED'
     ) {
       recovery.error = 'RECONCILIATION_REQUIRED';
-      record.phase = 'attention';
-      record.error = 'RECONCILIATION_REQUIRED';
+      attention(record, 'RECONCILIATION_REQUIRED');
       return;
     }
     if (
@@ -1577,12 +1571,8 @@ export class TrailsCoordinator {
     );
     // As for funding: a refused signature ends this recovery with that reason.
     if (recovery.signed.status === 'failed') {
-      recovery.status = 'failed';
-      recovery.error = recovery.signed.error;
-      record.activeRecoveryId = undefined;
-      record.phase = 'attention';
-      record.action = 'observe';
       record.error = recovery.signed.error;
+      endRecovery(record, recovery, 'failed', record.error);
       return;
     }
     if (
@@ -1692,12 +1682,9 @@ export class TrailsCoordinator {
       recovery.transaction?.status === 'failed' ||
       (recovery.transaction?.status === 'expired' && recovery.transaction.preSubmitExpired === true)
     ) {
-      recovery.status = recovery.transaction.status;
-      recovery.error =
-        recovery.transaction.status === 'expired' ? 'RECOVERY_EXPIRED' : 'RECOVERY_FAILED';
-      record.activeRecoveryId = undefined;
-      record.phase = 'attention';
-      record.action = 'observe';
+      const { status } = recovery.transaction;
+      const error = status === 'expired' ? 'RECOVERY_EXPIRED' : 'RECOVERY_FAILED';
+      endRecovery(record, recovery, status, error);
       return;
     }
     if (
@@ -1705,8 +1692,7 @@ export class TrailsCoordinator {
       recovery.transaction.error === 'RECONCILIATION_REQUIRED'
     ) {
       recovery.error = 'RECONCILIATION_REQUIRED';
-      record.phase = 'attention';
-      record.error = 'RECONCILIATION_REQUIRED';
+      attention(record, 'RECONCILIATION_REQUIRED');
       return;
     }
     this.resumeLocked(record, recovery, recovery.transaction);
@@ -1750,9 +1736,9 @@ export class TrailsCoordinator {
     recovery.received = recovered;
     recovery.status = partial ? 'partial' : 'recovered';
     record.activeRecoveryId = undefined;
-    record.phase = partial ? 'attention' : 'refunded';
     record.outcomeEvidence = partial ? undefined : 'chain-verified';
-    record.action = partial ? 'observe' : null;
+    if (partial) attention(record, record.error, 'observe');
+    else end(record, 'refunded');
   }
 }
 
