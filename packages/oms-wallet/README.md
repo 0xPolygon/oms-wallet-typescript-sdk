@@ -550,7 +550,14 @@ for (const b of result.nativeBalances) {
 for (const b of result.balances) {
   console.log(b.contractInfo?.symbol, b.balance, b.contractInfo?.decimals)
 }
+
+for (const error of result.errors) {
+  console.warn(error.chainId, error.reason)
+}
 ```
+
+`errors` lists the networks that failed to answer: their balances are missing from the result, not
+zero. `getTransactionHistory` reports them the same way, and their transactions are missing.
 
 ### Query Solana Balances
 

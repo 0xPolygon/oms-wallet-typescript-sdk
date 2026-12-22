@@ -93,6 +93,14 @@ calls, and the addresses in `authorizeRemoteAccess` grants. `oms.privacy` refuse
 in uppercase carry no checksum and are accepted. Copy a refused address again from its source; do
 not just change its case.
 
+### EVM balance and history results have `errors`
+
+`BalancesResult` and `TransactionHistoryResult` have a new required member, `errors`
+(`IndexerNetworkError[]`, `{ chainId, reason }`), listing the networks that failed to answer. It is
+empty when all of them answered. Their balances or transactions are missing from the result, not
+zero. Code that builds these types itself, such as a test double of `IndexerClient`, has to add
+`errors: []`.
+
 ### Wallet import seals with X-Wing
 
 `importWallet` seals the private key with HPKE X-Wing (ML-KEM-768 with X25519) and fails rather than

@@ -141,6 +141,7 @@ export type {
   GetSolanaBalancesParams,
   GetTronBalancesParams,
   GetTransactionHistoryParams,
+  IndexerNetworkError,
   IndexerNetworkType,
   MetadataOptions,
   NativeTokenBalance,

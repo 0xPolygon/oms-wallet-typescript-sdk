@@ -119,11 +119,17 @@ export interface GetBalancesParams {
     contractStatus?: ContractVerificationStatus;
     page?: TokenBalancesPageRequest;
 }
+export interface IndexerNetworkError {
+    chainId: number;
+    reason: string;
+}
 export interface BalancesResult {
     status: number;
     page?: TokenBalancesPage;
     nativeBalances: NativeTokenBalance[];
     balances: ContractTokenBalance[];
+    /** Networks that failed to answer. Their balances are missing from this result, not zero. */
+    errors: IndexerNetworkError[];
 }
 export interface GetSolanaBalancesParams {
     walletAddress: string;
@@ -261,6 +267,8 @@ export interface TransactionHistoryResult {
     status: number;
     page?: TokenBalancesPage;
     transactions: Transaction[];
+    /** Networks that failed to answer. Their transactions are missing from this result. */
+    errors: IndexerNetworkError[];
 }
 interface IndexerClientEnvironment {
     indexerGatewayUrl: string;
@@ -507,7 +515,7 @@ export { OMSWalletRequestError, OMSWalletResponseError, OMSWalletError, OMSWalle
 export { IndexerOperation, RemoteAccessOperation, WalletOperation, type OMSWalletOperation } from './operations.js';
 export type { ExecutedRemoteTransaction, ExecuteRemoteTransactionParams, ListRemoteAccessSessionsParams, PreparedRemoteTransaction, PrepareRemoteTransactionParams, SignRemoteTypedDataParams, RegisteredRemoteCredential, RegisterRemoteCredentialParams, RemoteAccessSessionPage, RevokeRemoteCredentialParams } from './types/remoteAccess.js';
 export type { CompleteEmailAuthParams, CompleteEmailAuthResult, CompleteOidcIdTokenAuthResult, CompleteOidcRedirectAuthParams, CompleteOidcRedirectAuthResult, EncryptedWalletImportKeyMaterial, GetIdTokenParams, ImportEncryptedWalletParams, ImportWalletParams, IsValidMessageSignatureParams, IsValidSolanaMessageSignatureParams, IsValidTypedDataSignatureParams, IsValidTronMessageSignatureParams, IsValidTronTypedDataSignatureParams, OMSWalletEmailSessionAuth, OMSWalletGuestSessionAuth, OMSWalletOAuth2SessionAuth, OMSWalletOidcSessionAuth, OMSWalletOidcSessionAuthFlow, OMSWalletSessionAuth, OMSWalletExpiredSession, OMSWalletSessionChangeEvent, OMSWalletSessionChangeListener, OMSWalletSessionChangeReason, OMSWalletSession, WalletAccount, EthereumWalletAccount, SolanaWalletAccount, TronWalletAccount, PendingWalletSelection, SignInWithOidcIdTokenParams, SignMessageParams, SignSolanaMessageParams, SignInWithOidcRedirectParams, SignTypedDataParams, SignTronMessageParams, SignTronTypedDataParams, StartEmailAuthParams, StartOidcRedirectAuthParams, StartOidcRedirectAuthResult, WalletActivationResult, WalletImportRecipientKey, WalletSelectionBehavior, WalletClient, SignInAsGuestParams } from './wallet.js';
-export type { BalancesResult, ContractVerificationStatus, ContractTokenBalance, GetBalancesParams, GetSolanaBalancesParams, GetTronBalancesParams, GetTransactionHistoryParams, IndexerNetworkType, MetadataOptions, NativeTokenBalance, IndexerClient, SolanaBalance, SolanaBalancesResult, SolanaFungibleTokenBalance, SolanaNativeBalance, SolanaNetworkError, SolanaVerificationSource, SolanaVerificationStatus, SortBy, TokenContractInfo, TokenBalance, TokenBalancesPage, TokenBalancesPageRequest, TokenMetadata, TokenMetadataAsset, Transaction, TransactionHistoryResult, TransactionTransfer, TronBalance, TronBalancesResult, TronNativeBalance, TronNetworkError, TronFungibleTokenBalance, TronVerificationStatus } from './clients/indexerClient.js';
+export type { BalancesResult, ContractVerificationStatus, ContractTokenBalance, GetBalancesParams, GetSolanaBalancesParams, GetTronBalancesParams, GetTransactionHistoryParams, IndexerNetworkError, IndexerNetworkType, MetadataOptions, NativeTokenBalance, IndexerClient, SolanaBalance, SolanaBalancesResult, SolanaFungibleTokenBalance, SolanaNativeBalance, SolanaNetworkError, SolanaVerificationSource, SolanaVerificationStatus, SortBy, TokenContractInfo, TokenBalance, TokenBalancesPage, TokenBalancesPageRequest, TokenMetadata, TokenMetadataAsset, Transaction, TransactionHistoryResult, TransactionTransfer, TronBalance, TronBalancesResult, TronNativeBalance, TronNetworkError, TronFungibleTokenBalance, TronVerificationStatus } from './clients/indexerClient.js';
 export type { AccessGrant, AccessGrantPage, AuthorizeRemoteAccessParams, AuthorizedRemoteAccess, ContractCallParamConstraint, DirectAccessGrant, ListAccessPageParams, ListAccessParams, RemoteAccessGrant, RemoteAccessSession, RemoteCredentialMetadata, RevokeAccessParams, SmartSessionGrant, SmartSessionGrantUsage, SmartSessionRuleOperation, SmartSessionUsageWindow, TypedDataDomainPin, TypedDataFieldConstraint, WalletCredential } from './types/accessGrant.js';
 export type { CompleteEmailLinkParams, CompleteOidcRedirectLinkParams, LinkedAccount, LinkOidcIdTokenParams, OMSWalletIdentity, StartEmailLinkParams, StartOidcRedirectLinkParams, UnlinkAccountParams } from './types/accounts.js';
 export type { FeeOptionWithBalance, SendContractTransactionParams, SendDataTransactionParams, SendNativeTransactionParams, SendSolanaTransferParams, SendTransactionBase, SendTransactionParams, SendTransactionResponse, SendTronTransactionParams, CallTronContractParams, TransactionStatusPollingOptions } from './types/transactionTypes.js';

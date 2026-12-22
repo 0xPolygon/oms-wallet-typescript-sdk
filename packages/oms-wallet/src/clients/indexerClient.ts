@@ -146,11 +146,18 @@ export interface GetBalancesParams {
   page?: TokenBalancesPageRequest;
 }
 
+export interface IndexerNetworkError {
+  chainId: number;
+  reason: string;
+}
+
 export interface BalancesResult {
   status: number;
   page?: TokenBalancesPage;
   nativeBalances: NativeTokenBalance[];
   balances: ContractTokenBalance[];
+  /** Networks that failed to answer. Their balances are missing from this result, not zero. */
+  errors: IndexerNetworkError[];
 }
 
 export interface GetSolanaBalancesParams {
@@ -308,6 +315,8 @@ export interface TransactionHistoryResult {
   status: number;
   page?: TokenBalancesPage;
   transactions: Transaction[];
+  /** Networks that failed to answer. Their transactions are missing from this result. */
+  errors: IndexerNetworkError[];
 }
 
 interface GatewayNativeTokenBalances {
@@ -618,14 +627,26 @@ export class IndexerClientImpl implements IndexerClient {
       }
     );
 
-    return this.decodeResponse(IndexerOperation.getBalances, response.statusCode, () => ({
-      status: response.statusCode,
-      page: mapTokenBalancesPage(response.payload.page),
-      nativeBalances: flattenGatewayResults(response.payload.nativeBalances).map(
-        mapNativeTokenBalance
-      ),
-      balances: flattenGatewayResults(response.payload.balances).map(mapContractTokenBalance)
-    }));
+    return this.decodeResponse(IndexerOperation.getBalances, response.statusCode, () => {
+      const nativeRows = flattenGatewayResults(response.payload.nativeBalances);
+      return {
+        status: response.statusCode,
+        page: mapTokenBalancesPage(response.payload.page),
+        nativeBalances: nativeRows.filter((row) => !row.errorReason).map(mapNativeTokenBalance),
+        balances: flattenGatewayResults(response.payload.balances).map(mapContractTokenBalance),
+        errors: networkErrors([
+          // A native balance row can report its own error.
+          ...(response.payload.nativeBalances ?? []).flatMap((group) => [
+            group,
+            ...(group.results ?? []).map((row) => ({
+              chainId: row.chainId ?? group.chainId,
+              errorReason: row.errorReason
+            }))
+          ]),
+          ...(response.payload.balances ?? [])
+        ])
+      };
+    });
   }
 
   async getSolanaBalances(params: GetSolanaBalancesParams): Promise<SolanaBalancesResult> {
@@ -719,7 +740,8 @@ export class IndexerClientImpl implements IndexerClient {
     return this.decodeResponse(IndexerOperation.getTransactionHistory, response.statusCode, () => ({
       status: response.statusCode,
       page: mapTokenBalancesPage(response.payload.page),
-      transactions: flattenGatewayResults(response.payload.transactions).map(mapTransaction)
+      transactions: flattenGatewayResults(response.payload.transactions).map(mapTransaction),
+      errors: networkErrors(response.payload.transactions ?? [])
     }));
   }
 
@@ -829,6 +851,20 @@ export class IndexerClientImpl implements IndexerClient {
 
 function flattenGatewayResults<T>(groups: Array<{ results?: T[] }> | undefined): T[] {
   return groups?.flatMap((group) => group.results ?? []) ?? [];
+}
+
+/** One entry per distinct network and reason, in response order. */
+function networkErrors(
+  entries: Array<{ chainId?: unknown; errorReason?: unknown }>
+): IndexerNetworkError[] {
+  const errors = new Map<string, IndexerNetworkError>();
+  for (const entry of entries) {
+    const reason = optionalString(entry.errorReason, 'errorReason');
+    if (!reason) continue;
+    const chainId = requiredNumber(entry.chainId, 'chainId');
+    errors.set(`${chainId}:${reason}`, { chainId, reason });
+  }
+  return [...errors.values()];
 }
 
 function nonEmpty<T>(values: T[] | undefined): T[] | undefined {

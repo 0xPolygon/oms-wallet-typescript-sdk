@@ -1909,6 +1909,15 @@ export interface GetBalancesParams {
 }
 ```
 
+### `IndexerNetworkError`
+
+```typescript
+export interface IndexerNetworkError {
+    chainId: number;
+    reason: string;
+}
+```
+
 ### `BalancesResult`
 
 ```typescript
@@ -1917,6 +1926,7 @@ export interface BalancesResult {
     page?: TokenBalancesPage;
     nativeBalances: NativeTokenBalance[];
     balances: ContractTokenBalance[];
+    errors: IndexerNetworkError[];
 }
 ```
 
@@ -2133,6 +2143,7 @@ export interface TransactionHistoryResult {
     status: number;
     page?: TokenBalancesPage;
     transactions: Transaction[];
+    errors: IndexerNetworkError[];
 }
 ```
 

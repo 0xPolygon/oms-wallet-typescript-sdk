@@ -158,6 +158,39 @@ describe('IndexerClient EVM', () => {
     });
   });
 
+  it('lists the networks that failed to answer and keeps the results of the others', async () => {
+    const native = {
+      accountAddress: evmWallet,
+      name: 'POL',
+      symbol: 'POL',
+      balance: '1',
+      chainId: 137
+    };
+    const failed = { chainId: 1, errorReason: 'node unavailable' };
+    const { indexer } = indexerReplying({
+      nativeBalances: [
+        { chainId: 137, results: [native] },
+        { chainId: 1, errorReason: '', results: [{ chainId: 1, errorReason: 'node unavailable' }] },
+        { chainId: 10, results: [{ errorReason: 'timeout' }] }
+      ],
+      balances: [failed],
+      transactions: [failed, failed]
+    });
+
+    const balances = await indexer.getBalances({ walletAddress: evmWallet });
+    expect(balances.nativeBalances).toMatchObject([{ chainId: 137, balance: '1' }]);
+    expect(balances.errors).toEqual([
+      { chainId: 1, reason: 'node unavailable' },
+      { chainId: 10, reason: 'timeout' }
+    ]);
+    await expect(
+      indexer.getTransactionHistory({ walletAddress: evmWallet })
+    ).resolves.toMatchObject({
+      transactions: [],
+      errors: [{ chainId: 1, reason: 'node unavailable' }]
+    });
+  });
+
   it('queries mainnets when networks are omitted', async () => {
     const { indexer, body } = indexerReplying({
       page: { page: 0, pageSize: 40, more: false },

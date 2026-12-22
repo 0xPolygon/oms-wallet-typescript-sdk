@@ -208,6 +208,7 @@
       "symbols": [
         "IndexerClient",
         "GetBalancesParams",
+        "IndexerNetworkError",
         "BalancesResult",
         "GetSolanaBalancesParams",
         "SolanaBalancesResult",
