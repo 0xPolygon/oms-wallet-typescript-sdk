@@ -147,18 +147,21 @@ describe('Tron transfers, calls and fees', () => {
   });
 
   it.each([
-    ['WaaS omits the applied cap', null, 'INVALID_RESPONSE'],
-    ['WaaS reports a cap above it', '500001', 'FEE_LIMIT_EXCEEDED']
-  ])('refuses a maxBurn quote when %s, with nothing sent', async (_, quoted, code) => {
+    // A malformed answer is retryable, so the operation stays resumable.
+    ['WaaS omits the applied cap', null, 'INVALID_RESPONSE', { status: 'preparing' }],
+    [
+      'WaaS reports a cap above it',
+      '500001',
+      'FEE_LIMIT_EXCEEDED',
+      { status: 'failed', error: 'FEE_LIMIT_EXCEEDED' }
+    ]
+  ])('refuses a maxBurn quote when %s, with nothing sent', async (_, quoted, code, stored) => {
     const h = sdkHarness();
     h.remote.tronQuotedMaxBurn = quoted;
     await expect(
       h.client.tron.sendTransfer({ idempotencyKey: 'trx-burn-3', ...transfer, maxBurn: '500000' })
     ).rejects.toMatchObject({ code });
-    expect(await h.client.tron.getOperation('trx-burn-3')).toMatchObject({
-      status: 'failed',
-      error: code
-    });
+    expect(await h.client.tron.getOperation('trx-burn-3')).toMatchObject(stored);
     expect(h.remote.callsTo('Execute')).toHaveLength(0);
   });
 

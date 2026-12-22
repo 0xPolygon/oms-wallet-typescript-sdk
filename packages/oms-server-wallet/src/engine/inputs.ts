@@ -479,18 +479,13 @@ export function requireMessage(message: unknown, checkSurrogates: boolean): stri
 }
 
 /**
- * Whether a prepare or sign request failed without a verified WaaS answer (network failure,
- * timeout, oversized response or an unexpected error): the operation stays `preparing`, so calling
- * again with the same key resumes it. A quote or signature that was produced but never received
- * is harmless: nothing executes it.
+ * Whether repeating a failed prepare or sign request can get past it: no verified WaaS answer, or
+ * an error the caller is told is retryable. The operation stays `preparing`, so calling again with
+ * the same key resumes it. A quote or signature that was produced but never received is harmless:
+ * nothing executes it.
  */
 export function isTransientFailure(error: unknown): boolean {
-  return (
-    !(error instanceof WalletError) ||
-    error.code === 'UPSTREAM_UNAVAILABLE' ||
-    error.code === 'CONFIGURATION' ||
-    error.code === 'RESPONSE_TOO_LARGE'
-  );
+  return !(error instanceof WalletError) || error.retryable || error.code === 'CONFIGURATION';
 }
 
 /** A `send*` caller's `onPrepared`, run with the quoted operation before Execute. */

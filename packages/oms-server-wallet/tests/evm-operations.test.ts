@@ -152,6 +152,29 @@ describe('EVM execution settlement', () => {
     ).toBe('quoted');
   });
 
+  it.each([
+    ['prepareTransfer', 'PrepareEthereumTransaction', EVM_TRANSFER, 'quoted'],
+    ['signMessage', 'SignMessage', { chainId: 137 as const, message: 'hi' }, 'signed']
+  ] as const)(
+    'asks WaaS again when %s is repeated after a retryable refusal',
+    async (method, rpc, input, status) => {
+      const h = sdkHarness();
+      const request = h.remote.request.bind(h.remote);
+      let refusals = 1;
+      h.remote.request = async (called, body, credential) => {
+        if (called === rpc && refusals-- > 0) throw new UpstreamError(7316, called);
+        return request(called, body, credential);
+      };
+      const call = () =>
+        (h.client.evm[method] as (value: unknown) => Promise<unknown>)({
+          idempotencyKey: 'retry-same-key',
+          ...input
+        });
+      await expect(call()).rejects.toMatchObject({ retryable: true });
+      expect(await call()).toMatchObject({ status });
+    }
+  );
+
   it('treats a TransactionFailed status read as no information and keeps waiting', async () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
