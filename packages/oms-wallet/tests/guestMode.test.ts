@@ -349,14 +349,15 @@ describe('guest mode', () => {
   });
 
   describe('when the answer to an upgrade is lost', () => {
-    async function lostUpgrade() {
+    async function lostUpgrade({ committed = true } = {}) {
       const waas = installWaas();
       const storage = new MemoryStorageManager();
       const { wallet } = createWallet({ storage });
       const guestWallet = (await wallet.signInAsGuest()).wallet;
       await wallet.startEmailLink({ email: 'user@example.com' });
       const code = waas.sentCodes.get('user@example.com')!;
-      waas.loseAnswer('LinkAndSwitchAccount');
+      if (committed) waas.loseAnswer('LinkAndSwitchAccount');
+      else waas.on('LinkAndSwitchAccount', () => new Response(null, { status: 502 }));
       const expectUpgraded = async () => {
         expect(wallet.session?.auth).toEqual({ type: 'email', email: 'user@example.com' });
         expect(storage.get(testStorageKeys.guest)).toBeNull();
@@ -395,6 +396,43 @@ describe('guest mode', () => {
         await expectUpgraded();
         // A guest sign-in would have taken the key back from the account.
         expect(waas.requestsOf('CompleteAuth')).toHaveLength(signIns);
+      }
+    );
+
+    it.each([
+      { upgrade: 'committed', ask: 'answers', session: 'email', identity: 'email', signIns: 0 },
+      {
+        upgrade: 'not committed',
+        ask: 'answers',
+        session: 'guest',
+        identity: 'device',
+        signIns: 1
+      },
+      { upgrade: 'committed', ask: 'fails', session: undefined, identity: 'email', signIns: 0 },
+      {
+        upgrade: 'not committed',
+        ask: 'says ended',
+        session: 'guest',
+        identity: 'device',
+        signIns: 1
+      }
+    ])(
+      'renews the guest after an upgrade that was $upgrade, when asking WaaS $ask',
+      async ({ upgrade, ask, session, identity, signIns }) => {
+        const { waas, wallet, code } = await lostUpgrade({ committed: upgrade === 'committed' });
+        waas.failToSend('UseWallet', 1);
+        await wallet.completeEmailLink({ code }).catch(() => {});
+        expect(wallet.session?.auth.type).toBe('guest');
+        const before = waas.requestsOf('CompleteAuth').length;
+        if (ask === 'fails') waas.failToSend('UseWallet', 1);
+        if (ask === 'says ended') waas.fail('UseWallet', 'KeyExpired');
+        waas.fail('ListAccounts', 'KeyExpired');
+
+        await wallet.listAccounts().catch(() => {});
+
+        expect(waas.requestsOf('CompleteAuth')).toHaveLength(before + signIns);
+        expect(waas.credentialOf(GUEST_CREDENTIAL)?.identity.type).toBe(identity);
+        expect(wallet.session?.auth.type).toBe(session);
       }
     );
 

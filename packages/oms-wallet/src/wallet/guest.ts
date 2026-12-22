@@ -16,6 +16,7 @@ import type { CompleteAuthSent, State } from './state.js';
 import type { Wallets } from './wallets.js';
 
 import {
+  isCredentialEndedError,
   isOMSWalletError,
   isUnauthorizedError,
   OMSWalletSessionError,
@@ -199,6 +200,19 @@ export class Guest {
           return false;
         }
         if (this.adopt(at)) return true;
+        // An upgrade whose answer was lost may have moved the key to the account.
+        if (at.upgrade) {
+          try {
+            if (await this.settleUpgrade(at, WalletOperation.signInAsGuest)) return true;
+          } catch (error) {
+            // The upgrade stands even when the wallet could not be bound after it.
+            if (at.signIn.auth.type !== 'guest') return true;
+            // Without an answer the guest is not signed in again. An upgraded key has a fresh
+            // credential, so one WaaS says has ended is still the guest's.
+            if (!isCredentialEndedError(error)) throw error;
+            at.upgrade = undefined;
+          }
+        }
         await this.refreshGuestSession(at, WalletOperation.signInAsGuest, false);
         return true;
       };
