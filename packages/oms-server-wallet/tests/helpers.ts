@@ -74,6 +74,21 @@ export class MemoryStore implements StateStore {
   }
 }
 
+export const testOidc = {
+  issuer: 'https://issuer.example',
+  audience: 'oms-server-wallet',
+  getIdToken: async () => ({
+    token: `fixture-${crypto.randomUUID()}`,
+    expiresAt: Math.floor(Date.now() / 1000) + 300
+  })
+};
+export const EVM_TRANSFER = {
+  chainId: 137 as const,
+  to: '0x2222222222222222222222222222222222222222',
+  asset: 'native',
+  amount: '1000'
+};
+
 export class FakeWaas implements RpcTransport {
   wallet: FakeWallet | undefined;
   /** Solana, Tron and any extra wallets the identity holds besides the EVM one. */
@@ -82,6 +97,9 @@ export class FakeWaas implements RpcTransport {
   pageSize = 100;
   calls: { method: string; body: Record<string, unknown>; credential?: string }[] = [];
   nonces = new Map<string, bigint>();
+  callsTo(method: string) {
+    return this.calls.filter((call) => call.method === method);
+  }
   private evmTxnCount = 0;
   revoked = new Set<string>();
   sponsored = true;
@@ -324,12 +342,7 @@ export function sdkHarness<TApproval extends ApprovalMode = 'allow-immediate'>(
         ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
-          issuer: 'https://issuer.example',
-          audience: 'oms-server-wallet',
-          getIdToken: async () => ({
-            token: `fixture-${crypto.randomUUID()}`,
-            expiresAt: Math.floor(Date.now() / 1000) + 300
-          })
+          ...testOidc
         },
         storage: { encryptedStore: store },
         executor,

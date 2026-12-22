@@ -15,7 +15,8 @@ import {
   testCredential,
   testEnvironment,
   waasErrorResponse,
-  testStorageKeys
+  testStorageKeys,
+  quoteResponse
 } from './fixtures/helpers.js';
 
 afterEach(() => {
@@ -208,16 +209,9 @@ describe('WalletClient sliding credential expiry', () => {
   );
 
   it('ends the session when Execute is rejected for the session credential', async () => {
-    const prepared = {
-      txnId: 'txn-1',
-      status: 'quoted',
-      feeOptions: [],
-      sponsored: true,
-      expiresAt: '2099-01-01T00:00:00Z'
-    };
     let execute = () => waasErrorResponse('KeyExpired');
     const fetchMock = stubWaas({
-      '/PrepareEthereumTransaction': () => jsonResponse(prepared),
+      '/PrepareEthereumTransaction': () => quoteResponse(),
       '/Execute': () => execute(),
       '/TransactionStatus': () => waasErrorResponse('KeyExpired')
     });
@@ -1090,15 +1084,6 @@ describe('WalletClient request deadline', () => {
     }
   }
 
-  const sponsoredPrepareResponse = () =>
-    jsonResponse({
-      txnId: 'txn-1',
-      status: 'quoted',
-      feeOptions: [],
-      sponsored: true,
-      expiresAt: '2099-01-01T00:00:00Z'
-    });
-
   function waasExecuteError(name: string, code: number, status: number) {
     return new Response(JSON.stringify({ error: name, code, msg: name, status }), {
       status,
@@ -1109,7 +1094,7 @@ describe('WalletClient request deadline', () => {
   /** Stubs WaaS for a sponsored transaction whose `Execute` answers `execute`. */
   function stubTransaction(execute: Handler) {
     return stubWaas({
-      '/PrepareEthereumTransaction': sponsoredPrepareResponse,
+      '/PrepareEthereumTransaction': () => quoteResponse(),
       '/Execute': execute,
       '/TransactionStatus': () => jsonResponse({ status: 'executed', txnHash: '0xhash' })
     });
@@ -1191,7 +1176,7 @@ describe('WalletClient request deadline', () => {
       const fetchMock = stubWaas({
         '/PrepareEthereumTransaction': () => {
           signer.signing = signing;
-          return sponsoredPrepareResponse();
+          return quoteResponse();
         },
         '/Execute': () => jsonResponse({ status: 'pending' })
       });

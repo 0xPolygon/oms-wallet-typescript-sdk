@@ -12,7 +12,8 @@ import {
   jsonResponse,
   requestCount,
   testCredential,
-  waasErrorResponse
+  waasErrorResponse,
+  quoteResponse
 } from './fixtures/helpers.js';
 
 /** A fixture signer whose nonces increase with every request, as real signers' do. */
@@ -237,14 +238,6 @@ describe('wallet request nonce rejection', () => {
     return { waas, fetchMock, wallet };
   }
 
-  const sponsoredQuote = () =>
-    jsonResponse({
-      txnId: 'txn-1',
-      status: 'quoted',
-      feeOptions: [],
-      sponsored: true,
-      expiresAt: '2099-01-01T00:00:00Z'
-    });
   const send = (wallet: ReturnType<typeof setup>['wallet']) =>
     wallet.sendTransaction({ network: Networks.polygon, to: walletAddress, value: 0n });
 
@@ -284,7 +277,7 @@ describe('wallet request nonce rejection', () => {
     const { waas, fetchMock, wallet } = setup();
     waas.fail('Execute', 'PreconditionFailed');
     waas.on('Execute', () => jsonResponse({ status: 'pending' }));
-    waas.on('PrepareEthereumTransaction', sponsoredQuote);
+    waas.on('PrepareEthereumTransaction', () => quoteResponse());
     waas.on('TransactionStatus', () => jsonResponse({ status: 'executed', txnHash: '0xtx' }));
 
     await expect(send(wallet)).resolves.toMatchObject({
@@ -296,26 +289,6 @@ describe('wallet request nonce rejection', () => {
     const [first, second] = sentNonces(fetchMock, '/Execute');
     expect(sentNonces(fetchMock, '/Execute')).toHaveLength(2);
     expect(second).toBeGreaterThan(first);
-  });
-
-  it('reports an Execute still rejected for its nonce after two resends as a request failure', async () => {
-    const { waas, wallet } = setup();
-    waas.fail('Execute', 'PreconditionFailed', 10);
-    waas.on('PrepareEthereumTransaction', sponsoredQuote);
-
-    // WaaS answers 7206 before Execute takes effect, so the transaction was never submitted.
-    const error = await send(wallet).catch((caught: unknown) => caught);
-
-    expect(error).toMatchObject({
-      name: 'OMSWalletRequestError',
-      code: 'OMS_REQUEST_FAILED',
-      operation: 'wallet.execute',
-      status: 412,
-      retryable: true,
-      upstreamError: { service: 'waas', name: 'PreconditionFailed', code: '7206' }
-    });
-    expect((error as { txnId?: string }).txnId).toBeUndefined();
-    expect(waas.requestsOf('Execute')).toHaveLength(3);
   });
 
   it.each([

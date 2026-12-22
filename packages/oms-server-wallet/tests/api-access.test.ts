@@ -2,12 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { SecretKeyAccess } from '../src/apiAccess.js';
 import { environmentFromSecretKey } from '../src/environment.js';
-import { WalletError } from '../src/errors.js';
 import { IndexerClient } from '../src/indexer.js';
 import { generateCredential } from '../src/protocol.js';
 import { WaasTransport } from '../src/transport.js';
-import { createServerWallet, createServerWalletService } from '../src/wallet.js';
-import { StaticAccess, TEST_API_KEYS, sdkHarness } from './helpers.js';
+import { StaticAccess, sdkHarness } from './helpers.js';
 
 const SECRET_KEY = 'sk_dev_sdbx_01m8rs0r5cefrsgjxavbv4ypsr';
 const API_SECRET = 'api-secret-value';

@@ -10,7 +10,7 @@ import {
 } from '../src';
 import { MemoryStorageManager } from '../src/storageManager';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { MockSigner, jsonResponse } from './fixtures/helpers.js';
+import { MockSigner, jsonResponse, quoteResponse } from './fixtures/helpers.js';
 import { testWalletAccount } from './fixtures/walletAccount.js';
 vi.mock('../src/attestation', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
@@ -38,12 +38,9 @@ async function signedInOms(waas: FakeWaas): Promise<OMSWallet> {
 
 function quote(waas: FakeWaas, options: { sponsored?: boolean; feeOptions?: unknown[] } = {}) {
   waas.on('PrepareEthereumTransaction', () =>
-    jsonResponse({
-      txnId: 'txn-1',
-      status: 'quoted',
+    quoteResponse({
       feeOptions: options.feeOptions ?? [],
-      sponsored: options.sponsored ?? true,
-      expiresAt: '2099-01-01T00:00:00Z'
+      sponsored: options.sponsored ?? true
     })
   );
   waas.on('Execute', () => jsonResponse({ status: 'pending' }));

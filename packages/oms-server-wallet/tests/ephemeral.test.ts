@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { TypedDataInput } from '@polygonlabs/oms-server-wallet-sdk';
 
 import { createServerWalletInternal } from '../src/wallet.js';
-import { FakeWaas, TEST_API_KEYS, sdkHarness } from './helpers.js';
+import { FakeWaas, TEST_API_KEYS, sdkHarness, testOidc } from './helpers.js';
 
 const usdt = 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf';
 const tronTypedData: TypedDataInput = {
@@ -25,12 +25,7 @@ const ephemeral = (remote: FakeWaas, oidc: { sessionLifetimeSeconds?: number } =
       ...TEST_API_KEYS,
       oidc: {
         subject: 'customer-1',
-        issuer: 'https://issuer.example',
-        audience: 'oms-server-wallet',
-        getIdToken: async () => ({
-          token: `fixture-${crypto.randomUUID()}`,
-          expiresAt: Math.floor(Date.now() / 1000) + 300
-        }),
+        ...testOidc,
         ...oidc
       },
       storage: 'memory',
@@ -45,19 +40,17 @@ async function provisioned() {
   await h.client.createOrRestore({ families: ['evm', 'solana', 'tron'] });
   return h.remote;
 }
-const calls = (remote: FakeWaas, method: string) =>
-  remote.calls.filter((call) => call.method === method);
 
 describe('createServerWallet({ storage: "memory" })', () => {
   it('restores existing wallets and signs on every family with WaaS verification', async () => {
     const remote = await provisioned();
-    const before = calls(remote, 'CreateWallet').length;
-    const listsBefore = calls(remote, 'ListWallets').length;
+    const before = remote.callsTo('CreateWallet').length;
+    const listsBefore = remote.callsTo('ListWallets').length;
     const wallet = ephemeral(remote);
     const snapshot = await wallet.restore();
     expect(Object.keys(snapshot.wallets).sort()).toEqual(['evm', 'solana', 'tron']);
-    expect(calls(remote, 'ListWallets')).toHaveLength(listsBefore);
-    expect(calls(remote, 'CompleteAuth').at(-1)?.body.lifetime).toBe(3600);
+    expect(remote.callsTo('ListWallets')).toHaveLength(listsBefore);
+    expect(remote.callsTo('CompleteAuth').at(-1)?.body.lifetime).toBe(3600);
 
     await expect(
       wallet.evm.signMessage({
@@ -94,7 +87,7 @@ describe('createServerWallet({ storage: "memory" })', () => {
         typedData: tronTypedData
       })
     ).resolves.toMatchObject({ verified: true });
-    expect(calls(remote, 'CreateWallet')).toHaveLength(before);
+    expect(remote.callsTo('CreateWallet')).toHaveLength(before);
   });
 
   it('close revokes the credential, blocks every later or queued call, and can be retried', async () => {
@@ -111,9 +104,9 @@ describe('createServerWallet({ storage: "memory" })', () => {
     remote.failRevoke = false;
     await wallet.close();
     expect(remote.revoked.has(credentialId!)).toBe(true);
-    const revokes = calls(remote, 'RevokeCredential').length;
+    const revokes = remote.callsTo('RevokeCredential').length;
     await wallet.close();
-    expect(calls(remote, 'RevokeCredential')).toHaveLength(revokes);
+    expect(remote.callsTo('RevokeCredential')).toHaveLength(revokes);
 
     for (const call of [
       () => wallet.inspect(),
@@ -167,12 +160,7 @@ describe('transactions on in-memory handles', () => {
         ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
-          issuer: 'https://issuer.example',
-          audience: 'oms-server-wallet',
-          getIdToken: async () => ({
-            token: `fixture-${crypto.randomUUID()}`,
-            expiresAt: Math.floor(Date.now() / 1000) + 300
-          })
+          ...testOidc
         },
         storage: 'memory',
         approval: 'allow-immediate'
@@ -203,6 +191,6 @@ describe('transactions on in-memory handles', () => {
       (await wallet.evm.waitForOperation('eph-pay-1', { timeoutMs: 2000, pollIntervalMs: 10 }))
         .outcome
     ).toBe('executed');
-    expect(calls(remote, 'CreateWallet')).toHaveLength(3); // only the durable provisioning
+    expect(remote.callsTo('CreateWallet')).toHaveLength(3); // only the durable provisioning
   });
 });

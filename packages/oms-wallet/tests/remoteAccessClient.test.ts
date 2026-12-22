@@ -6,7 +6,7 @@ import { Networks } from '../src/networks';
 import { feeOptionSelection } from '../src/types/transactionTypes';
 import { TransactionStatus } from '../src/types/waas';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { jsonResponse, waasErrorResponse } from './fixtures/helpers.js';
+import { jsonResponse } from './fixtures/helpers.js';
 import { BAD_CHECKSUM_ADDRESS, checksumError } from './fixtures/addresses.js';
 
 const SIGNER_ADDRESS = '0x1111111111111111111111111111111111111111';

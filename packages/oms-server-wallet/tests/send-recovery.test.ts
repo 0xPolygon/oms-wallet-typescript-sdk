@@ -3,16 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { UpstreamError } from '@polygonlabs/oms-server-wallet-sdk';
 
 import { createServerWalletInternal } from '../src/wallet.js';
-import { TEST_API_KEYS, sdkHarness } from './helpers.js';
+import { TEST_API_KEYS, sdkHarness, testOidc, EVM_TRANSFER } from './helpers.js';
 
-const transfer = {
-  chainId: 137 as const,
-  to: '0x2222222222222222222222222222222222222222',
-  asset: 'native',
-  amount: '1000'
-};
-const executes = (h: ReturnType<typeof sdkHarness>) =>
-  h.remote.calls.filter((call) => call.method === 'Execute');
+const executes = (h: ReturnType<typeof sdkHarness>) => h.remote.callsTo('Execute');
 
 describe('onPrepared on send*', () => {
   it('runs with the quoted operation before Execute, so the txnId can be saved first', async () => {
@@ -20,7 +13,7 @@ describe('onPrepared on send*', () => {
     const seen: { status: string; txnId?: string; executesBefore: number }[] = [];
     const sent = await h.client.evm.sendTransfer({
       idempotencyKey: 'hooked-send-1',
-      ...transfer,
+      ...EVM_TRANSFER,
       onPrepared: (operation) => {
         seen.push({
           status: operation.status,
@@ -60,19 +53,14 @@ describe('onPrepared on send*', () => {
 describe('waitForTransaction', () => {
   it('waits by txnId from a handle with no record of the operation', async () => {
     const h = sdkHarness();
-    const sent = await h.client.evm.sendTransfer({ idempotencyKey: 'wait-txn-1', ...transfer });
+    const sent = await h.client.evm.sendTransfer({ idempotencyKey: 'wait-txn-1', ...EVM_TRANSFER });
     // A fresh in-memory handle that never restored: the read binds existing wallets first.
     const other = createServerWalletInternal(
       {
         ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
-          issuer: 'https://issuer.example',
-          audience: 'oms-server-wallet',
-          getIdToken: async () => ({
-            token: `fixture-${crypto.randomUUID()}`,
-            expiresAt: Math.floor(Date.now() / 1000) + 300
-          })
+          ...testOidc
         },
         storage: 'memory'
       },
@@ -91,7 +79,7 @@ describe('waitForTransaction', () => {
     const h = sdkHarness({ clock: () => now });
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'wait-txn-2',
-      ...transfer
+      ...EVM_TRANSFER
     });
     h.remote.txnStatus = 'quoted';
     now = Date.parse(prepared.quote!.expiresAt) + 121_000;
@@ -105,7 +93,7 @@ describe('waitForTransaction', () => {
 
   it('reports an inconclusive TransactionFailed read as unknown and keeps waiting', async () => {
     const h = sdkHarness();
-    const sent = await h.client.evm.sendTransfer({ idempotencyKey: 'wait-txn-3', ...transfer });
+    const sent = await h.client.evm.sendTransfer({ idempotencyKey: 'wait-txn-3', ...EVM_TRANSFER });
     h.remote.evmStatusError = 7306;
     expect(await h.client.evm.getTransactionStatus(sent.quote!.txnId)).toEqual({
       txnId: sent.quote!.txnId,

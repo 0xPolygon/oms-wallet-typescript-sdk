@@ -8,8 +8,8 @@ import {
 } from '../src/protocol.js';
 import { UpstreamError, WalletError } from '../src/errors.js';
 import { environmentFromSecretKey } from '../src/environment.js';
-import { WaasTransport, boundedText } from '../src/transport.js';
-import { StaticAccess, testIndexer } from './helpers.js';
+import { WaasTransport } from '../src/transport.js';
+import { StaticAccess } from './helpers.js';
 
 /** A WaaS transport over `fetcher` with a fixed token, trusting the dev debug enclave. */
 function testTransport(
@@ -24,7 +24,6 @@ function testTransport(
     fetcher
   );
 }
-import { EVM_NETWORKS } from '../src/internal/protocol/networks.js';
 
 describe('WaaS request protocol', () => {
   it('accepts null token fields in fee options, as live WaaS sends them for TRX', () => {

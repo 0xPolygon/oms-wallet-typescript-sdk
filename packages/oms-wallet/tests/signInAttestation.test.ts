@@ -4,7 +4,7 @@ import { WalletClientImpl } from '../src/clients/walletClient';
 import { verifyAttestationDocument } from '../src/internal/protocol/attestation';
 import { MemoryStorageManager } from '../src/storageManager';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { MockSigner, testEnvironment } from './fixtures/helpers.js';
+import { MockSigner, testEnvironment, fakeJwt } from './fixtures/helpers.js';
 
 vi.mock('../src/internal/protocol/attestation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/internal/protocol/attestation')>()),
@@ -45,11 +45,6 @@ function createWallet(): WalletClientImpl {
     credentialSigner: new MockSigner(),
     trustedPcr0s: ['1'.repeat(96)]
   });
-}
-
-function fakeJwt(payload: Record<string, unknown>): string {
-  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  return `${encode({ alg: 'none' })}.${encode(payload)}.sig`;
 }
 
 const signInCalls = () =>

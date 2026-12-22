@@ -32,7 +32,7 @@ describe('EVM contract calls', () => {
       status: 'pending',
       transaction: { to: usdc, value: '0', data }
     });
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
+    expect(h.remote.callsTo('Execute')).toHaveLength(1);
   });
 
   it('accepts pre-encoded calldata and a native value', async () => {

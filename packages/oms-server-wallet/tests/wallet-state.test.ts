@@ -2,12 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import type { StateStore } from '@polygonlabs/oms-server-wallet-sdk';
 
-import { chainQuoteSchema, isWalletAddress, walletFamily } from '../src/protocol.js';
-import { FakeWaas, SOLANA_ADDRESS, TRON_ADDRESS, sdkHarness } from './helpers.js';
+import { isWalletAddress } from '../src/protocol.js';
+import { SOLANA_ADDRESS, TRON_ADDRESS, sdkHarness } from './helpers.js';
 
 const read = async (store: StateStore) => JSON.parse((await store.read('wallet'))!);
-const calls = (remote: FakeWaas, method: string) =>
-  remote.calls.filter((call) => call.method === method);
 
 describe('strict wallet state validation', () => {
   it('keeps inspect() and getOperation() strictly read-only with zero store writes', async () => {
@@ -65,15 +63,14 @@ describe('one wallet per network family', () => {
     const created = await h.client.createOrRestore({ families: ['evm', 'solana', 'tron'] });
     expect(created.wallets.solana?.address).toBe(SOLANA_ADDRESS);
     expect(created.wallets.tron?.address).toBe(TRON_ADDRESS);
-    expect(created.wallets.evm).toEqual(created.wallets.evm);
-    expect(calls(h.remote, 'CreateWallet').map((call) => call.body.networkFamily)).toEqual([
+    expect(h.remote.callsTo('CreateWallet').map((call) => call.body.networkFamily)).toEqual([
       'evm',
       'solana',
       'tron'
     ]);
     expect(await h.create().createOrRestore({ families: ['tron', 'solana'] })).toEqual(created);
-    expect(calls(h.remote, 'CreateWallet')).toHaveLength(3);
-    expect(calls(h.remote, 'CompleteAuth')).toHaveLength(1);
+    expect(h.remote.callsTo('CreateWallet')).toHaveLength(3);
+    expect(h.remote.callsTo('CompleteAuth')).toHaveLength(1);
   });
 
   it('binds every held wallet to a new credential after expiry', async () => {
@@ -84,12 +81,12 @@ describe('one wallet per network family', () => {
     await h.store.write('wallet', JSON.stringify(state));
     const restored = await h.create().createOrRestore({ families: ['solana'] });
     expect(restored.wallets).toEqual(first.wallets);
-    expect(calls(h.remote, 'UseWallet').map((call) => call.body.walletId)).toEqual([
+    expect(h.remote.callsTo('UseWallet').map((call) => call.body.walletId)).toEqual([
       'wallet-1',
       'wallet-sol',
       'wallet-trx'
     ]);
-    expect(calls(h.remote, 'CreateWallet')).toHaveLength(3);
+    expect(h.remote.callsTo('CreateWallet')).toHaveLength(3);
   });
 
   it('lists wallets before adding a new family to an existing identity', async () => {
@@ -104,9 +101,9 @@ describe('one wallet per network family', () => {
     const snapshot = await h.client.createOrRestore({ families: ['solana', 'tron'] });
     expect(snapshot.wallets.solana?.id).toBe('wallet-sol-existing');
     expect(snapshot.wallets.tron?.id).toBe('wallet-trx');
-    expect(calls(h.remote, 'ListWallets')).toHaveLength(1);
-    expect(calls(h.remote, 'CompleteAuth')).toHaveLength(1);
-    expect(calls(h.remote, 'CreateWallet').map((call) => call.body.networkFamily)).toEqual([
+    expect(h.remote.callsTo('ListWallets')).toHaveLength(1);
+    expect(h.remote.callsTo('CompleteAuth')).toHaveLength(1);
+    expect(h.remote.callsTo('CreateWallet').map((call) => call.body.networkFamily)).toEqual([
       'evm',
       'tron'
     ]);
@@ -122,7 +119,7 @@ describe('one wallet per network family', () => {
     );
     expect(Object.keys((await h.create().inspect()).wallets)).toHaveLength(3);
     await h.create().createOrRestore({ families: ['evm'] });
-    expect(calls(h.remote, 'ListWallets').map((call) => call.body.page)).toEqual([
+    expect(h.remote.callsTo('ListWallets').map((call) => call.body.page)).toEqual([
       { cursor: '1', limit: 100 },
       { cursor: '2', limit: 100 }
     ]);
@@ -190,7 +187,7 @@ describe('one wallet per network family', () => {
     expect(snapshot.wallets.tron?.networkFamily).toBe('tron');
     expect(snapshot.wallets.tron?.id).not.toBe('x');
     expect(
-      calls(h.remote, 'CreateWallet').filter((c) => c.body.networkFamily === 'tron')
+      h.remote.callsTo('CreateWallet').filter((c) => c.body.networkFamily === 'tron')
     ).toHaveLength(1);
   });
 });

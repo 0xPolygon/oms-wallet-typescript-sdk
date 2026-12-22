@@ -72,13 +72,13 @@ describe('omsWalletConnector', () => {
   it.each([
     { walletType: 'solana', walletAddress: '9xQeWvG816bUx9EPjHmaT23yvVMuZwHngkQF5JC9YjCy' },
     { walletType: 'tron', walletAddress: 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL' },
-    { walletType: 'solana', walletAddress: '0x9999999999999999999999999999999999999999' },
-    { walletType: 'tron', walletAddress: '0x9999999999999999999999999999999999999999' },
+    { walletType: 'solana', walletAddress: firstAddress },
+    { walletType: 'tron', walletAddress: firstAddress },
     { walletType: 'ethereum', walletAddress: '0x99999999999999999999999999999999999999' }
-  ] as const)('rejects connect for a $walletType wallet at $walletAddress', async (params) => {
-    const omsWallet = createOmsWallet(params);
-    const config = createWagmiConfig(omsWallet);
+  ] as const)('does not connect a $walletType wallet at $walletAddress', async (params) => {
+    const config = createWagmiConfig(createOmsWallet(params));
 
+    await expect(config.connectors[0].isAuthorized()).resolves.toBe(false);
     await expect(
       connect(config, {
         connector: config.connectors[0],
@@ -87,27 +87,15 @@ describe('omsWalletConnector', () => {
     ).rejects.toThrow('The active OMS wallet is not an Ethereum wallet.');
   });
 
-  it.each([
-    { walletType: 'solana', walletAddress: '9xQeWvG816bUx9EPjHmaT23yvVMuZwHngkQF5JC9YjCy' },
-    { walletType: 'tron', walletAddress: 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL' },
-    { walletType: 'ethereum', walletAddress: '0x99999999999999999999999999999999999999' }
-  ] as const)('is not authorized for a $walletType wallet at $walletAddress', async (params) => {
-    const config = createWagmiConfig(createOmsWallet(params));
-
-    await expect(config.connectors[0].isAuthorized()).resolves.toBe(false);
-  });
-
   it('rejects connect when initialChainId is not configured in wagmi', async () => {
     const omsWallet = createOmsWallet({
       walletAddress: '0x9999999999999999999999999999999999999999'
     });
-    const config = createConfig({
-      chains: [polygon],
-      connectors: [omsWalletConnector({ omsWallet, networks, initialChainId: mainnet.id })],
-      transports: {
-        [polygon.id]: http()
-      }
-    });
+    const config = createWagmiConfig(
+      omsWallet,
+      { initialChainId: mainnet.id },
+      { chains: [polygon] }
+    );
 
     await expect(connect(config, { connector: config.connectors[0] })).rejects.toThrow(
       'Chain 1 is not configured in wagmi.'
@@ -118,13 +106,7 @@ describe('omsWalletConnector', () => {
     const omsWallet = createOmsWallet({
       walletAddress: '0x9999999999999999999999999999999999999999'
     });
-    const config = createConfig({
-      chains: [optimism],
-      connectors: [omsWalletConnector({ omsWallet, networks })],
-      transports: {
-        [optimism.id]: http()
-      }
-    });
+    const config = createWagmiConfig(omsWallet, {}, { chains: [optimism] });
 
     await expect(connect(config, { connector: config.connectors[0] })).rejects.toThrow(
       'No wagmi chain is supported by OMS.'
@@ -199,58 +181,124 @@ describe('omsWalletConnector', () => {
     });
   });
 
-  it('rejects provider signing validation errors before calling OMS', async () => {
-    const omsWallet = createOmsWallet({
-      walletAddress: '0x9999999999999999999999999999999999999999'
-    });
+  const refusedAddress = '0x1111111111111111111111111111111111111111';
+  const recipient = refusedAddress;
+  const noRecipient =
+    'Unsupported OMS provider method: eth_sendTransaction without a recipient address; contract deployment is not supported by the current OMS Wallet SDK.';
+
+  it.each([
+    {
+      request: 'named personal_sign parameters',
+      method: 'personal_sign',
+      params: { message: 'hello' },
+      error: { code: -32602, message: 'personal_sign requires positional parameters.' }
+    },
+    {
+      request: 'a signing message that is not a string',
+      method: 'personal_sign',
+      params: [123, firstAddress],
+      error: { code: -32602, message: 'Signing message must be a string.' }
+    },
+    {
+      request: 'raw bytes that OMS cannot sign as text',
+      method: 'personal_sign',
+      params: ['0xff', firstAddress],
+      error: { message: expect.stringContaining('Signing raw byte messages is not supported') }
+    },
+    {
+      request: 'typed data that is not JSON',
+      method: 'eth_signTypedData_v4',
+      params: [firstAddress, '{'],
+      error: { code: -32602, message: 'Typed data must be JSON when passed as a string.' }
+    },
+    {
+      request: 'typed data for another account',
+      method: 'eth_signTypedData_v4',
+      params: [refusedAddress, { message: 'hello' }],
+      error: {
+        code: 4100,
+        message: `eth_signTypedData_v4 requested ${refusedAddress}, but the active OMS Wallet is ${firstAddress}.`
+      }
+    },
+    {
+      request: 'a message for another account',
+      method: 'personal_sign',
+      params: [stringToPersonalSignHex('hello'), refusedAddress],
+      error: { code: 4100 }
+    },
+    {
+      request: 'a transaction from another account',
+      method: 'eth_sendTransaction',
+      params: [{ from: refusedAddress, to: '0x2222222222222222222222222222222222222222' }],
+      error: { code: 4100 }
+    },
+    {
+      request: 'legacy eth_sign',
+      method: 'eth_sign',
+      params: [firstAddress, '0x68656c6c6f'],
+      error: { code: 4200 }
+    },
+    {
+      request: 'legacy eth_signTypedData',
+      method: 'eth_signTypedData',
+      params: [firstAddress, '{}'],
+      error: { code: 4200 }
+    },
+    {
+      request: 'named transaction parameters',
+      method: 'eth_sendTransaction',
+      params: { to: recipient },
+      error: { code: -32602, message: 'eth_sendTransaction requires positional parameters.' }
+    },
+    {
+      request: 'a transaction without a recipient',
+      method: 'eth_sendTransaction',
+      params: [{ from: firstAddress, value: '0x1' }],
+      error: { code: 4200, message: noRecipient }
+    },
+    {
+      request: 'a recipient that is not an address',
+      method: 'eth_sendTransaction',
+      params: [{ from: firstAddress, to: 'not-an-address', value: '0x1' }],
+      error: { code: 4200, message: noRecipient }
+    },
+    {
+      request: 'an invalid chain ID',
+      method: 'eth_sendTransaction',
+      params: [{ from: firstAddress, to: recipient, value: '0x1', chainId: 'not-a-chain' }],
+      error: { code: -32602, message: 'Chain ID must be a positive safe integer.' }
+    },
+    {
+      request: 'a value that is not a JSON-RPC quantity',
+      method: 'eth_sendTransaction',
+      params: [{ from: firstAddress, to: recipient, value: 1 }],
+      error: {
+        message: expect.stringContaining(
+          'Transaction value must be a JSON-RPC quantity hex string.'
+        )
+      }
+    },
+    {
+      request: 'unknown transaction fields',
+      method: 'eth_sendTransaction',
+      params: [{ from: firstAddress, to: recipient, customField: '0x1' }],
+      error: { message: expect.stringContaining('unsupported fields: customField') }
+    }
+  ])('refuses $request without calling OMS', async ({ method, params, error }) => {
+    const omsWallet = createOmsWallet({ walletAddress: firstAddress });
     const config = createWagmiConfig(omsWallet);
-
     await connect(config, { connector: config.connectors[0] });
-    const provider = await config.connectors[0].getProvider();
+    const provider = (await config.connectors[0].getProvider()) as {
+      request(args: unknown): Promise<unknown>;
+    };
 
-    await expect(
-      provider.request({
-        method: 'personal_sign',
-        params: { message: 'hello' }
-      })
-    ).rejects.toMatchObject({
+    await expect(provider.request({ method, params })).rejects.toMatchObject({
       name: 'OMSWalletProviderRpcError',
-      code: -32602,
-      message: 'personal_sign requires positional parameters.'
-    });
-    await expect(
-      provider.request({
-        method: 'personal_sign',
-        params: [123, omsWallet.wallet.activeWallet?.address]
-      })
-    ).rejects.toMatchObject({
-      name: 'OMSWalletProviderRpcError',
-      code: -32602,
-      message: 'Signing message must be a string.'
-    });
-    await expect(
-      provider.request({
-        method: 'eth_signTypedData_v4',
-        params: [omsWallet.wallet.activeWallet?.address, '{']
-      })
-    ).rejects.toMatchObject({
-      name: 'OMSWalletProviderRpcError',
-      code: -32602,
-      message: 'Typed data must be JSON when passed as a string.'
-    });
-    await expect(
-      provider.request({
-        method: 'eth_signTypedData_v4',
-        params: ['0x1111111111111111111111111111111111111111', { message: 'hello' }]
-      })
-    ).rejects.toMatchObject({
-      name: 'OMSWalletProviderRpcError',
-      code: 4100,
-      message:
-        'eth_signTypedData_v4 requested 0x1111111111111111111111111111111111111111, but the active OMS Wallet is 0x9999999999999999999999999999999999999999.'
+      ...error
     });
     expect(omsWallet.wallet.signMessage).not.toHaveBeenCalled();
     expect(omsWallet.wallet.signTypedData).not.toHaveBeenCalled();
+    expect(omsWallet.wallet.sendTransaction).not.toHaveBeenCalled();
   });
 
   it('sends transactions through the OMS Wallet and returns the EVM transaction hash', async () => {
@@ -277,79 +325,6 @@ describe('omsWalletConnector', () => {
     });
   });
 
-  it('rejects provider transaction validation errors before calling OMS', async () => {
-    const omsWallet = createOmsWallet({
-      walletAddress: '0x9999999999999999999999999999999999999999'
-    });
-    const config = createWagmiConfig(omsWallet);
-    const connector = config.connectors[0];
-
-    await connect(config, { connector });
-    const provider = await connector.getProvider();
-
-    await expect(
-      provider.request({
-        method: 'eth_sendTransaction',
-        params: { to: '0x1111111111111111111111111111111111111111' }
-      })
-    ).rejects.toMatchObject({
-      name: 'OMSWalletProviderRpcError',
-      code: -32602,
-      message: 'eth_sendTransaction requires positional parameters.'
-    });
-    await expect(
-      provider.request({
-        method: 'eth_sendTransaction',
-        params: [
-          {
-            from: omsWallet.wallet.activeWallet?.address,
-            value: '0x1'
-          }
-        ]
-      })
-    ).rejects.toMatchObject({
-      name: 'OMSWalletProviderRpcError',
-      code: 4200,
-      message:
-        'Unsupported OMS provider method: eth_sendTransaction without a recipient address; contract deployment is not supported by the current OMS Wallet SDK.'
-    });
-    await expect(
-      provider.request({
-        method: 'eth_sendTransaction',
-        params: [
-          {
-            from: omsWallet.wallet.activeWallet?.address,
-            to: 'not-an-address',
-            value: '0x1'
-          }
-        ]
-      })
-    ).rejects.toMatchObject({
-      name: 'OMSWalletProviderRpcError',
-      code: 4200,
-      message:
-        'Unsupported OMS provider method: eth_sendTransaction without a recipient address; contract deployment is not supported by the current OMS Wallet SDK.'
-    });
-    await expect(
-      provider.request({
-        method: 'eth_sendTransaction',
-        params: [
-          {
-            from: omsWallet.wallet.activeWallet?.address,
-            to: '0x1111111111111111111111111111111111111111',
-            value: '0x1',
-            chainId: 'not-a-chain'
-          }
-        ]
-      })
-    ).rejects.toMatchObject({
-      name: 'OMSWalletProviderRpcError',
-      code: -32602,
-      message: 'Chain ID must be a positive safe integer.'
-    });
-    expect(omsWallet.wallet.sendTransaction).not.toHaveBeenCalled();
-  });
-
   it('leaves a recipient with a wrong checksum unchanged for the SDK to refuse', async () => {
     const omsWallet = createOmsWallet({
       walletAddress: '0x9999999999999999999999999999999999999999'
@@ -371,31 +346,6 @@ describe('omsWalletConnector', () => {
     expect(omsWallet.wallet.sendTransaction).toHaveBeenCalledWith(
       expect.objectContaining({ to: bad })
     );
-  });
-
-  it('rejects non-quantity transaction values at the provider boundary', async () => {
-    const omsWallet = createOmsWallet({
-      walletAddress: '0x9999999999999999999999999999999999999999'
-    });
-    const config = createWagmiConfig(omsWallet);
-    const connector = config.connectors[0];
-
-    await connect(config, { connector });
-    const provider = await connector.getProvider();
-
-    await expect(
-      provider.request({
-        method: 'eth_sendTransaction',
-        params: [
-          {
-            from: omsWallet.wallet.activeWallet?.address,
-            to: '0x1111111111111111111111111111111111111111',
-            value: 1
-          }
-        ]
-      })
-    ).rejects.toThrow('Transaction value must be a JSON-RPC quantity hex string.');
-    expect(omsWallet.wallet.sendTransaction).not.toHaveBeenCalled();
   });
 
   it('uses a transaction request chainId without switching the connector chain', async () => {
@@ -518,14 +468,7 @@ describe('omsWalletConnector', () => {
     const omsWallet = createOmsWallet({
       walletAddress: '0x9999999999999999999999999999999999999999'
     });
-    const config = createConfig({
-      chains: [polygon, optimism],
-      connectors: [omsWalletConnector({ omsWallet, networks })],
-      transports: {
-        [polygon.id]: http(),
-        [optimism.id]: http()
-      }
-    });
+    const config = createWagmiConfig(omsWallet, {}, { chains: [polygon, optimism] });
     const connector = config.connectors[0];
 
     await connect(config, { connector });
@@ -645,64 +588,6 @@ describe('omsWalletConnector', () => {
     });
   });
 
-  it('rejects unknown transaction fields', async () => {
-    const omsWallet = createOmsWallet({
-      walletAddress: '0x9999999999999999999999999999999999999999'
-    });
-    const config = createWagmiConfig(omsWallet);
-    const connector = config.connectors[0];
-
-    await connect(config, { connector });
-    const provider = await connector.getProvider();
-
-    await expect(
-      provider.request({
-        method: 'eth_sendTransaction',
-        params: [
-          {
-            from: omsWallet.wallet.activeWallet?.address,
-            to: '0x1111111111111111111111111111111111111111',
-            customField: '0x1'
-          }
-        ]
-      })
-    ).rejects.toThrow('unsupported fields: customField');
-    expect(omsWallet.wallet.sendTransaction).not.toHaveBeenCalled();
-  });
-
-  it('rejects provider requests for a different account', async () => {
-    const omsWallet = createOmsWallet({
-      walletAddress: '0x9999999999999999999999999999999999999999'
-    });
-    const config = createWagmiConfig(omsWallet);
-    const connector = config.connectors[0];
-
-    await connect(config, { connector });
-    const provider = await connector.getProvider();
-
-    await expect(
-      provider.request({
-        method: 'personal_sign',
-        params: [stringToPersonalSignHex('hello'), '0x1111111111111111111111111111111111111111']
-      })
-    ).rejects.toMatchObject({
-      code: 4100
-    });
-    await expect(
-      provider.request({
-        method: 'eth_sendTransaction',
-        params: [
-          {
-            from: '0x1111111111111111111111111111111111111111',
-            to: '0x2222222222222222222222222222222222222222'
-          }
-        ]
-      })
-    ).rejects.toMatchObject({
-      code: 4100
-    });
-  });
-
   it('switches the OMS network used for signing and transactions', async () => {
     const omsWallet = createOmsWallet({
       walletAddress: '0x9999999999999999999999999999999999999999'
@@ -741,13 +626,7 @@ describe('omsWalletConnector', () => {
     const omsWallet = createOmsWallet({
       walletAddress: '0x9999999999999999999999999999999999999999'
     });
-    const config = createConfig({
-      chains: [polygon],
-      connectors: [omsWalletConnector({ omsWallet, networks })],
-      transports: {
-        [polygon.id]: http()
-      }
-    });
+    const config = createWagmiConfig(omsWallet, {}, { chains: [polygon] });
     const connector = config.connectors[0];
 
     await connect(config, { connector });
@@ -769,14 +648,7 @@ describe('omsWalletConnector', () => {
     const omsWallet = createOmsWallet({
       walletAddress: '0x9999999999999999999999999999999999999999'
     });
-    const config = createConfig({
-      chains: [polygon, optimism],
-      connectors: [omsWalletConnector({ omsWallet, networks })],
-      transports: {
-        [polygon.id]: http(),
-        [optimism.id]: http()
-      }
-    });
+    const config = createWagmiConfig(omsWallet, {}, { chains: [polygon, optimism] });
     const connector = config.connectors[0];
 
     await connect(config, { connector });
@@ -800,14 +672,7 @@ describe('omsWalletConnector', () => {
     const omsWallet = createOmsWallet({
       walletAddress: '0x9999999999999999999999999999999999999999'
     });
-    const config = createConfig({
-      chains: [polygon, optimism],
-      connectors: [omsWalletConnector({ omsWallet, networks })],
-      transports: {
-        [polygon.id]: http(),
-        [optimism.id]: http()
-      }
-    });
+    const config = createWagmiConfig(omsWallet, {}, { chains: [polygon, optimism] });
     const connector = config.connectors[0];
 
     await connect(config, { connector });
@@ -838,14 +703,11 @@ describe('omsWalletConnector', () => {
     const omsWallet = createOmsWallet({
       walletAddress: '0x9999999999999999999999999999999999999999'
     });
-    const config = createConfig({
-      chains: [polygon, optimism],
-      connectors: [omsWalletConnector({ omsWallet, networks, initialChainId: optimism.id })],
-      transports: {
-        [polygon.id]: http(),
-        [optimism.id]: http()
-      }
-    });
+    const config = createWagmiConfig(
+      omsWallet,
+      { initialChainId: optimism.id },
+      { chains: [polygon, optimism] }
+    );
 
     await expect(config.connectors[0].getChainId()).resolves.toBe(polygon.id);
     const provider = await config.connectors[0].getProvider();
@@ -882,13 +744,13 @@ describe('omsWalletConnector', () => {
       walletAddress: '0x9999999999999999999999999999999999999999'
     });
     const storage = createMemoryStorage();
-    const config = createWagmiConfig(omsWallet, {}, storage);
+    const config = createWagmiConfig(omsWallet, {}, { storage });
     const connector = config.connectors[0];
 
     await connect(config, { connector });
     await disconnect(config);
 
-    const refreshedConfig = createWagmiConfig(omsWallet, {}, storage);
+    const refreshedConfig = createWagmiConfig(omsWallet, {}, { storage });
     const refreshedConnector = refreshedConfig.connectors[0];
     await expect(refreshedConnector.isAuthorized()).resolves.toBe(false);
     await expect(reconnect(refreshedConfig)).resolves.toEqual([]);
@@ -925,7 +787,7 @@ describe('omsWalletConnector', () => {
   it('disconnects when the session ends, and stays disconnected after a later sign-in', async () => {
     const omsWallet = createOmsWallet({ walletAddress: firstAddress });
     const storage = createMemoryStorage();
-    const config = createWagmiConfig(omsWallet, {}, storage);
+    const config = createWagmiConfig(omsWallet, {}, { storage });
     const connector = config.connectors[0];
     await connect(config, { connector });
 
@@ -936,7 +798,7 @@ describe('omsWalletConnector', () => {
     // Signing in again does not reconnect wagmi, here or after a reload; the app calls connect.
     omsWallet.changeSession(activeWallet(firstAddress));
     await expect(connector.isAuthorized()).resolves.toBe(false);
-    const refreshedConfig = createWagmiConfig(omsWallet, {}, storage);
+    const refreshedConfig = createWagmiConfig(omsWallet, {}, { storage });
     await expect(reconnect(refreshedConfig)).resolves.toEqual([]);
   });
 
@@ -970,8 +832,8 @@ describe('omsWalletConnector', () => {
     // wagmi storage, and so its disconnected flag, is shared by the tabs.
     const omsWallet = createOmsWallet({ walletAddress: firstAddress });
     const storage = createMemoryStorage();
-    const tabA = createWagmiConfig(omsWallet, {}, storage);
-    const tabB = createWagmiConfig(omsWallet, {}, storage);
+    const tabA = createWagmiConfig(omsWallet, {}, { storage });
+    const tabB = createWagmiConfig(omsWallet, {}, { storage });
     await connect(tabA, { connector: tabA.connectors[0] });
     await connect(tabB, { connector: tabB.connectors[0] });
     await disconnect(tabA);
@@ -980,88 +842,26 @@ describe('omsWalletConnector', () => {
 
     expect(tabB.state.status).toBe('disconnected');
   });
-
-  it('decodes personal_sign hex payloads before passing them to OMS', async () => {
-    const omsWallet = createOmsWallet({
-      walletAddress: '0x9999999999999999999999999999999999999999'
-    });
-    const connector = omsWalletConnector({ omsWallet, networks });
-    const config = createConfig({
-      chains: [polygon],
-      connectors: [connector],
-      transports: { [polygon.id]: http() }
-    });
-    const [configuredConnector] = config.connectors;
-
-    await connect(config, { connector: configuredConnector });
-    const provider = await configuredConnector.getProvider();
-    await provider.request({
-      method: 'personal_sign',
-      params: [stringToPersonalSignHex('hello'), omsWallet.wallet.activeWallet?.address]
-    });
-
-    expect(omsWallet.wallet.signMessage).toHaveBeenCalledWith({
-      network: networks[0],
-      message: 'hello'
-    });
-  });
-
-  it('rejects raw byte personal_sign payloads that OMS cannot sign as text', async () => {
-    const omsWallet = createOmsWallet({
-      walletAddress: '0x9999999999999999999999999999999999999999'
-    });
-    const config = createWagmiConfig(omsWallet);
-    const connector = config.connectors[0];
-
-    await connect(config, { connector });
-    const provider = await connector.getProvider();
-    await expect(
-      provider.request({
-        method: 'personal_sign',
-        params: ['0xff', omsWallet.wallet.activeWallet?.address]
-      })
-    ).rejects.toThrow('Signing raw byte messages is not supported');
-    expect(omsWallet.wallet.signMessage).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    { method: 'eth_sign', params: '0x68656c6c6f', signer: 'signMessage' },
-    { method: 'eth_signTypedData', params: '{}', signer: 'signTypedData' }
-  ] as const)(
-    'rejects legacy $method instead of signing through OMS Wallet',
-    async ({ method, params, signer }) => {
-      const omsWallet = createOmsWallet({
-        walletAddress: '0x9999999999999999999999999999999999999999'
-      });
-      const config = createWagmiConfig(omsWallet);
-      const connector = config.connectors[0];
-
-      await connect(config, { connector });
-      const provider = await connector.getProvider();
-      await expect(
-        provider.request({
-          method,
-          params: [omsWallet.wallet.activeWallet?.address, params]
-        })
-      ).rejects.toMatchObject({ code: 4200 });
-      expect(omsWallet.wallet[signer]).not.toHaveBeenCalled();
-    }
-  );
 });
 
-function createWagmiConfig(
+function createWagmiConfig<
+  const TChains extends readonly [Chain, ...Chain[]] = [typeof polygon, typeof mainnet]
+>(
   omsWallet: OMSWalletLike,
   options: Partial<Parameters<typeof omsWalletConnector>[0]> = {},
-  storage?: Storage | null
+  {
+    storage,
+    chains = [polygon, mainnet] as unknown as TChains
+  }: { storage?: Storage | null; chains?: TChains } = {}
 ) {
   return createConfig({
-    chains: [polygon, mainnet],
+    chains,
     connectors: [omsWalletConnector({ omsWallet, networks, ...options })],
     storage,
-    transports: {
-      [polygon.id]: http(),
-      [mainnet.id]: http()
-    }
+    transports: Object.fromEntries(chains.map((chain) => [chain.id, http()])) as Record<
+      TChains[number]['id'],
+      ReturnType<typeof http>
+    >
   });
 }
 

@@ -13,7 +13,8 @@ import {
   jsonResponse,
   testCredential,
   testEnvironment,
-  waasErrorResponse
+  waasErrorResponse,
+  quoteResponse
 } from './fixtures/helpers.js';
 import {
   BAD_CHECKSUM_ADDRESS,
@@ -44,15 +45,7 @@ function stubTransaction(
   { txnId = 'txn-1', feeOptions = [], sponsored = feeOptions.length === 0 }: Quote = {},
   status?: Record<string, unknown>
 ) {
-  waas.on(prepareMethod, () =>
-    jsonResponse({
-      txnId,
-      status: 'quoted',
-      feeOptions,
-      sponsored,
-      expiresAt: '2099-01-01T00:00:00Z'
-    })
-  );
+  waas.on(prepareMethod, () => quoteResponse({ txnId, feeOptions, sponsored }));
   waas.on('Execute', () => jsonResponse({ status: 'pending' }));
   if (status) waas.on('TransactionStatus', () => jsonResponse(status));
 }
@@ -593,6 +586,8 @@ describe('WalletClient Execute refused before submission', () => {
         code: sdkCode ?? 'OMS_REQUEST_FAILED',
         operation: 'wallet.execute',
         status,
+        // A nonce conflict or an unavailable guard can clear on a later attempt.
+        retryable: code === '7206' || code === '7316',
         upstreamError: { service: 'waas', name, code }
       });
       expect((error as { txnId?: string }).txnId).toBeUndefined();

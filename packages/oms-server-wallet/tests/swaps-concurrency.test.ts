@@ -4,7 +4,7 @@ import { MemoryStore } from './helpers.js';
 import { swapHarness } from './swap-harness.js';
 
 type Harness = Awaited<ReturnType<typeof swapHarness>>;
-const executes = (h: Harness) => h.waas.remote.calls.filter((c) => c.method === 'Execute');
+const executes = (h: Harness) => h.waas.remote.callsTo('Execute');
 const transferOn = (chainId: 137 | 8453, idempotencyKey: string) => ({
   idempotencyKey,
   chainId,

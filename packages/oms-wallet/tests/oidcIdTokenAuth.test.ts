@@ -3,9 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WalletClientImpl } from '../src/clients/walletClient';
 import { MemoryStorageManager } from '../src/storageManager';
 import { oidcIdTokenHandleHash } from '../src/utils/oidcIdToken';
-import { base64UrlEncodeString } from '../src/utils/oidcRedirect';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { MockSigner, testEnvironment, testStorageKeys } from './fixtures/helpers.js';
+import { MockSigner, testEnvironment, testStorageKeys, fakeJwt } from './fixtures/helpers.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -13,14 +12,6 @@ afterEach(() => {
 });
 
 const google = 'https://accounts.google.com';
-
-function fakeJwt(payload: Record<string, unknown>): string {
-  return [
-    base64UrlEncodeString(JSON.stringify({ alg: 'none', typ: 'JWT' })),
-    base64UrlEncodeString(JSON.stringify(payload)),
-    'signature'
-  ].join('.');
-}
 
 function setup(
   params: {

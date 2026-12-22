@@ -2,14 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { UpstreamError, WalletError, describeOperation } from '@polygonlabs/oms-server-wallet-sdk';
 
-import { sdkHarness } from './helpers.js';
-
-const transfer = {
-  chainId: 137 as const,
-  to: '0x2222222222222222222222222222222222222222',
-  asset: 'native',
-  amount: '1000'
-};
+import { sdkHarness, EVM_TRANSFER } from './helpers.js';
 
 async function editStored(
   store: ReturnType<typeof sdkHarness>['store'],
@@ -26,7 +19,7 @@ describe('EVM execution settlement', () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'refused-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     h.remote.evmExecuteRefusal = 7305;
     const failed = await h.client.evm.execute({
@@ -40,7 +33,7 @@ describe('EVM execution settlement', () => {
     });
     expect(describeOperation(failed).action).toBe('safe-to-reprepare');
     expect(await h.client.evm.getOperation('refused-1')).toMatchObject({ status: 'failed' });
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
+    expect(h.remote.callsTo('Execute')).toHaveLength(1);
     expect((await h.client.evm.listOperations({ status: 'open' })).items).toEqual([]);
   });
 
@@ -53,7 +46,7 @@ describe('EVM execution settlement', () => {
       const h = sdkHarness();
       const prepared = await h.client.evm.prepareTransfer({
         idempotencyKey: `uncertain-refusal-${code}`,
-        ...transfer
+        ...EVM_TRANSFER
       });
       h.remote.evmExecuteRefusal = code;
       const op = await h.client.evm.execute({
@@ -73,7 +66,7 @@ describe('EVM execution settlement', () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: `guard-${code}`,
-      ...transfer
+      ...EVM_TRANSFER
     });
     h.remote.evmExecuteRefusal = code;
     const op = await h.client.evm.execute({
@@ -81,7 +74,7 @@ describe('EVM execution settlement', () => {
       reviewId: prepared.reviewId!
     });
     expect(op).toMatchObject({ status: 'failed', error: 'EXECUTE_REFUSED', provenUnsent: true });
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
+    expect(h.remote.callsTo('Execute')).toHaveLength(1);
   });
 
   it.each([
@@ -94,7 +87,7 @@ describe('EVM execution settlement', () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'resend-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     const request = h.remote.request.bind(h.remote);
     const executes: unknown[] = [];
@@ -118,7 +111,7 @@ describe('EVM execution settlement', () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'resend-refused-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     const request = h.remote.request.bind(h.remote);
     let executes = 0;
@@ -147,14 +140,15 @@ describe('EVM execution settlement', () => {
       return request(method, body, credential);
     };
     await expect(
-      h.client.evm.prepareTransfer({ idempotencyKey: 'transient-1', ...transfer })
+      h.client.evm.prepareTransfer({ idempotencyKey: 'transient-1', ...EVM_TRANSFER })
     ).rejects.toThrow();
     const stuck = await h.client.evm.getOperation('transient-1');
     expect(stuck).toMatchObject({ status: 'preparing' });
     expect(describeOperation(stuck!).action).toBe('resume-original');
     drop = false;
     expect(
-      (await h.client.evm.prepareTransfer({ idempotencyKey: 'transient-1', ...transfer })).status
+      (await h.client.evm.prepareTransfer({ idempotencyKey: 'transient-1', ...EVM_TRANSFER }))
+        .status
     ).toBe('quoted');
   });
 
@@ -162,7 +156,7 @@ describe('EVM execution settlement', () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'flaky-read-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     await h.client.evm.execute({ idempotencyKey: 'flaky-read-1', reviewId: prepared.reviewId! });
     h.remote.evmStatusError = 7306;
@@ -184,7 +178,7 @@ describe('EVM execution settlement', () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'ambiguous-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     h.remote.evmExecuteRefusal = 7309;
     expect(
@@ -223,14 +217,14 @@ describe('EVM execution settlement', () => {
     const settled = await h.create().evm.refreshOperation('ambiguous-1');
     expect(settled).toMatchObject({ status: 'executed', txnHash: `0x${'ab'.repeat(32)}` });
     expect((await h.client.evm.listOperations({ status: 'open' })).items).toEqual([]);
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
+    expect(h.remote.callsTo('Execute')).toHaveLength(1);
   });
 
   it('keeps a known claim when a later status read is stale', async () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'claimed-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     expect(
       (await h.client.evm.execute({ idempotencyKey: 'claimed-1', reviewId: prepared.reviewId! }))
@@ -250,7 +244,7 @@ describe('EVM execution settlement', () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'expired-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     await editStored(h.store, 'expired-1', (op) => {
       op.quote.expiresAt = new Date(0).toISOString();
@@ -263,7 +257,7 @@ describe('EVM execution settlement', () => {
     const op = await h.client.evm.getOperation('expired-1');
     expect(op).toMatchObject({ status: 'expired', error: 'QUOTE_EXPIRED', provenUnsent: true });
     expect(describeOperation(op!).action).toBe('safe-to-reprepare');
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(0);
+    expect(h.remote.callsTo('Execute')).toHaveLength(0);
   });
 });
 
@@ -290,14 +284,14 @@ describe('EVM operation records', () => {
       status: 'failed',
       error: 'SIGNATURE_INVALID'
     });
-    expect(h.remote.calls.filter((c) => c.method === 'SignMessage')).toHaveLength(1);
+    expect(h.remote.callsTo('SignMessage')).toHaveLength(1);
   });
 
   it('lists only open operations with pagination, building the index from existing records once', async () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'open-op-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     await h.client.evm.signMessage({
       idempotencyKey: 'closed-op-1',
@@ -325,7 +319,7 @@ describe('EVM operation records', () => {
 describe('open operation index', () => {
   it('lists a new operation as open before its record is written', async () => {
     const h = sdkHarness();
-    await h.client.evm.prepareTransfer({ idempotencyKey: 'open-op-a1', ...transfer });
+    await h.client.evm.prepareTransfer({ idempotencyKey: 'open-op-a1', ...EVM_TRANSFER });
     expect((await h.client.evm.listOperations({ status: 'open' })).items).toHaveLength(1);
     const write = h.store.write.bind(h.store);
     h.store.write = async (key, value) => {
@@ -333,7 +327,7 @@ describe('open operation index', () => {
       return write(key, value);
     };
     await expect(
-      h.client.evm.prepareTransfer({ idempotencyKey: 'open-op-b2', ...transfer })
+      h.client.evm.prepareTransfer({ idempotencyKey: 'open-op-b2', ...EVM_TRANSFER })
     ).rejects.toThrow();
     expect(JSON.parse((await h.store.read('openOperationIndex'))!).ids).toEqual([
       'open-op-a1',
@@ -542,7 +536,7 @@ describe('chunked operation index and crash recovery', () => {
       chainId: 137 as const,
       message: 'done'
     });
-    await h.client.evm.prepareTransfer({ idempotencyKey: 'prune-op-2', ...transfer });
+    await h.client.evm.prepareTransfer({ idempotencyKey: 'prune-op-2', ...EVM_TRANSFER });
     // Simulate a crash after operation:prune-op-1 became signed, before removeOpenOperation ran.
     await h.store.write(
       'openOperationIndex',

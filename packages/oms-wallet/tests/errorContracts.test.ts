@@ -16,7 +16,7 @@ import {
   type StorageManager
 } from '../src';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { MockSigner, jsonResponse } from './fixtures/helpers.js';
+import { MockSigner, jsonResponse, quoteResponse } from './fixtures/helpers.js';
 import { testWalletAccount } from './fixtures/walletAccount.js';
 vi.mock('../src/attestation', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
@@ -38,7 +38,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-type PublicError = Awaited<ReturnType<typeof publicError>>;
 type Action = () => Promise<unknown>;
 
 const upstreamWaas = (name: string, code: string, status: number | null, message = name) => ({
@@ -170,12 +169,9 @@ describe('public API error contracts', () => {
       );
       const oms = createOmsClient();
       await oms.wallet.startEmailAuth({ email: 'user@example.com' });
+      const code = waas.sentCodes.get('user@example.com')!;
 
-      await expect(
-        publicError(() =>
-          oms.wallet.completeEmailAuth({ code: waas.sentCodes.get('user@example.com')! })
-        )
-      ).resolves.toEqual({
+      await expect(publicError(() => oms.wallet.completeEmailAuth({ code }))).resolves.toEqual({
         name: 'OMSWalletRequestError',
         code: 'OMS_AUTH_COMMITMENT_CONSUMED',
         operation: 'wallet.completeEmailAuth',
@@ -193,6 +189,13 @@ describe('public API error contracts', () => {
           cause
         }
       });
+      // The pending attempt is cleared, so the used answer is never sent again.
+      await expect(oms.wallet.completeEmailAuth({ code })).rejects.toMatchObject({
+        code: 'OMS_SESSION_MISSING',
+        operation: 'wallet.completeEmailAuth',
+        message: 'No email sign-in in progress. Call startEmailAuth first.'
+      });
+      expect(waas.requestsOf('CompleteAuth')).toHaveLength(1);
     });
 
     it('maps a missing wallet-import attestation document, for staging and development keys', async () => {
@@ -951,13 +954,7 @@ function transactionNotFound(): Response {
 
 function quote(fake: FakeWaas, options: { sponsored?: boolean } = {}): void {
   fake.on('PrepareEthereumTransaction', () =>
-    jsonResponse({
-      txnId: 'txn-1',
-      status: 'quoted',
-      feeOptions: [],
-      sponsored: options.sponsored ?? true,
-      expiresAt: '2099-01-01T00:00:00Z'
-    })
+    quoteResponse({ sponsored: options.sponsored ?? true })
   );
 }
 

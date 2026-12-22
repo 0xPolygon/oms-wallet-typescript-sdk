@@ -1,9 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { SOLANA_RECIPIENT, TRON_RECIPIENT, sdkHarness } from './helpers.js';
 
-const executes = (h: ReturnType<typeof sdkHarness>) =>
-  h.remote.calls.filter((call) => call.method === 'Execute');
+const executes = (h: ReturnType<typeof sdkHarness>) => h.remote.callsTo('Execute');
 const evmTransfer = {
   chainId: 137 as const,
   to: '0x2222222222222222222222222222222222222222',

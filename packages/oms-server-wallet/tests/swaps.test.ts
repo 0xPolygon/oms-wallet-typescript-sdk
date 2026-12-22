@@ -12,8 +12,7 @@ import { swapHarness } from './swap-harness.js';
 
 const RECIPIENT = '0x2222222222222222222222222222222222222222';
 
-const executes = (h: Awaited<ReturnType<typeof swapHarness>>) =>
-  h.waas.remote.calls.filter((c) => c.method === 'Execute');
+const executes = (h: Awaited<ReturnType<typeof swapHarness>>) => h.waas.remote.callsTo('Execute');
 
 async function funded(h: Awaited<ReturnType<typeof swapHarness>>) {
   await h.confirm();
@@ -24,7 +23,7 @@ async function funded(h: Awaited<ReturnType<typeof swapHarness>>) {
 }
 
 describe('durable swap execution', () => {
-  it.each([false])(
+  it.each([false, true])(
     'activates before exactly one sponsored deposit (native=%s), then verifies settlement',
     async (native) => {
       const h = await swapHarness(native);
@@ -266,11 +265,11 @@ describe('reviewed recovery', () => {
     h.restart();
     await h.tick();
     expect(executes(h)).toHaveLength(2);
-    expect(h.waas.remote.calls.filter((c) => c.method === 'SignTypedData')).toHaveLength(0);
+    expect(h.waas.remote.callsTo('SignTypedData')).toHaveLength(0);
     h.flags.deployed = true;
     h.waas.remote.txnStatus = 'executed';
     await h.tick(2);
-    expect(h.waas.remote.calls.filter((c) => c.method === 'SignTypedData')).toHaveLength(1);
+    expect(h.waas.remote.callsTo('SignTypedData')).toHaveLength(1);
   });
 
   it('retires a refused owner deployment once, even when the retry fails before preparing', async () => {
@@ -344,7 +343,7 @@ describe('reviewed recovery', () => {
     expect(executes(h)).toHaveLength(1);
   });
 
-  it.each([false])(
+  it.each([false, true])(
     'releases a reverted recovery debit for a fresh review without resubmission (deployment=%s)',
     async (deployment) => {
       const h = await ready();
@@ -430,7 +429,7 @@ describe('reviewed recovery', () => {
     });
     await h.wallet.disable();
     await h.tick();
-    expect(h.waas.remote.calls.filter((c) => c.method === 'SignTypedData')).toHaveLength(0);
+    expect(h.waas.remote.callsTo('SignTypedData')).toHaveLength(0);
   });
 });
 
@@ -571,7 +570,7 @@ it('uses fresh recovery state and expires reviews before deploying or signing', 
   await h.tick();
   expect((await h.record()).recoveries[0].status).toBe('failed');
   expect(executes(h)).toHaveLength(1);
-  expect(h.waas.remote.calls.filter((c) => c.method === 'SignTypedData')).toHaveLength(0);
+  expect(h.waas.remote.callsTo('SignTypedData')).toHaveLength(0);
 });
 
 it('coordinates EVM calls with swap debits in both directions on the same wallet', async () => {

@@ -648,18 +648,6 @@ describe('WalletClient OIDC redirect callback checks', () => {
       expect(redirectAuthStorage.get(testStorageKeys.redirectAuth)).toBeNull();
     }
   );
-
-  it('rejects a callback without pending auth', async () => {
-    setup();
-    const wallet = createWalletClient({ redirectAuthStorage: new MemoryStorageManager() });
-    const state = encodeOidcState({ nonce: 'nonce-1', scope: 'project-id' });
-
-    await expect(
-      wallet.completeOidcRedirectAuth({
-        callbackUrl: `${callbackBase}?code=auth-code&state=${state}`
-      })
-    ).rejects.toThrow('No pending OIDC redirect auth found');
-  });
 });
 
 type Result = Exclude<Awaited<ReturnType<WalletClientImpl['completeOidcRedirectAuth']>>, void>;

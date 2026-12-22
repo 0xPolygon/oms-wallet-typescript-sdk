@@ -3,23 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { UpstreamError, WalletError } from '@polygonlabs/oms-server-wallet-sdk';
 
 import { createServerWalletInternal } from '../src/wallet.js';
-import { FakeWaas, SOLANA_ADDRESS, TEST_API_KEYS, sdkHarness } from './helpers.js';
+import { FakeWaas, TEST_API_KEYS, sdkHarness, testOidc } from './helpers.js';
 
 const oidc = {
   subject: 'customer-1',
-  issuer: 'https://issuer.example',
-  audience: 'oms-server-wallet',
-  getIdToken: async () => ({
-    token: `fixture-${crypto.randomUUID()}`,
-    expiresAt: Math.floor(Date.now() / 1000) + 300
-  })
+  ...testOidc
 };
 const ephemeral = (remote: FakeWaas) =>
   createServerWalletInternal(
     { ...TEST_API_KEYS, oidc, storage: 'memory' },
     { transport: remote, creationRecheckDelaysMs: [0, 0, 0] }
   );
-const creates = (remote: FakeWaas) => remote.calls.filter((call) => call.method === 'CreateWallet');
+const creates = (remote: FakeWaas) => remote.callsTo('CreateWallet');
 const duplicateEvm = {
   id: 'wallet-2',
   address: '0x2222222222222222222222222222222222222222',
@@ -140,8 +135,7 @@ describe('identities with more than one wallet per family', () => {
 });
 
 describe('wallets never get stuck', () => {
-  const signIns = (remote: FakeWaas) =>
-    remote.calls.filter((call) => call.method === 'CompleteAuth').length;
+  const signIns = (remote: FakeWaas) => remote.callsTo('CompleteAuth').length;
   /** CreateWallet for Solana fails with no answer and creates nothing while `drop` is set. */
   const loseSolanaCreates = (remote: FakeWaas) => {
     const state = { attempts: 0, drop: true };

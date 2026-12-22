@@ -16,7 +16,8 @@ import {
   TEST_API_KEYS,
   TRON_ADDRESS,
   TRON_RECIPIENT,
-  sdkHarness
+  sdkHarness,
+  testOidc
 } from './helpers.js';
 
 const verifyingContract = '0x4444444444444444444444444444444444444444';
@@ -29,15 +30,9 @@ const permit: TypedDataInput = {
 };
 const oidc = {
   subject: 'customer-1',
-  issuer: 'https://issuer.example',
-  audience: 'oms-server-wallet',
-  getIdToken: async () => ({
-    token: `fixture-${crypto.randomUUID()}`,
-    expiresAt: Math.floor(Date.now() / 1000) + 300
-  })
+  ...testOidc
 };
-const signTypedDataCalls = (remote: FakeWaas) =>
-  remote.calls.filter((call) => call.method === 'SignTypedData');
+const signTypedDataCalls = (remote: FakeWaas) => remote.callsTo('SignTypedData');
 
 describe('typed-data signing is opt-in', () => {
   it('omits signTypedData from every factory that has no signing policy', async () => {

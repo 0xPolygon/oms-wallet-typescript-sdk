@@ -275,40 +275,23 @@ describe('wallet changes', () => {
 });
 
 describe('quotes', () => {
-  it('rejects unsupported networks and invalid input', async () => {
+  it.each([
+    {
+      input: 'an unsupported network',
+      override: { network: Networks.optimism },
+      code: 'OMS_PRIVACY_UNSUPPORTED_NETWORK'
+    },
+    { input: 'a zero amount', override: { amount: 0n }, code: 'OMS_PRIVACY_INVALID_PARAMS' },
+    {
+      input: 'a malformed recipient',
+      override: { to: '0x12' as never },
+      code: 'OMS_PRIVACY_INVALID_PARAMS'
+    }
+  ])('rejects $input', async ({ override, code }) => {
     const { privacy } = setup();
+    const params = { network: NETWORK, token: USDC, amount: 1n, to: RECIPIENT, ...override };
 
-    expect(
-      (
-        await rejection(
-          privacy.quotePrivateSend({
-            network: Networks.optimism,
-            token: USDC,
-            amount: 1n,
-            to: RECIPIENT
-          })
-        )
-      ).code
-    ).toBe('OMS_PRIVACY_UNSUPPORTED_NETWORK');
-    expect(
-      (
-        await rejection(
-          privacy.quotePrivateSend({ network: NETWORK, token: USDC, amount: 0n, to: RECIPIENT })
-        )
-      ).code
-    ).toBe('OMS_PRIVACY_INVALID_PARAMS');
-    expect(
-      (
-        await rejection(
-          privacy.quotePrivateSend({
-            network: NETWORK,
-            token: USDC,
-            amount: 1n,
-            to: '0x12' as never
-          })
-        )
-      ).code
-    ).toBe('OMS_PRIVACY_INVALID_PARAMS');
+    expect((await rejection(privacy.quotePrivateSend(params))).code).toBe(code);
   });
 
   it('refuses a token or recipient with a wrong checksum', async () => {
@@ -515,12 +498,7 @@ describe('privateSend', () => {
   it('sends the approval and deposit through the guard and returns the delivery', async () => {
     const { privacy, wallet } = setup();
     const events: PrivacyProgressEvent[] = [];
-    const quote = await privacy.quotePrivateSend({
-      network: NETWORK,
-      token: USDC,
-      amount: 100n,
-      to: RECIPIENT
-    });
+    const quote = await sendQuote(privacy);
 
     const result = await privacy.privateSend(quote, {
       waitForDelivery: true,
@@ -552,9 +530,7 @@ describe('privateSend', () => {
       { to: CONTRACTS.pool, data: `${CONTRACTS.depositSelector}00`, value: 0n }
     ];
 
-    await privacy.privateSend(
-      await privacy.quotePrivateSend({ network: NETWORK, token: USDC, amount: 100n, to: RECIPIENT })
-    );
+    await privacy.privateSend(await sendQuote(privacy));
 
     expect(decodeApproval(wallet.sent[0]!.params.data as `0x${string}`)).toEqual({
       spender: CONTRACTS.sendSpender,
@@ -567,16 +543,7 @@ describe('privateSend', () => {
     const { privacy, wallet, backend } = setup();
     backend.privateSendCalls = (total) => [approve(USDC, CONTRACTS.sendSpender, total + 1n)];
 
-    const error = await rejection(
-      privacy.privateSend(
-        await privacy.quotePrivateSend({
-          network: NETWORK,
-          token: USDC,
-          amount: 100n,
-          to: RECIPIENT
-        })
-      )
-    );
+    const error = await rejection(privacy.privateSend(await sendQuote(privacy)));
 
     expect(error.code).toBe('OMS_PRIVACY_UNAUTHORIZED_TRANSACTION');
     expect(wallet.sent).toHaveLength(0);
@@ -687,16 +654,7 @@ describe('privateSend', () => {
     const { privacy, backend } = setup();
     backend.failWith.deliveryStatus = new Error('x');
 
-    const error = await rejection(
-      privacy.privateSend(
-        await privacy.quotePrivateSend({
-          network: NETWORK,
-          token: USDC,
-          amount: 100n,
-          to: RECIPIENT
-        })
-      )
-    );
+    const error = await rejection(privacy.privateSend(await sendQuote(privacy)));
 
     expect(error).toMatchObject({
       code: 'OMS_PRIVACY_SERVICE_ERROR',
@@ -728,18 +686,10 @@ describe('delivery', () => {
     backend.deliveryStatuses = ['pending', 'failed'];
 
     const error = await rejection(
-      privacy.privateSend(
-        await privacy.quotePrivateSend({
-          network: NETWORK,
-          token: USDC,
-          amount: 100n,
-          to: RECIPIENT
-        }),
-        {
-          waitForDelivery: true,
-          deliveryPolling: { intervalMs: 1 }
-        }
-      )
+      privacy.privateSend(await sendQuote(privacy), {
+        waitForDelivery: true,
+        deliveryPolling: { intervalMs: 1 }
+      })
     );
 
     expect(error).toMatchObject({ code: 'OMS_PRIVACY_DELIVERY_FAILED', deliveryId: 'delivery-1' });
@@ -752,15 +702,10 @@ describe('delivery', () => {
     };
 
     const error = await rejection(
-      privacy.privateSend(
-        await privacy.quotePrivateSend({
-          network: NETWORK,
-          token: USDC,
-          amount: 100n,
-          to: RECIPIENT
-        }),
-        { waitForDelivery: true, deliveryPolling: { intervalMs: 1 } }
-      )
+      privacy.privateSend(await sendQuote(privacy), {
+        waitForDelivery: true,
+        deliveryPolling: { intervalMs: 1 }
+      })
     );
 
     expect(error).toMatchObject({

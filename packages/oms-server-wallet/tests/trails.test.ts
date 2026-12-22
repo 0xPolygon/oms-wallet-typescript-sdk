@@ -3,18 +3,9 @@ import { UpstreamError } from '@polygonlabs/oms-server-wallet-sdk';
 import { TrailsError } from '@polygonlabs/oms-server-wallet-sdk/trails';
 import { TrailsClient } from '../src/trails/client.js';
 import { testIndexer } from './helpers.js';
-import { buildSwapRequest, tokenAddress, validateSwapQuote } from '../src/trails/quote.js';
+import { buildSwapRequest, validateSwapQuote } from '../src/trails/quote.js';
 import { contractsSchema } from '../src/trails/protocol.js';
-import {
-  contracts,
-  intentId,
-  now,
-  owner,
-  quoteFixture,
-  recoveryFixture,
-  token,
-  zero
-} from './fixtures/trails.js';
+import { contracts, now, owner, quoteFixture, token } from './fixtures/trails.js';
 
 const policy = contractsSchema.parse(contracts);
 const makeClient = (body: unknown, status = 200) => {

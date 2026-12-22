@@ -149,7 +149,7 @@ describe('WaaS typed-data signing', () => {
         .evm.signTypedData({ idempotencyKey: 'typed-concurrent', chainId: 137 as const, typedData })
     ]);
     expect(h.remote.maxInFlight).toBe(1);
-    expect(h.remote.calls.filter((c) => c.method === 'CompleteAuth')).toHaveLength(2);
+    expect(h.remote.callsTo('CompleteAuth')).toHaveLength(2);
     const sent = h.remote.calls.find((c) => c.method === 'SignTypedData')!.body.typedData;
     expect(JSON.parse(sent as string)).toMatchObject({ message: { nonce: expectedNonce } });
   });

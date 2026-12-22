@@ -4,7 +4,7 @@ import { Networks, TronNetworks } from '../src/networks';
 import { FeeOptionSelector } from '../src/types/transactionTypes';
 import { TransactionStatus, WalletType } from '../src/types/waas';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { createWalletWithSession, jsonResponse } from './fixtures/helpers.js';
+import { createWalletWithSession, jsonResponse, quoteResponse } from './fixtures/helpers.js';
 
 const tronWalletAddress = 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL';
 const tronWalletHex = '0x8840e6c55b9ada326d211d818c34a994aeced808';
@@ -34,14 +34,7 @@ function stubPrepare(
 ) {
   waas.on('Execute', () => jsonResponse({ status: 'pending' }));
   waas.on(method, () =>
-    jsonResponse({
-      txnId: 'txn-1',
-      status: 'quoted',
-      feeOptions,
-      sponsored: feeOptions.length === 0,
-      expiresAt: '2099-01-01T00:00:00Z',
-      ...extra
-    })
+    quoteResponse({ feeOptions, sponsored: feeOptions.length === 0, ...extra })
   );
 }
 

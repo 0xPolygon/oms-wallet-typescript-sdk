@@ -1,9 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { toEventSelector, encodeFunctionData, erc20Abi } from 'viem';
 import { EvmChainReader } from '../src/trails/chain.js';
-import { TrailsClient } from '../src/trails/client.js';
-import { owner, token, intentId, recoveryFixture, word } from './fixtures/trails.js';
-import { swapHarness, executeData } from './swap-harness.js';
+import { owner, token, intentId, word } from './fixtures/trails.js';
 
 function rpc(result: unknown, chain = '0x89') {
   const requests: Request[] = [];

@@ -6,6 +6,7 @@ import type { OMSWalletEnvironment } from '../../src/publishableKey';
 import { MemoryStorageManager } from '../../src/storageManager';
 import { testWalletAccount } from './walletAccount.js';
 import { sessionStorageKeys } from '../../src/utils/constants';
+import { base64UrlEncodeString } from '../../src/utils/oidcRedirect';
 import type { OMSWalletSessionChangeListener, WalletClient } from '../../src/wallet';
 
 /**
@@ -170,19 +171,6 @@ export function testStoredExpiryBounds(expiresAt: string): { expiryCeiling: stri
   return { expiryCeiling: new Date(bounds.expiryCeilingMs).toISOString() };
 }
 
-/** Waits (macrotask ticks) until `fetchMock` has sent `count` requests to `endpoint`. */
-export async function waitForRequest(
-  fetchMock: ReturnType<typeof vi.fn>,
-  endpoint: string,
-  count = 1
-): Promise<void> {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (requestCount(fetchMock, endpoint) >= count) return;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  throw new Error(`Timed out waiting for ${endpoint}`);
-}
-
 /** The storage keys of the test project's session on the test wallet API. */
 export const testStorageKeys = sessionStorageKeys('project-id', testEnvironment().walletApiUrl);
 
@@ -198,4 +186,25 @@ export function sessionChangeReasons(
   listener: ReturnType<typeof listenToSessionChanges>
 ): string[] {
   return listener.mock.calls.map(([event]) => event.reason);
+}
+
+/** A sponsored Prepare answer for `txn-1`, with `overrides`. */
+export function quoteResponse(overrides: Record<string, unknown> = {}): Response {
+  return jsonResponse({
+    txnId: 'txn-1',
+    status: 'quoted',
+    feeOptions: [],
+    sponsored: true,
+    expiresAt: '2099-01-01T00:00:00Z',
+    ...overrides
+  });
+}
+
+/** An unsigned ID token with `payload`. */
+export function fakeJwt(payload: Record<string, unknown>): string {
+  return [
+    base64UrlEncodeString(JSON.stringify({ alg: 'none', typ: 'JWT' })),
+    base64UrlEncodeString(JSON.stringify(payload)),
+    'signature'
+  ].join('.');
 }

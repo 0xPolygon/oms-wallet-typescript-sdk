@@ -4,7 +4,6 @@ import { WalletClientImpl } from '../src/clients/walletClient';
 import { OMSWalletRequestError } from '../src/errors';
 import { MemoryStorageManager } from '../src/storageManager';
 import { WalletType } from '../src/types/waas';
-import { base64UrlEncodeString } from '../src/utils/oidcRedirect';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import {
   MockSigner,
@@ -12,7 +11,8 @@ import {
   jsonResponse,
   testCredential,
   testEnvironment,
-  testStorageKeys
+  testStorageKeys,
+  fakeJwt
 } from './fixtures/helpers.js';
 
 type WaasWallet = ReturnType<typeof waasWallet>;
@@ -144,14 +144,6 @@ function expectAccountNotFound(error: unknown, operation: string): void {
 
 function storedSession(storage: MemoryStorageManager): Record<string, any> | null {
   return JSON.parse(storage.get(testStorageKeys.session) ?? 'null');
-}
-
-function fakeJwt(payload: Record<string, unknown>): string {
-  return [
-    base64UrlEncodeString(JSON.stringify({ alg: 'none', typ: 'JWT' })),
-    base64UrlEncodeString(JSON.stringify(payload)),
-    'signature'
-  ].join('.');
 }
 
 describe('WalletClient automatic sign-in with claimable wallets', () => {

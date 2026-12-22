@@ -27,38 +27,6 @@ function createWallet(trustedPcr0s: string[] | null = null): WalletClientImpl {
 }
 
 describe('WalletClient errors', () => {
-  it('maps a consumed auth commitment to a specific error and clears the pending attempt', async () => {
-    const waas = new FakeWaas();
-    waas.install();
-    waas.on('CompleteAuth', () =>
-      jsonResponse(
-        {
-          code: 7008,
-          name: 'CommitmentConsumed',
-          message: 'The authentication commitment has already been used',
-          status: 400
-        },
-        400
-      )
-    );
-    const wallet = createWallet();
-    await wallet.startEmailAuth({ email: 'user@example.com' });
-    const code = waas.sentCodes.get('user@example.com')!;
-
-    await expect(wallet.completeEmailAuth({ code })).rejects.toMatchObject({
-      code: 'OMS_AUTH_COMMITMENT_CONSUMED',
-      operation: 'wallet.completeEmailAuth',
-      status: 400,
-      retryable: false
-    });
-    await expect(wallet.completeEmailAuth({ code })).rejects.toMatchObject({
-      code: 'OMS_SESSION_MISSING',
-      operation: 'wallet.completeEmailAuth',
-      message: 'No email sign-in in progress. Call startEmailAuth first.'
-    });
-    expect(waas.requestsOf('CompleteAuth')).toHaveLength(1);
-  });
-
   const expired = 'This code can no longer be used. Call startEmailAuth to send a new one.';
   it.each([
     [

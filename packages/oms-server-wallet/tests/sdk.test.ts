@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { createSingleProcessExecutor, parseAmount } from '@polygonlabs/oms-server-wallet-sdk';
-import { environmentFromSecretKey } from '../src/environment.js';
 import { EncryptedStore } from '../src/storage.js';
 import { createServerWalletInternal } from '../src/wallet.js';
 import { MemoryStore, TEST_API_KEYS, sdkHarness } from './helpers.js';
@@ -62,15 +61,15 @@ describe('server wallet lifecycle and transactions', () => {
     ).rejects.toMatchObject({
       upstreamCode: 7207
     });
-    expect(h.remote.calls.filter((call) => call.method === 'CompleteAuth')).toHaveLength(2);
-    expect(h.remote.calls.filter((call) => call.method === 'SignMessage')).toHaveLength(2);
+    expect(h.remote.callsTo('CompleteAuth')).toHaveLength(2);
+    expect(h.remote.callsTo('SignMessage')).toHaveLength(2);
   });
   it('finds the wallet a lost create response made, within the same call, without creating again', async () => {
     const h = sdkHarness();
     h.remote.failCreate = true;
     expect((await h.client.createOrRestore()).wallets.evm?.id).toBe('wallet-1');
     expect((await h.client.inspect()).creationUncertain).toBe(false);
-    expect(h.remote.calls.filter((c) => c.method === 'CreateWallet')).toHaveLength(1);
+    expect(h.remote.callsTo('CreateWallet')).toHaveLength(1);
   });
   it('reports CREATION_UNCERTAIN, never creating again, while a lost create stays invisible', async () => {
     const h = sdkHarness();
@@ -92,7 +91,7 @@ describe('server wallet lifecycle and transactions', () => {
     });
     hidden = false;
     expect((await h.create().createOrRestore()).wallets.evm?.id).toBe('wallet-1');
-    expect(h.remote.calls.filter((c) => c.method === 'CreateWallet')).toHaveLength(1);
+    expect(h.remote.callsTo('CreateWallet')).toHaveLength(1);
   });
   it('serializes concurrent requests from separate SDK instances sharing an executor', async () => {
     const h = sdkHarness();
@@ -143,7 +142,7 @@ describe('server wallet lifecycle and transactions', () => {
     await expect(
       h.client.evm.prepareTransfer({ idempotencyKey: 'transfer-3', ...transfer, amount: '1' })
     ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
-    expect(h.remote.calls.filter((c) => c.method === 'PrepareEthereumTransaction')).toHaveLength(1);
+    expect(h.remote.callsTo('PrepareEthereumTransaction')).toHaveLength(1);
   });
   it('reconciles an ambiguous execution without sending it twice', async () => {
     const h = sdkHarness();
@@ -172,7 +171,7 @@ describe('server wallet lifecycle and transactions', () => {
     expect((await h.client.evm.refreshOperation('transfer-4'))?.txnHash).toBe(
       `0x${'ab'.repeat(32)}`
     );
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
+    expect(h.remote.callsTo('Execute')).toHaveLength(1);
   });
   it('keeps a wallet disabled through failed revocation and restart, then retries revocation on enable', async () => {
     const h = sdkHarness();

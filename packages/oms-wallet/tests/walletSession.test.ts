@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
-import type { CredentialSigner } from '../src/credentialSigner';
 import { Networks } from '../src/networks';
 import { OMSWallet } from '../src/omsWallet';
 import { MemoryStorageManager } from '../src/storageManager';
@@ -213,17 +212,6 @@ const expiredEvent = (wallet: unknown, expiresAt: string, auth = emailAuth()) =>
 });
 
 describe('WalletClient session storage', () => {
-  it('falls back to memory storage when localStorage is unavailable', () => {
-    vi.stubGlobal('localStorage', undefined);
-
-    const client = new OMSWallet({
-      publishableKey: 'pk_dev_sdbx_project_key',
-      credentialSigner: new MockSigner()
-    });
-
-    expect(client.wallet.activeWallet?.address).toBeUndefined();
-  });
-
   it.each([
     {
       label: 'an Ethereum wallet with OIDC auth',

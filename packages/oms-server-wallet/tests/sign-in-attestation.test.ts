@@ -17,16 +17,20 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function transport() {
+const trustedPcr0s = ['0'.repeat(96)];
+
+function transport(sent: RequestInit[] = []) {
   return new WaasTransport(
     new StaticAccess(),
     environmentFromSecretKey('sk_dev_live_testkey'),
-    { trustedPcr0s: ['0'.repeat(96)], allowDebugEnclave: true },
-    async () =>
-      new Response('{}', {
+    { trustedPcr0s, allowDebugEnclave: true },
+    async (_url, init) => {
+      sent.push(init!);
+      return new Response('{}', {
         status: 200,
         headers: { 'Content-Type': 'application/json', 'X-Attestation-Document': 'document' }
-      })
+      });
+    }
   );
 }
 
@@ -45,6 +49,28 @@ describe('attestation version', () => {
       );
     }
   );
+
+  it('hands the verifier what was sent and received, with a fresh nonce each time', async () => {
+    const sent: RequestInit[] = [];
+    const client = transport(sent);
+    const credential = await generateCredential();
+
+    await client.request('CompleteAuth', { answer: '1' }, credential);
+    await client.request('CompleteAuth', { answer: '2' }, credential);
+
+    const nonces = sent.map((init, index) => {
+      const headers = new Headers(init.headers);
+      expect(verify.mock.calls[index]![0]).toMatchObject({
+        boundHeader: headers.get('OMS-Wallet-Signature'),
+        nonce: headers.get('X-Attestation-Nonce'),
+        requestBody: init.body,
+        responseBody: '{}',
+        trustedPcr0s: new Set(trustedPcr0s)
+      });
+      return headers.get('X-Attestation-Nonce');
+    });
+    expect(new Set(nonces).size).toBe(2);
+  });
 
   it('fails a sign-in whose attestation does not meet the version', async () => {
     verify.mockRejectedValueOnce(new Error('requires version 2'));
