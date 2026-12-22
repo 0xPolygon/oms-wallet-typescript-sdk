@@ -1732,9 +1732,13 @@ export class WalletClientImpl implements WalletClient {
    */
   async unlinkAccount(params: UnlinkAccountParams): Promise<void> {
     return this.runOperation(WalletOperation.unlinkAccount, async () => {
+      const walletId = this.walletId;
       const identity = toGeneratedIdentity(params.identity);
       await this.requireActiveSession(WalletOperation.unlinkAccount);
-      await this.client.unlinkAccount({ walletId: this.walletId, identity });
+      await this.client.unlinkAccount({
+        walletId: this.requireCallWallet(walletId, WalletOperation.unlinkAccount),
+        identity
+      });
     });
   }
 
@@ -1919,11 +1923,15 @@ export class WalletClientImpl implements WalletClient {
 
   async getIdToken(params: GetIdTokenParams = {}): Promise<string> {
     return this.runOperation(WalletOperation.getIdToken, async () => {
+      const walletId = this.walletId;
+      const fields = {
+        ttlSeconds: params.ttlSeconds,
+        customClaims: jsonCopy(params.customClaims)
+      };
       await this.requireActiveSession(WalletOperation.getIdToken);
       const request: GetIDTokenRequest = {
-        walletId: this.walletId,
-        ttlSeconds: params.ttlSeconds,
-        customClaims: params.customClaims
+        ...fields,
+        walletId: this.requireCallWallet(walletId, WalletOperation.getIdToken)
       };
       const response = await this.client.getIDToken(request);
       return response.idToken;
@@ -2473,15 +2481,18 @@ export class WalletClientImpl implements WalletClient {
     params: AuthorizeRemoteAccessParams
   ): Promise<AuthorizedRemoteAccess> {
     return this.runOperation(WalletOperation.authorizeRemoteAccess, async () => {
-      await this.requireActiveEthereumSession(WalletOperation.authorizeRemoteAccess);
       const walletId = this.walletId;
-      const request: AuthorizeRemoteAccessRequest = {
+      const fields = {
         credentialId: params.credentialId,
-        walletId,
-        grants: { entries: params.grants.map(toGeneratedSmartSessionGrant) },
+        grants: { entries: jsonCopy(params.grants.map(toGeneratedSmartSessionGrant)) },
         expiry: params.expiresAt,
         chainId: params.network.id.toString(),
         sessionId: params.sessionId
+      };
+      await this.requireActiveEthereumSession(WalletOperation.authorizeRemoteAccess);
+      const request: AuthorizeRemoteAccessRequest = {
+        ...fields,
+        walletId: this.requireCallWallet(walletId, WalletOperation.authorizeRemoteAccess)
       };
       const response = await this.client.authorizeRemoteAccess(request);
       await this.requireSameActiveWalletSession(walletId, WalletOperation.authorizeRemoteAccess);
@@ -2568,9 +2579,11 @@ export class WalletClientImpl implements WalletClient {
 
   async revokeAccess(params: RevokeAccessParams): Promise<void> {
     return this.runOperation(WalletOperation.revokeAccess, async () => {
+      const walletId = this.walletId;
+      const { credentialId, sessionId } = params;
       await this.requireActiveSession(WalletOperation.revokeAccess);
       // A guest wallet's only direct binding is the guest key's own; revoking it loses the wallet.
-      if (this.sessionAuth?.type === 'guest' && params.sessionId === undefined) {
+      if (this.sessionAuth?.type === 'guest' && sessionId === undefined) {
         throw new OMSWalletValidationError({
           operation: WalletOperation.revokeAccess,
           message:
@@ -2578,9 +2591,9 @@ export class WalletClientImpl implements WalletClient {
         });
       }
       const request: RevokeAccessRequest = {
-        targetCredentialId: params.credentialId,
-        walletId: this.walletId,
-        sessionId: params.sessionId
+        targetCredentialId: credentialId,
+        walletId: this.requireCallWallet(walletId, WalletOperation.revokeAccess),
+        sessionId
       };
 
       await this.client.revokeAccess(request);

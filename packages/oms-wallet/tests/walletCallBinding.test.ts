@@ -169,6 +169,71 @@ const calls: Array<{
     call: (wallet, params) => wallet.signTronTypedData(params)
   }
 ];
+calls.push(
+  {
+    operation: 'wallet.authorizeRemoteAccess',
+    family: 'ethereum',
+    method: 'AuthorizeRemoteAccess',
+    params: () => ({
+      credentialId: 'credential-1',
+      network: { ...Networks.polygon },
+      grants: [{ kind: 'nativeTransfer', to: [contract], limit: 1n }],
+      expiresAt: '2099-01-01T00:00:00Z',
+      sessionId: 'session-1'
+    }),
+    mutate: (params) => {
+      params.credentialId = 'credential-2';
+      params.network.id = Networks.mainnet.id;
+      params.grants[0].to[0] = addresses.ethereum;
+      params.grants[0].limit = 2n;
+      params.expiresAt = '2100-01-01T00:00:00Z';
+      params.sessionId = 'session-2';
+    },
+    request: {
+      credentialId: 'credential-1',
+      chainId: '137',
+      grants: {
+        entries: [{ kind: 'nativeTransfer', nativeTransfer: { to: [contract], limit: '1' } }]
+      },
+      expiry: '2099-01-01T00:00:00Z',
+      sessionId: 'session-1'
+    },
+    call: (wallet, params) => wallet.authorizeRemoteAccess(params)
+  },
+  {
+    operation: 'wallet.revokeAccess',
+    family: 'ethereum',
+    method: 'RevokeAccess',
+    params: () => ({ credentialId: 'credential-1', sessionId: 'session-1' }),
+    mutate: (params) => {
+      params.credentialId = 'credential-2';
+      params.sessionId = undefined;
+    },
+    request: { targetCredentialId: 'credential-1', sessionId: 'session-1' },
+    call: (wallet, params) => wallet.revokeAccess(params)
+  },
+  {
+    operation: 'wallet.unlinkAccount',
+    family: 'ethereum',
+    method: 'UnlinkAccount',
+    params: () => ({ identity: { type: 'email', subject: 'user@example.com' } }),
+    mutate: (params) => (params.identity.subject = 'other@example.com'),
+    request: { identity: { type: 'email', sub: 'user@example.com' } },
+    call: (wallet, params) => wallet.unlinkAccount(params)
+  },
+  {
+    operation: 'wallet.getIdToken',
+    family: 'ethereum',
+    method: 'GetIDToken',
+    params: () => ({ ttlSeconds: 300, customClaims: { role: { name: 'viewer' } } }),
+    mutate: (params) => {
+      params.ttlSeconds = 600;
+      params.customClaims.role.name = 'admin';
+    },
+    request: { ttlSeconds: 300, customClaims: { role: { name: 'viewer' } } },
+    call: (wallet, params) => wallet.getIdToken(params)
+  }
+);
 const sends = calls.filter((entry) => entry.method.startsWith('Prepare'));
 
 function setup(family: Family, feeOptions: unknown[] = [], onPrepare?: () => void) {
@@ -194,10 +259,17 @@ function setup(family: Family, feeOptions: unknown[] = [], onPrepare?: () => voi
     waas.on(method, () => jsonResponse({ signature: '0xsig' }));
   }
   waas.on('Execute', () => jsonResponse({ status: 'pending' }));
+  waas.on('AuthorizeRemoteAccess', () =>
+    jsonResponse({ sessionId: 'session-1', expiry: '2099-01-01T00:00:00Z' })
+  );
+  for (const method of ['RevokeAccess', 'UnlinkAccount']) {
+    waas.on(method, () => jsonResponse({ ok: true }));
+  }
+  waas.on('GetIDToken', () => jsonResponse({ idToken: 'id-token' }));
   return { waas, wallet, switchWallet };
 }
 
-describe('the wallet and arguments of a send or sign call', () => {
+describe('the wallet and arguments of a wallet call', () => {
   it.each(calls)('$operation does not act for a wallet switched to while it waited', async (c) => {
     const { waas, wallet, switchWallet } = setup(c.family);
 
