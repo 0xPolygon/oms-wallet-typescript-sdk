@@ -4,7 +4,7 @@ import { Networks, SolanaNetworks, TronNetworks, findNetworkById, findNetworkByN
 import { EVM_NETWORKS, SOLANA_NETWORKS, TRON_NETWORKS } from '../src/internal/protocol/networks';
 
 describe('Networks', () => {
-  it('matches the EVM networks shared with the server SDK', () => {
+  it('has a key for every EVM network shared with the server SDK, in order', () => {
     expect(Object.values(Networks)).toEqual(EVM_NETWORKS);
   });
 
