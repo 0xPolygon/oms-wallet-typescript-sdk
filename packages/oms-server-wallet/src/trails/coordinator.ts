@@ -312,37 +312,44 @@ export class TrailsCoordinator {
     );
   }
 
+  private fundingSlot(record: SwapRecord): TransactionSlot {
+    return {
+      id: () => record.fundingId,
+      get: () => record.funding,
+      set: (op) => (record.funding = op),
+      renew: () => this.retryFunding(record)
+    };
+  }
+
+  private recoverySlots(recovery: RecoveryRecord) {
+    const deployment: TransactionSlot = {
+      recovery,
+      id: () => recovery.deploymentId,
+      get: () => recovery.deployment,
+      set: (op) => (recovery.deployment = op),
+      renew: () => {
+        recovery.deploymentId = retryId(recovery.deploymentId);
+        recovery.deployment = undefined;
+      }
+    };
+    const transaction: TransactionSlot = {
+      recovery,
+      id: () => recovery.transactionId,
+      get: () => recovery.transaction,
+      set: (op) => (recovery.transaction = op),
+      renew: () => {
+        recovery.transactionId = retryId(recovery.transactionId);
+        recovery.transaction = undefined;
+      }
+    };
+    return [deployment, transaction] as const;
+  }
+
   /** Where the record keeps each of the swap's transactions: funding, then every recovery's. */
   private slots(record: SwapRecord): TransactionSlot[] {
     return [
-      {
-        id: () => record.fundingId,
-        get: () => record.funding,
-        set: (op) => (record.funding = op),
-        renew: () => this.retryFunding(record)
-      },
-      ...record.recoveries.flatMap((recovery): TransactionSlot[] => [
-        {
-          recovery,
-          id: () => recovery.deploymentId,
-          get: () => recovery.deployment,
-          set: (op) => (recovery.deployment = op),
-          renew: () => {
-            recovery.deploymentId = retryId(recovery.deploymentId);
-            recovery.deployment = undefined;
-          }
-        },
-        {
-          recovery,
-          id: () => recovery.transactionId,
-          get: () => recovery.transaction,
-          set: (op) => (recovery.transaction = op),
-          renew: () => {
-            recovery.transactionId = retryId(recovery.transactionId);
-            recovery.transaction = undefined;
-          }
-        }
-      ])
+      this.fundingSlot(record),
+      ...record.recoveries.flatMap((recovery) => this.recoverySlots(recovery))
     ];
   }
 
@@ -1125,7 +1132,7 @@ export class TrailsCoordinator {
         'Funding operation is missing; reconcile before proceeding.',
         409
       );
-    const [slot] = this.slots(record);
+    const slot = this.fundingSlot(record);
     if (this.retireUnsent(record, slot)) return;
     if (record.funding.status === 'quoted') {
       await this.enabledLocked();
@@ -1516,16 +1523,10 @@ export class TrailsCoordinator {
       return;
     }
     await this.enabledLocked(true);
-    let op =
-      (await this.config.primitives.readEvmOperationsLocked([recovery.deploymentId])).find(
-        (candidate) => candidate.id === recovery.deploymentId
-      ) ?? recovery.deployment;
-    if (op?.status === 'failed' && op.error === 'CREDENTIAL_CHANGED') {
-      this.retire(record, op);
-      recovery.deploymentId = retryId(recovery.deploymentId);
-      recovery.deployment = undefined;
-      op = undefined;
-    }
+    const [slot] = this.recoverySlots(recovery);
+    await this.readCopiesLocked([slot]);
+    this.retireUnsent(record, slot);
+    let op = slot.get();
     if (!uncertain(op) && op?.status !== 'executed') {
       await this.recoveryAllowedLocked(record);
       await this.recheckRecovery(record, recovery);
@@ -1540,29 +1541,10 @@ export class TrailsCoordinator {
     }
     if (op.status === 'quoted') {
       this.sponsored(op);
-      if (!(await this.ownQuoteLocked(op))) {
-        recovery.deploymentId = retryId(recovery.deploymentId);
-        recovery.deployment = undefined;
-        return;
-      }
+      if (!(await this.ownQuoteLocked(op))) return slot.renew();
       recovery.deployment = op;
-      try {
-        op = await this.journaled(
-          record,
-          recovery.deploymentId,
-          { get: () => recovery.deployment, set: (next) => (recovery.deployment = next) },
-          () =>
-            this.config.primitives.executeEvmOperationLocked(
-              recovery.deploymentId,
-              ['deployment'],
-              { skipGate: true }
-            )
-        );
-      } catch (error) {
-        // See fundLocked: the next step retires the refused copy and prepares again.
-        if (credentialChanged(error)) return;
-        throw error;
-      }
+      if (!(await this.send(record, slot, 'deployment'))) return;
+      op = recovery.deployment!;
     } else
       op = (await this.config.primitives.refreshEvmOperationLocked(recovery.deploymentId)) ?? op;
     recovery.deployment = op;
