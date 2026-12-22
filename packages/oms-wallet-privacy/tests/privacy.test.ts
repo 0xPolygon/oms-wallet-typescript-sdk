@@ -768,6 +768,41 @@ describe('delivery', () => {
   );
 });
 
+describe('delivery polling beyond the timer range', () => {
+  it('waits for a status read that takes a while with a huge timeoutMs', async () => {
+    const { privacy, backend } = setup();
+    backend.deliveryStatus = async () => {
+      await tick();
+      return { status: 'delivered' };
+    };
+
+    await expect(
+      privacy.privateSend(await sendQuote(privacy), {
+        waitForDelivery: true,
+        deliveryPolling: { timeoutMs: Number.MAX_SAFE_INTEGER }
+      })
+    ).resolves.toMatchObject({ delivery: { status: 'delivered' } });
+  });
+
+  it('does not poll in a busy loop with a huge intervalMs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { privacy, backend } = setup();
+    const read = vi.fn(async () => ({ status: 'pending' as const }));
+    backend.deliveryStatus = read;
+    const quote = await sendQuote(privacy);
+
+    void privacy
+      .privateSend(quote, {
+        waitForDelivery: true,
+        deliveryPolling: { intervalMs: 2 ** 40, timeoutMs: Number.MAX_SAFE_INTEGER }
+      })
+      .catch(() => {});
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('recover and recoverable balances', () => {
   it.each(['before', 'after'] as const)(
     'says whether a failed recover may have been submitted (service fails %s taking it), without its text',

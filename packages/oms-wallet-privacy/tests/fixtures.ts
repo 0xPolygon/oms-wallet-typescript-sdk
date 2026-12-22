@@ -15,6 +15,7 @@ import {
 } from '@polygonlabs/oms-wallet';
 
 import type { BackendBalance, BackendWalletCall, PrivacyBackend } from '../src/backend.js';
+import type { DeliveryStatus } from '../src/index.js';
 import { erc20Abi } from '../src/guard.js';
 import { privacyContracts } from '../src/networks.js';
 import { createPrivacyExtension } from '../src/privacy.js';
@@ -202,7 +203,7 @@ export class FakeBackend implements PrivacyBackend {
     this.check('recoverableBalances');
     return this.recoverableList;
   }
-  async deliveryStatus() {
+  async deliveryStatus(): Promise<DeliveryStatus> {
     this.calls.push('deliveryStatus');
     const status =
       this.deliveryStatuses.length > 1 ? this.deliveryStatuses.shift()! : this.deliveryStatuses[0]!;

@@ -30,6 +30,8 @@ import { DepositRun } from './transactions.js';
 export const QUOTE_TTL_MS = 5 * 60_000;
 const DEFAULT_DELIVERY_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_DELIVERY_INTERVAL_MS = 3_000;
+/** `setTimeout` treats a longer delay as 1 ms. */
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 /**
  * Adds `oms.privacy` to an `OMSWallet`:
@@ -313,7 +315,7 @@ async function waitForDelivery(
       });
     }
     if (Date.now() + intervalMs > deadline) throw timedOut();
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    await new Promise((resolve) => setTimeout(resolve, Math.min(intervalMs, MAX_TIMER_DELAY_MS)));
   }
 }
 
@@ -324,7 +326,8 @@ async function beforeDeadline<T>(promise: Promise<T>, deadline: number): Promise
     return await Promise.race([
       promise,
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), Math.max(0, deadline - Date.now()));
+        const delay = Math.min(Math.max(0, deadline - Date.now()), MAX_TIMER_DELAY_MS);
+        timer = setTimeout(() => resolve(undefined), delay);
       })
     ]);
   } finally {
