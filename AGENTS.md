@@ -51,6 +51,9 @@ Repo-local agent skills live under `.agents/skills/` (agent-neutral); `.claude/s
 - `packages/oms-wallet/src/generated/waas.gen.ts`: Generated WaaS client and types.
 - `packages/oms-wallet/src/credentialSigner.ts`, `packages/oms-wallet/src/signedFetch.ts`, `packages/oms-wallet/src/storageManager.ts`: Credential, request-signing, and persistence boundaries.
 - `packages/oms-wallet/src/utils/` and `packages/oms-wallet/src/types/`: Shared SDK helpers and exported type definitions.
+- `packages/oms-wallet-react/`: ESM-only `@polygonlabs/oms-wallet-react` package: a provider and headless hooks over
+  the SDK's public API. It copies no auth or transaction logic from the core, and every entry file starts with
+  `'use client'`.
 - `packages/oms-wallet-wagmi-connector/`: ESM-only `@polygonlabs/oms-wallet-wagmi-connector` package for using an
   active OMS Wallet SDK instance as a wagmi connector.
 - `packages/oms-wallet-privacy/`: ESM-only `@polygonlabs/oms-wallet-privacy` package. An `OMSWallet.extend`
@@ -98,7 +101,7 @@ Repo-local agent skills live under `.agents/skills/` (agent-neutral); `.claude/s
 - `scripts/pack-npm-packages.mjs`: CI-only; in the credential-free `verify` job, packs the release (or snapshot) packages, checks their packed manifests, and writes a manifest with each tarball's SHA-512.
 - `scripts/stage-npm-packages.mjs`: CI-only; verifies those tarballs against the manifest and the commit, then stages exactly those files with npm OIDC (`NPM_STAGE_DRY_RUN=true` stages nothing).
 - `scripts/release-common.mjs`: shared release helpers (fixed-group validation, snapshot selection, artifact verification); tested by `scripts/release-common.test.mjs`.
-- `.changeset/`: changesets config. The `fixed` group keeps `@polygonlabs/oms-wallet`, `@polygonlabs/oms-wallet-wagmi-connector` and `@polygonlabs/oms-wallet-privacy` on the same version; `@polygonlabs/oms-server-wallet-sdk` versions independently and `oms-wallet-protocol` is ignored. Releases are automated by the changesets release workflow.
+- `.changeset/`: changesets config. The `fixed` group keeps `@polygonlabs/oms-wallet`, `@polygonlabs/oms-wallet-react`, `@polygonlabs/oms-wallet-wagmi-connector` and `@polygonlabs/oms-wallet-privacy` on the same version; `@polygonlabs/oms-server-wallet-sdk` versions independently and `oms-wallet-protocol` is ignored. Releases are automated by the changesets release workflow.
 
 ## Commands
 
@@ -110,12 +113,14 @@ Repo-local agent skills live under `.agents/skills/` (agent-neutral); `.claude/s
 - `pnpm lint`: Run eslint, markdownlint, prettier `--check`, and the typecheck in parallel. CI runs this.
 - `pnpm format`: Auto-fix markdown, eslint, and prettier issues.
 - `pnpm run typecheck` (or `pnpm --filter <pkg> typecheck`): Typecheck via `tsc -b` (source, SDK type-tests and the Vitest test files).
-- `pnpm test`: Run the release-helper tests, then every workspace package's `test` script (SDK, connector, smart-session example, Privy import Worker).
+- `pnpm test`: Run the release-helper tests, then every workspace package's `test` script (SDK, React hooks, connector, smart-session example, Privy import Worker).
 - `pnpm test:release`: Run the release-helper tests (`scripts/*.test.mjs`: staged publishing and snapshot preparation).
 - `pnpm --filter @polygonlabs/oms-wallet test:types`: Compile `type-tests/oidcProviderTypes.ts`; useful for public type/API changes.
 - `pnpm --filter @polygonlabs/oms-wallet generate:api`: Rebuild the SDK and regenerate `packages/oms-wallet/API.md` from the built declarations.
 - `pnpm --filter @polygonlabs/oms-wallet check:api`: Rebuild, then verify the public API baseline and that `API.md` is current (what `codegen-drift-check` runs).
 - `pnpm --filter @polygonlabs/oms-wallet test:api-generator`: Run the `API.md` generator's unit tests.
+- `pnpm --filter @polygonlabs/oms-wallet-react test`: Run the React hooks tests (jsdom, fake core; no network).
+- `pnpm --filter @polygonlabs/oms-wallet-react generate:api`: Rebuild the React package and regenerate its `API.md`; grouping comes from its `scripts/api-docs.config.json`. `check:api` verifies it is current (run by its `codegen-drift-check`).
 - `pnpm --filter @polygonlabs/oms-wallet-wagmi-connector build`: Build the wagmi connector package.
 - `pnpm --filter @polygonlabs/oms-wallet-wagmi-connector test`: Run the wagmi connector package tests.
 - `pnpm --filter @polygonlabs/oms-wallet-privacy build`: Build the privacy package and check its public declarations for provider leaks.
@@ -163,7 +168,7 @@ example code.
 3. Run `pnpm run typecheck` (`tsc -b`) before handing off source or public type changes.
 4. Run `pnpm --filter @polygonlabs/oms-wallet test:types` directly when changing public generics, overloads, exported types, OIDC provider typing, or `packages/oms-wallet/src/index.ts`.
 5. Run `pnpm --filter @polygonlabs/oms-wallet-wagmi-connector test` and `pnpm --filter @polygonlabs/oms-wallet-wagmi-connector build` when changing the wagmi connector package.
-6. Run `pnpm --filter @polygonlabs/oms-wallet-privacy test`, `pnpm --filter @polygonlabs/oms-wallet-privacy build` and `pnpm build:privacy-example` when changing the privacy package or the core extension, reserved-message, call-time wallet binding or `onPrepared` behaviour it relies on.
+6. Run `pnpm --filter @polygonlabs/oms-wallet-react test` and `check:api`, and `pnpm build:example`, when changing the React package or the core session, redirect, email sign-in, transaction or balance behaviour it relies on. Run `pnpm --filter @polygonlabs/oms-wallet-privacy test`, `pnpm --filter @polygonlabs/oms-wallet-privacy build` and `pnpm build:privacy-example` when changing the privacy package or the core extension, reserved-message, call-time wallet binding or `onPrepared` behaviour it relies on.
 7. Run `pnpm --filter @polygonlabs/oms-server-wallet-sdk test:coverage` and `test:package` when changing the server SDK, and `pnpm build:server-wallet-example` when its public API changes.
 8. Run `pnpm --filter oms-wallet-protocol sync`, then `pnpm --filter oms-wallet-protocol test` and both SDK suites, when changing `packages/oms-wallet-protocol`.
 9. Run `pnpm build:node-example` when SDK exports, module resolution, or Node example usage changes.
@@ -191,8 +196,8 @@ example code.
 - Preserve typed SDK error classes and `toOMSWalletError` behavior when wrapping network, generated-client, validation, session, and transaction-status failures.
 - Keep supported network metadata and chain ID lookup going through `packages/oms-wallet/src/networks.ts`, `Networks`, `findNetworkById`, and `findNetworkByName` instead of ad hoc conversion.
 - `pnpm lint` (eslint, markdownlint, prettier, and `tsc -b`) is the enforced style gate and runs in CI; `pnpm format` applies fixes. Run them before handoff, but avoid broad formatting churn in files you do not otherwise touch and match the local file style.
-- **Build-free workspace consumption.** `@polygonlabs/oms-wallet`, `@polygonlabs/oms-wallet-wagmi-connector`, `@polygonlabs/oms-wallet-privacy` and `@polygonlabs/oms-server-wallet-sdk` expose their TypeScript source through the `@polygonlabs/source` export condition (alongside the compiled `dist/` targets), and each package's `publishConfig.exports` omits that condition so published npm packages expose only `dist/`. Workspace consumers resolve dependencies from source, not a built `dist/`:
-  - **tsc** — the consumer's `tsconfig.lib.json` (connector) or `tsconfig.json` (examples) sets `customConditions: ["@polygonlabs/source"]`. This is why the connector no longer rebuilds the SDK first, and the examples no longer rebuild the connector — **do not reintroduce a `pnpm --dir ../oms-wallet build` / `pnpm --filter …connector build &&` prefix.**
+- **Build-free workspace consumption.** `@polygonlabs/oms-wallet`, `@polygonlabs/oms-wallet-react`, `@polygonlabs/oms-wallet-wagmi-connector`, `@polygonlabs/oms-wallet-privacy` and `@polygonlabs/oms-server-wallet-sdk` expose their TypeScript source through the `@polygonlabs/source` export condition (alongside the compiled `dist/` targets), and each package's `publishConfig.exports` omits that condition so published npm packages expose only `dist/`. Workspace consumers resolve dependencies from source, not a built `dist/`:
+  - **tsc** — the consumer's `tsconfig.lib.json` (React, connector, privacy) or `tsconfig.json` (examples) sets `customConditions: ["@polygonlabs/source"]`. This is why the connector no longer rebuilds the SDK first, and the examples no longer rebuild the connector — **do not reintroduce a `pnpm --dir ../oms-wallet build` / `pnpm --filter …connector build &&` prefix.**
   - **Vitest** — `ssr.resolve.conditions: ["@polygonlabs/source"]`.
   - **Vite (browser examples)** — `resolve.conditions: ["@polygonlabs/source", ...defaultClientConditions]`, importing `defaultClientConditions` from `vite`. rolldown-vite replaces rather than appends `resolve.conditions`, so the defaults must be preserved alongside the source condition; spreading Vite's exported defaults keeps the mode-sensitive `development`/`production` condition (a hardcoded list drops it, so dev builds get production bundles of deps like Lit).
   - Consumers compile the SDK's source, so their `lib` must satisfy the SDK's needs (the generated WaaS client uses `Error.cause` → `lib` must include `ES2022`). External npm consumers are unaffected (they use `dist`).
@@ -226,7 +231,7 @@ execution commands.
 
 - `packages/oms-wallet/src/generated/waas.gen.ts` is generated by Webrpc and marked `DO NOT EDIT`. Update the generated-client source of truth rather than hand-editing this file as normal source.
 - The generated WaaS header records the upstream schema path and generation command. This repo does not currently include that schema; if regenerating the client, document the schema source and exact command used.
-- The wagmi connector's SDK peer dependency is intentionally `workspace:^` in source and its SDK dev dependency is intentionally `workspace:*`. Release with pnpm so the published peer gets the compatible release range; do not hand-edit that peer to a literal version.
+- The React package's and the wagmi connector's SDK peer dependency is intentionally `workspace:^` in source and its SDK dev dependency is intentionally `workspace:*`. Release with pnpm so the published peer gets the compatible release range; do not hand-edit that peer to a literal version.
 - `pnpm-lock.yaml` is the dependency lockfile. Update it through pnpm, not by hand.
 - `dist/`, `examples/react/dist/`, `examples/custom-google-redirect/dist/`, `examples/custom-auth0-id-token/dist/`, `examples/wagmi/dist/`, `examples/trails-actions/dist/`, `examples/privacy/dist/`, `examples/server-wallet/dist/`, and `*.tsbuildinfo` files are build outputs and should not be edited as source.
 
@@ -265,6 +270,7 @@ execution commands.
 |---|---|
 | `packages/oms-wallet-protocol/src/` | Run `pnpm --filter oms-wallet-protocol sync` and commit both SDK copies; a changeset naming each SDK whose behaviour changes |
 | Public API exported through `packages/oms-server-wallet/src/index.ts` or `./trails` | `packages/oms-server-wallet/API.md` and `TRAILS-API.md` (generated: `pnpm --filter @polygonlabs/oms-server-wallet-sdk generate:api`), `scripts/api-docs.config.json` / `scripts/trails-api-docs.config.json`, `packages/oms-server-wallet/README.md`, `packages/oms-server-wallet/docs/` (`docs/ERRORS.md` for any `WalletErrorCode` change) |
+| Public API exported through `packages/oms-wallet-react/src/index.ts` | `packages/oms-wallet-react/API.md` (generated: `pnpm --filter @polygonlabs/oms-wallet-react generate:api`), its `scripts/api-docs.config.json` when the surface changes, `packages/oms-wallet-react/README.md` |
 | Public API exported through `packages/oms-wallet-privacy/src/index.ts` | `packages/oms-wallet-privacy/API.md` (generated: `pnpm --filter @polygonlabs/oms-wallet-privacy generate:api`), its `scripts/api-docs.config.json` when the surface changes, `packages/oms-wallet-privacy/README.md` |
 | Public API exported through `packages/oms-wallet/src/index.ts` or exported public types | `packages/oms-wallet/API.md` (generated: run `pnpm --filter @polygonlabs/oms-wallet generate:api`, do not hand-edit), `packages/oms-wallet/scripts/public-api-baseline.txt` and `api-docs.config.json` when the surface or grouping changes, `packages/oms-wallet/README.md`, `packages/oms-wallet/type-tests/oidcProviderTypes.ts` |
 | Test commands (`package.json` scripts) | `TESTING.md`, `.github/workflows/ci-trigger.yml`, `AGENTS.md` Commands section |

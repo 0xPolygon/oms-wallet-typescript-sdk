@@ -1,0 +1,24 @@
+{
+  "groups": [
+    {
+      "label": "Provider",
+      "symbols": ["OMSWalletProvider", "OMSWalletProviderProps"]
+    },
+    {
+      "label": "Sign-in state",
+      "symbols": ["useOMSWallet", "UseOMSWalletResult"]
+    },
+    {
+      "label": "Email sign-in",
+      "symbols": ["useEmailSignIn", "UseEmailSignInResult"]
+    },
+    {
+      "label": "Transactions",
+      "symbols": ["useSendTransaction", "UseSendTransactionResult", "SendTransactionState"]
+    },
+    {
+      "label": "Balances",
+      "symbols": ["useBalances", "UseBalancesParams", "UseBalancesResult"]
+    }
+  ]
+}

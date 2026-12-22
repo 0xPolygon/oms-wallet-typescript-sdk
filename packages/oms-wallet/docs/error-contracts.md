@@ -130,6 +130,17 @@ in (`upstreamError.code` `'7314'`) or a refusal whose `upstreamError.cause` name
 | Exported storage managers and credential signers | Local runtime capability or storage failure | Native `Error` or signer/storage-specific runtime error | Fix local runtime support or storage availability | Absent | `keeps storage and signer runtime failures plain errors` |
 | Exported `OMSWalletError` classes and `isOMSWalletError` | Error class/helper field contract | Stable public fields on constructed errors | Use only when the error class/helper is the unit under test | As constructed | `exposes the error helper and subclass fields` |
 
+## React Matrix
+
+The hooks of `@polygonlabs/oms-wallet-react` pass on the core errors above. These are their own.
+
+| Public surface | Failure family | User-facing error | Recovery meaning | `upstreamError` | Covering test |
+|---|---|---|---|---|---|
+| Any hook | No `<OMSWalletProvider>` above the component | Native `Error` naming the hook's requirement | Render the component inside the provider | Absent | `throws outside the provider` |
+| `useSendTransaction().send`, `callContract` | A transaction of this hook is still `pending` | Rejected `OMSWalletValidationError`; `state` is unchanged | Wait for the pending transaction | Absent | `refuses a second transaction in the same tick` |
+| `useEmailSignIn().start`, `complete` | A request of this hook is still running | Rejected `OMSWalletValidationError`; `error` is unchanged | Wait for the running request | Absent | `refuses a second request in the same tick` |
+| `useBalances` | The active wallet is a Solana or Tron wallet | `OMSWalletValidationError` in `error`, naming the indexer call to use | Call that method | Absent | `names the call to use for a Solana wallet` |
+
 ## Connector Matrix
 
 | Public surface | Failure family | User-facing error | Recovery meaning | `upstreamError` | Covering test |

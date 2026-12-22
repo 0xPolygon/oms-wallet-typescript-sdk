@@ -4,7 +4,7 @@ Build **non-custodial EVM, Solana, and Tron wallet experiences in TypeScript** w
 OIDC sign-in, session restore, message signing, transaction submission, token-balance queries, and
 attested opt-in key import. Normal wallet creation never exposes a private key through the SDK;
 import flows accept caller-provided key material only when an application explicitly uses them.
-This repository is the source of truth for the OMS Wallet SDK and its official
+This repository is the source of truth for the OMS Wallet SDK, its React hooks and its official
 [wagmi](https://wagmi.sh) connector: it exists so web and Node applications can integrate an OMS
 embedded wallet from a single, versioned, typed package set instead of re-implementing WaaS auth,
 request signing, and session handling by hand.
@@ -18,12 +18,13 @@ packages exactly as an external app would.
 | Package | Published as | What it does |
 |---|---|---|
 | [`packages/oms-wallet`](packages/oms-wallet) | [`@polygonlabs/oms-wallet`](https://www.npmjs.com/package/@polygonlabs/oms-wallet) | The core SDK — email/OIDC authentication, EVM, Solana, and Tron wallets, attested key import, signed remote access, transaction submission and status polling, access management, and EVM/Solana/Tron balance queries. Ships dual CJS + ESM for browser and Node consumers. |
+| [`packages/oms-wallet-react`](packages/oms-wallet-react) | [`@polygonlabs/oms-wallet-react`](https://www.npmjs.com/package/@polygonlabs/oms-wallet-react) | A React provider and hooks: sign-in state, email sign-in, transactions and balances, without styles or UI components. ESM only. |
 | [`packages/oms-wallet-wagmi-connector`](packages/oms-wallet-wagmi-connector) | [`@polygonlabs/oms-wallet-wagmi-connector`](https://www.npmjs.com/package/@polygonlabs/oms-wallet-wagmi-connector) | Adapts an active Ethereum wallet from `@polygonlabs/oms-wallet` as a [wagmi](https://wagmi.sh) connector, so existing wagmi apps can use OMS Wallet as a connection option. |
 | [`packages/oms-wallet-privacy`](packages/oms-wallet-privacy) | [`@polygonlabs/oms-wallet-privacy`](https://www.npmjs.com/package/@polygonlabs/oms-wallet-privacy) | Adds `oms.privacy` through `OMSWallet.extend`: private sends from an OMS Ethereum wallet, and recovery of undelivered ones. ESM only. |
 | [`packages/oms-server-wallet`](packages/oms-server-wallet) | [`@polygonlabs/oms-server-wallet-sdk`](https://www.npmjs.com/package/@polygonlabs/oms-server-wallet-sdk) | Backend SDK for attested server wallets: OIDC authentication with encrypted durable state, EVM, Solana and Tron wallets, sponsored transfers and contract calls, and durable Trails swaps and recovery (`/trails`). Node and Cloudflare Workers. ESM only. |
 | [`packages/oms-wallet-protocol`](packages/oms-wallet-protocol) | not published | WaaS wire-protocol code (attestation, request signing, publishable keys, addresses) copied into both SDKs by `pnpm --filter oms-wallet-protocol sync`. |
 
-The SDK, wagmi connector and privacy packages release **in lockstep** (a changesets `fixed` group), so they always share a version. The server SDK is versioned independently.
+The SDK, React, wagmi connector and privacy packages release **in lockstep** (a changesets `fixed` group), so they always share a version. The server SDK is versioned independently.
 
 ## Getting started (contributors)
 

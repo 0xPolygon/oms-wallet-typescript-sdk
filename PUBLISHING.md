@@ -7,9 +7,9 @@
 > "Day-to-day") and let CI prepare the release; an npm maintainer performs the final 2FA approval.
 
 Releases are driven by [changesets](https://github.com/changesets/changesets). The SDK
-(`@polygonlabs/oms-wallet`), the wagmi connector (`@polygonlabs/oms-wallet-wagmi-connector`) and the
-privacy extension (`@polygonlabs/oms-wallet-privacy`) release **in lockstep**: they are declared as a
-`fixed` group in `.changeset/config.json`, so any release bumps all of them to the same new version
+(`@polygonlabs/oms-wallet`), the React hooks (`@polygonlabs/oms-wallet-react`), the wagmi connector
+(`@polygonlabs/oms-wallet-wagmi-connector`) and the privacy extension
+(`@polygonlabs/oms-wallet-privacy`) release **in lockstep**: they are declared as a `fixed` group in `.changeset/config.json`, so any release bumps all of them to the same new version
 regardless of which one changed.
 
 The server SDK (`@polygonlabs/oms-server-wallet-sdk`) is **versioned independently**: it is outside
@@ -17,7 +17,7 @@ the fixed group and releases only when a changeset names it. The private `oms-wa
 package is never published (it is in the Changesets `ignore` list); its source is copied into both
 SDKs.
 
-The connector source manifest keeps `@polygonlabs/oms-wallet` as `workspace:^` in
+The React and connector source manifests keep `@polygonlabs/oms-wallet` as `workspace:^` in
 `peerDependencies` and `workspace:*` in `devDependencies`. Do not replace those with literal
 versions in source — changesets rewrites them to the published semver range at release time
 (`bumpVersionsWithWorkspaceProtocolOnly: false`).
@@ -64,8 +64,8 @@ touches a package without one.
    already tagged. Changesets pushes a package tag and creates a GitHub Release from each staged
    package's `CHANGELOG.md` entry.
 5. An npm maintainer inspects and approves the staged packages with 2FA. Approve
-   `@polygonlabs/oms-wallet` first, then `@polygonlabs/oms-wallet-wagmi-connector` and
-   `@polygonlabs/oms-wallet-privacy`, and `@polygonlabs/oms-server-wallet-sdk` when it was staged;
+   `@polygonlabs/oms-wallet` first, then `@polygonlabs/oms-wallet-react`,
+   `@polygonlabs/oms-wallet-wagmi-connector` and `@polygonlabs/oms-wallet-privacy`, and `@polygonlabs/oms-server-wallet-sdk` when it was staged;
    only approved packages become publicly installable.
 
 Both the release and snapshot jobs run in the `npm-release` GitHub environment. A repository admin
@@ -82,6 +82,7 @@ To inspect and approve a staged release:
 
 ```bash
 npm stage list @polygonlabs/oms-wallet
+npm stage list @polygonlabs/oms-wallet-react
 npm stage list @polygonlabs/oms-wallet-wagmi-connector
 npm stage list @polygonlabs/oms-wallet-privacy
 npm stage list @polygonlabs/oms-server-wallet-sdk
@@ -102,15 +103,15 @@ Run the same gates CI runs before handing off release-affecting changes:
 ```bash
 pnpm install --frozen-lockfile
 pnpm lint      # eslint + markdownlint + prettier + typecheck
-pnpm test      # release helpers + SDK, connector, privacy, server SDK and protocol suites (+ example workers)
-pnpm build     # build packages (SDK dual CJS+ESM; connector, privacy and server SDK ESM) + all examples
+pnpm test      # release helpers + SDK, React, connector, privacy, server SDK and protocol suites (+ example workers)
+pnpm build     # build packages (SDK dual CJS+ESM; React, connector, privacy and server SDK ESM) + all examples
 pnpm check:exports   # publint — validates the publishable packages' exports/types
 ```
 
 These are the same standard scripts the CI workflow runs (`.github/workflows/ci-trigger.yml`): the
 shared `ci` composite runs lint/typecheck/test, a build job runs `build` + `check:exports`, and a
-drift-check job runs the `codegen-drift-check` script, which `@polygonlabs/oms-wallet` and
-`@polygonlabs/oms-wallet-privacy` define (each rebuilds, then checks its public API and `API.md`), and
+drift-check job runs the `codegen-drift-check` script, which `@polygonlabs/oms-wallet`,
+`@polygonlabs/oms-wallet-react` and `@polygonlabs/oms-wallet-privacy` define (each rebuilds, then checks its public API and `API.md`), and
 `oms-wallet-protocol` defines (it fails when a copy in either SDK differs from the protocol source).
 The build job also runs the server SDK's coverage thresholds and packed-consumer check. The packed-consumer check installs a fresh dependency tree and runs it, so in release runs it runs only in the
 credential-free `verify` job, on the exact tarball that is staged.

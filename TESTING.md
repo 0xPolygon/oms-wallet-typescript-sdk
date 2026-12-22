@@ -27,6 +27,8 @@ How testing works in this repo. `AGENTS.md` points here so agents know how to ve
 - **Run:** `pnpm --filter @polygonlabs/oms-wallet exec vitest run` (or `pnpm --filter @polygonlabs/oms-wallet test`, which runs this then the type tests)
 - **Package tests:** `packages/oms-wallet-wagmi-connector/tests/**/*.ts` run from that package with
   `pnpm --filter @polygonlabs/oms-wallet-wagmi-connector test`
+- **React hooks:** `packages/oms-wallet-react/tests/**/*.test.ts` run in jsdom against a fake of the
+  public core interface (`tests/fake.ts`) with `pnpm --filter @polygonlabs/oms-wallet-react test`
 - **Server SDK:** `packages/oms-server-wallet/tests/**/*.test.ts` run with
   `pnpm --filter @polygonlabs/oms-server-wallet-sdk test`; `test:coverage` enforces its coverage
   thresholds and `test:package` installs the packed archive into a clean consumer. `test:live` is a
@@ -59,6 +61,8 @@ How testing works in this repo. `AGENTS.md` points here so agents know how to ve
 | Verifying a release-affecting change | `pnpm lint && pnpm test && pnpm build && pnpm check:exports` |
 | Changed staged-publishing logic | `pnpm test:release` plus a local `pnpm pack` manifest inspection |
 | Changed SDK behavior | `pnpm --filter @polygonlabs/oms-wallet exec vitest run` |
+| Changed React hooks | `pnpm --filter @polygonlabs/oms-wallet-react test` |
+| Changed React hooks types/build | `pnpm --filter @polygonlabs/oms-wallet-react check:api` |
 | Changed wagmi connector behavior | `pnpm --filter @polygonlabs/oms-wallet-wagmi-connector test` |
 | Changed wagmi connector types/build | `pnpm --filter @polygonlabs/oms-wallet-wagmi-connector build` |
 | Changed React example | `pnpm build:example` |

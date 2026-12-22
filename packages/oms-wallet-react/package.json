@@ -1,0 +1,75 @@
+{
+  "name": "@polygonlabs/oms-wallet-react",
+  "version": "0.5.1",
+  "description": "React provider and hooks for OMS Wallet.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "API.md",
+    "CHANGELOG.md"
+  ],
+  "exports": {
+    ".": {
+      "@polygonlabs/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/0xPolygon/oms-wallet-typescript-sdk.git",
+    "directory": "packages/oms-wallet-react"
+  },
+  "bugs": {
+    "url": "https://github.com/0xPolygon/oms-wallet-typescript-sdk/issues"
+  },
+  "homepage": "https://github.com/0xPolygon/oms-wallet-typescript-sdk#readme",
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "clean": "rm -rf dist out-tsc *.tsbuildinfo",
+    "typecheck": "tsc -b",
+    "build": "pnpm clean && tsc -b tsconfig.lib.json",
+    "generate:api": "pnpm build && pnpm generate:api:built",
+    "generate:api:built": "API_DOCS_PROJECT_ROOT=. API_DOCS_DECLARATION_ENTRY=dist/index.d.ts API_DOCS_CONFIG=scripts/api-docs.config.json node ../oms-wallet/scripts/generate-api-docs.cjs",
+    "check:api": "pnpm build && pnpm check:api:built",
+    "check:api:built": "pnpm generate:api:built --check",
+    "codegen-drift-check": "pnpm run build && pnpm run check:api:built",
+    "prepack": "pnpm build",
+    "prepublishOnly": "pnpm build && pnpm test",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "peerDependencies": {
+    "@polygonlabs/oms-wallet": "workspace:^",
+    "react": ">=18"
+  },
+  "devDependencies": {
+    "@polygonlabs/oms-wallet": "workspace:*",
+    "@testing-library/dom": "^10.4.1",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "26.4.1",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "jsdom": "^27.4.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.5"
+  }
+}

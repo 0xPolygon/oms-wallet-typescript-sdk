@@ -323,7 +323,8 @@ A listener added while signed out first receives the last `expired` change, if a
 since the last sign-in or sign-out, for example while the page was closed. Each new listener
 receives it, so keep one app-level listener and keep the prompt as state.
 
-In React, use `useSyncExternalStore`; the getters return the same object until something changes:
+In React, `useOMSWallet` of [`@polygonlabs/oms-wallet-react`](#react) does this. Without it, use
+`useSyncExternalStore`; the getters return the same object until something changes:
 
 ```typescript
 import { useCallback, useSyncExternalStore } from 'react'
@@ -1354,6 +1355,11 @@ sign, such as a connected dApp, not from the app itself.
 [`@polygonlabs/oms-wallet-privacy`](https://www.npmjs.com/package/@polygonlabs/oms-wallet-privacy)
 adds `oms.privacy`: send tokens so that the recipient's transfer has no on-chain link to the sender.
 See its README.
+
+## React
+
+[`@polygonlabs/oms-wallet-react`](https://www.npmjs.com/package/@polygonlabs/oms-wallet-react) has a
+provider and headless hooks for sign-in state, email sign-in, transactions and balances.
 
 ## Wagmi connector
 

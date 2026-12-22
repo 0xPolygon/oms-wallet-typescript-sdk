@@ -15,6 +15,7 @@
 - [ ] `pnpm test` passes
 - [ ] `pnpm typecheck` passes
 - [ ] `pnpm --filter @polygonlabs/oms-wallet test:types` passes (if public types changed)
+- [ ] `pnpm --filter @polygonlabs/oms-wallet-react test` passes (if React hooks changed)
 - [ ] `pnpm --filter @polygonlabs/oms-wallet-wagmi-connector test` passes (if connector behavior changed)
 - [ ] `pnpm --filter @polygonlabs/oms-wallet-wagmi-connector build` passes (if connector types/build changed)
 - [ ] Relevant example builds pass: `pnpm build:example`, `pnpm build:trails-actions-example`, `pnpm build:wagmi-example`, `pnpm build:node-example`, or `pnpm build:node-contract-deploy-example`
