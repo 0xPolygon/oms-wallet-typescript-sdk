@@ -41,7 +41,7 @@ const label =
 - Messages changed: a service reason is appended as `<message>: <reason>`, and the messages for a
   missing session, a missing email sign-in, an invalid publishable key and a 401 say what to do.
   Match on `code`, not on `message`.
-- A `network` that is not a `Networks` entry, a `value` that is not a `bigint`, and an EVM
+- A `network` without a valid chain ID (pass a `Networks` entry), a `value` that is not a `bigint`, and an EVM
   `walletAddress` that is not `0x` plus 40 hex digits (indexer reads and signature checks) are now
   refused with `OMS_VALIDATION_ERROR` before any request.
 

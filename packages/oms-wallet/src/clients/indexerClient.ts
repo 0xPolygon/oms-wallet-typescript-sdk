@@ -8,6 +8,7 @@ import {
   OMSWalletResponseError,
   errorMessage,
   toOMSWalletError,
+  unreadableResponseMessage,
   withKeyHint
 } from '../errors.js';
 import { HttpClient } from '../httpClient.js';
@@ -778,6 +779,7 @@ export class IndexerClientImpl implements IndexerClient {
     let payload: T;
     if (response.statusCode < 200 || response.statusCode >= 300) {
       const errorPayload = parseJsonOrText(response.body);
+      const unreadable = response.statusCode >= 500 && typeof errorPayload !== 'object';
       const message = responseErrorMessage(errorPayload, operation, response.statusCode);
       throw new OMSWalletRequestError({
         code: 'OMS_HTTP_ERROR',
@@ -786,7 +788,9 @@ export class IndexerClientImpl implements IndexerClient {
         retryable: response.statusCode >= 500,
         upstreamError: indexerResponseError(errorPayload, response.statusCode, message),
         cause: errorPayload,
-        message: withKeyHint(message, response.statusCode)
+        message: unreadable
+          ? unreadableResponseMessage(response.statusCode)
+          : withKeyHint(message, response.statusCode)
       });
     }
 

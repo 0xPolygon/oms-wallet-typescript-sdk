@@ -496,6 +496,7 @@ export declare const noSessionMessage = "No active wallet session. Sign in first
  * credential or session.
  */
 export declare function withKeyHint(message: string, status?: number, code?: number): string;
+export declare function unreadableResponseMessage(status: number | undefined): string;
 /**
  * Rethrows a `PreconditionFailed` (7206) answer to `CreateWallet`, `ClaimWallet` or `ImportWallet`
  * as an unconfirmed outcome: WaaS stores the wallet before it grants the caller access, and that

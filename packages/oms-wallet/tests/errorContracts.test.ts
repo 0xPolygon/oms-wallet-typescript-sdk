@@ -804,7 +804,8 @@ describe('public API error contracts', () => {
           }),
         expected: {
           code: 'OMS_HTTP_ERROR',
-          message: 'indexer.getBalances failed with HTTP 502',
+          message:
+            'Unreadable response from the wallet service (HTTP 502). If this repeats, check the publishable key.',
           retryable: true,
           status: 502,
           upstreamError: upstreamIndexer(

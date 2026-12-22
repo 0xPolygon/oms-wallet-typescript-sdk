@@ -196,6 +196,10 @@ export function withKeyHint(message: string, status?: number, code?: number): st
   return `${message.replace(/\.$/, '')}. ${publishableKeyHint}`;
 }
 
+export function unreadableResponseMessage(status: number | undefined): string {
+  return `Unreadable response from the wallet service (HTTP ${status}). If this repeats, check the publishable key.`;
+}
+
 /**
  * The message of a failed request: the service's generic message with its reason, when it gave one,
  * and what to check.
@@ -203,7 +207,7 @@ export function withKeyHint(message: string, status?: number, code?: number): st
 function requestMessage(error: unknown, upstreamError: OMSWalletUpstreamError | undefined): string {
   const status = statusFromError(error);
   if (error instanceof Error && error.name === 'WebrpcBadResponse' && (status ?? 0) >= 500) {
-    return `Unreadable response from the wallet service (HTTP ${status}). If this repeats, check the publishable key.`;
+    return unreadableResponseMessage(status);
   }
   const reason = upstreamError?.cause;
   return withKeyHint(

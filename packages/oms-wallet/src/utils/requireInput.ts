@@ -1,10 +1,8 @@
 import type { Network } from '../networks.js';
 
-import { findNetworkById } from '../networks.js';
-
 /** Checks of caller input that TypeScript types do not enforce at runtime. */
 export function requireNetworkId(network: Network): number {
-  if (!network || !findNetworkById(network.id)) {
+  if (!Number.isSafeInteger(network?.id) || network.id <= 0) {
     throw new Error('network must be a value from Networks, for example Networks.amoy.');
   }
   return network.id;

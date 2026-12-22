@@ -145,7 +145,7 @@ during `tick()` or `reconcile()` records its code on the swap. Settlement codes 
 | --- | --- | --- |
 | `UPSTREAM_ERROR` | WaaS refused the request (`UpstreamError`; see `upstreamCode`, `method`). On a guarded wallet, `prepare*` and signing can answer `GuardRejected` (7315) or `GuardUnavailable` (7316). | Branch on `upstreamCode` where needed: 7316 is transient, 7315 is not. |
 | `UPSTREAM_REDIRECT` | WaaS, the token exchange or Trails answered with a redirect, which is never followed. | Check the endpoint and network path. |
-| `UPSTREAM_UNAVAILABLE` | A WaaS request failed before a verified response was received (network error, timeout, or the gateway refusing the API token, which is then renewed), or the secret-key token exchange failed or returned an unusable token. A transaction is not sent, and a create is not started, when no token could be obtained. | Retry idempotent reads; reconcile mutations before retrying. |
+| `UPSTREAM_UNAVAILABLE` | A WaaS request failed before a verified response was received (network error, timeout, or the gateway refusing the API token, which is then renewed), or the secret-key token exchange failed or returned an unusable token. A transaction is not sent, and a create is not started, when no token could be obtained. | Repeat the same call with the same input and idempotency key; never use a new key for the same transfer. |
 | `ATTESTATION_FAILED` | A WaaS response failed enclave attestation. | Do not bypass; check `attestation` and the endpoint. |
 | `IDENTITY_MISMATCH` | WaaS authenticated a different identity or credential. | Check the OIDC subject and issuer. |
 | `INVALID_RESPONSE` | WaaS, Trails or the indexer returned a response the SDK does not accept. | Retry later; report if it persists. |
