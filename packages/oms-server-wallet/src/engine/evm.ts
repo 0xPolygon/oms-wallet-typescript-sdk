@@ -25,7 +25,7 @@ import { refreshStatus, resolveNotBroadcast, statusView } from '../settlement.js
 import { validateTypedData } from '../typed-data.js';
 import { parseWaas } from '../validation.js';
 import {
-  PUBLIC_EVM_TX_KINDS,
+  PUBLIC_TX_KINDS,
   assertReviewId,
   isInternalEvmOperation,
   needsRefresh,
@@ -99,7 +99,7 @@ export class EvmEngine {
     const id = validateIdempotencyKey(idempotencyKey);
     const rev = validateReviewId(reviewId);
     return this.core.config.executor.run(async () =>
-      projectEvmOperation(await this.executeEvmInternal(id, PUBLIC_EVM_TX_KINDS, { reviewId: rev }))
+      projectEvmOperation(await this.executeEvmInternal(id, PUBLIC_TX_KINDS, { reviewId: rev }))
     );
   }
 
@@ -184,7 +184,7 @@ export class EvmEngine {
     const id = validateIdempotencyKey(idempotencyKey);
     return this.core.config.executor.run(async () => {
       const op = await this.core.readEvmOperation(id);
-      if (!op || isInternalEvmOperation(op) || !PUBLIC_EVM_TX_KINDS.includes(op.kind))
+      if (!op || isInternalEvmOperation(op) || !PUBLIC_TX_KINDS.includes(op.kind))
         throw new WalletError('NOT_FOUND', 'Prepared transaction not found.', 404);
       await this.core.cancelOperation(op);
       return projectEvmOperation(op);

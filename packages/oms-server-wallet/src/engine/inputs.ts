@@ -89,7 +89,7 @@ export function needsRefresh(op: { readonly status: string; readonly txnHash?: s
   );
 }
 
-export const PUBLIC_EVM_TX_KINDS: readonly StoredEvmOperation['kind'][] = ['transfer', 'call'];
+export const PUBLIC_TX_KINDS: readonly StoredEvmOperation['kind'][] = ['transfer', 'call'];
 
 /** Convert a human-readable decimal token amount into a positive base-unit decimal string. */
 export function parseAmount(value: string, decimals: number): string {

@@ -572,31 +572,31 @@ function buildWalletFacade(params: {
   const solanaBase: SolanaFacetBase = {
     prepareTransfer: (input: SolanaTransferInput) => engine.chain.prepareSolanaTransfer(input),
     execute: (input: ExecuteInput) =>
-      engine.chain.executeSolana(input?.idempotencyKey, input?.reviewId),
+      engine.chain.solana.execute(input?.idempotencyKey, input?.reviewId),
     signMessage: (input: SolanaSignMessageInput) =>
       engine.chain.signSolanaMessage(input?.idempotencyKey, input?.message),
-    getOperation: (id: string) => engine.chain.getSolanaOperationLocal(id),
-    refreshOperation: (id: string) => engine.chain.refreshSolanaOperation(id),
+    getOperation: (id: string) => engine.chain.solana.get(id),
+    refreshOperation: (id: string) => engine.chain.solana.refresh(id),
     waitForOperation: (id: string, options: WaitForOperationOptions) =>
       waitFor<SolanaOperation>(
         id,
-        (opId) => engine.chain.getSolanaOperationLocal(opId),
-        (opId, skip) => engine.chain.refreshSolanaOperation(opId, skip),
+        (opId) => engine.chain.solana.get(opId),
+        (opId, skip) => engine.chain.solana.refresh(opId, skip),
         options,
         clock
       ),
     resolveReconciliation: (input: ResolveReconciliationInput) =>
-      engine.chain.resolveSolanaReconciliation(input),
-    listOperations: (options?: ListOperationsOptions) => engine.chain.listSolanaOperations(options),
-    getTransactionStatus: (txnId: string) => engine.chain.getSolanaTransactionStatus(txnId),
+      engine.chain.solana.resolve(input),
+    listOperations: (options?: ListOperationsOptions) => engine.chain.solana.list(options),
+    getTransactionStatus: (txnId: string) => engine.chain.solana.transactionStatus(txnId),
     waitForTransaction: (transaction: TransactionRef, options: WaitForOperationOptions) =>
       waitForTxn(
         transaction,
-        (txnId, skip) => engine.chain.getSolanaTransactionStatus(txnId, skip),
+        (txnId, skip) => engine.chain.solana.transactionStatus(txnId, skip),
         options,
         clock
       ),
-    cancel: (input: CancelInput) => engine.chain.cancelSolana(input?.idempotencyKey)
+    cancel: (input: CancelInput) => engine.chain.solana.cancel(input?.idempotencyKey)
   };
   const solanaImmediate: SolanaImmediateFacet = {
     sendTransfer: async (input: SolanaTransferInput & SendHooks<SolanaOperation>) =>
