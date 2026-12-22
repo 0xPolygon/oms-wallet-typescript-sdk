@@ -190,7 +190,7 @@ example code.
   for core CJS (`node10`), core ESM and server ESM (`.js` relative imports, no top-level `await`, no `import.meta`),
   and use only dependencies both SDKs declare. Public types stay defined in the SDKs, so a protocol change does not
   move core's public declarations.
-- Treat `packages/oms-wallet/src/index.ts` and exported types as the public API gate. Export new public types or clients intentionally, and regenerate `API.md` (`pnpm --filter @polygonlabs/oms-wallet generate:api`), and update `README.md` and type tests when public behavior changes.
+- Treat `packages/oms-wallet/src/index.ts` and exported types as the public API gate. Export new public types or clients intentionally, and regenerate `API.md` (`pnpm --filter @polygonlabs/oms-wallet generate:api`), and update `packages/oms-wallet/README.md`, `packages/oms-wallet/docs/` and type tests when public behavior changes.
 - Route wallet API calls through `WalletClient`, generated WaaS types, `createSignedFetch`, and `CredentialSigner` instead of duplicating signing or header logic.
 - Use `StorageManager` abstractions for persistence-sensitive code. Browser storage and memory fallback behavior are part of the SDK contract.
 - Preserve typed SDK error classes and `toOMSWalletError` behavior when wrapping network, generated-client, validation, session, and transaction-status failures.
@@ -272,12 +272,12 @@ execution commands.
 | Public API exported through `packages/oms-server-wallet/src/index.ts` or `./trails` | `packages/oms-server-wallet/API.md` and `TRAILS-API.md` (generated: `pnpm --filter @polygonlabs/oms-server-wallet-sdk generate:api`), `scripts/api-docs.config.json` / `scripts/trails-api-docs.config.json`, `packages/oms-server-wallet/README.md`, `packages/oms-server-wallet/docs/` (`docs/ERRORS.md` for any `WalletErrorCode` change) |
 | Public API exported through `packages/oms-wallet-react/src/index.ts` | `packages/oms-wallet-react/API.md` (generated: `pnpm --filter @polygonlabs/oms-wallet-react generate:api`), its `scripts/api-docs.config.json` when the surface changes, `packages/oms-wallet-react/README.md` |
 | Public API exported through `packages/oms-wallet-privacy/src/index.ts` | `packages/oms-wallet-privacy/API.md` (generated: `pnpm --filter @polygonlabs/oms-wallet-privacy generate:api`), its `scripts/api-docs.config.json` when the surface changes, `packages/oms-wallet-privacy/README.md` |
-| Public API exported through `packages/oms-wallet/src/index.ts` or exported public types | `packages/oms-wallet/API.md` (generated: run `pnpm --filter @polygonlabs/oms-wallet generate:api`, do not hand-edit), `packages/oms-wallet/scripts/public-api-baseline.txt` and `api-docs.config.json` when the surface or grouping changes, `packages/oms-wallet/README.md`, `packages/oms-wallet/type-tests/oidcProviderTypes.ts` |
+| Public API exported through `packages/oms-wallet/src/index.ts` or exported public types | `packages/oms-wallet/API.md` (generated: run `pnpm --filter @polygonlabs/oms-wallet generate:api`, do not hand-edit), `packages/oms-wallet/scripts/public-api-baseline.txt` and `api-docs.config.json` when the surface or grouping changes, `packages/oms-wallet/README.md`, `packages/oms-wallet/docs/`, `packages/oms-wallet/type-tests/oidcProviderTypes.ts` |
 | Test commands (`package.json` scripts) | `TESTING.md`, `.github/workflows/ci-trigger.yml`, `AGENTS.md` Commands section |
 | Node or pnpm version | `.nvmrc`, `package.json#packageManager`, `.github/workflows/*.yml` |
 | New third-party dependency | `package.json`, `pnpm-lock.yaml`, third-party docs guidance in `AGENTS.md` |
 | Publishable package versioning or workspace peer protocol | `PUBLISHING.md`, `.changeset/config.json`, `pnpm-lock.yaml` |
 | `packages/oms-wallet/src/generated/waas.gen.ts` (regenerated) | Document schema source + regen command in PR description |
 | Repo structure (new top-level dirs) | `AGENTS.md` Repository Layout section |
-| Examples added or renamed | `pnpm-workspace.yaml`, root `package.json` scripts, `pages.yml` when deployed |
+| Examples added or renamed | `pnpm-workspace.yaml`, root `package.json` scripts, the examples table in `README.md`, `pages.yml` when deployed |
 | Design tokens (`oms-sdk-design-system`) | `examples/shared/oms-tokens.css` (single source; examples import it — never hardcode hex/radius in per-app `styles.css`) |

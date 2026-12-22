@@ -4,6 +4,17 @@ This matrix is the audit surface for SDK and connector error behavior. It docume
 runtime surfaces can fail, what error shape users should see, what recovery decision the error
 supports, whether `upstreamError` should be present, and which test owns the contract.
 
+## Error fields
+
+Public methods throw `OMSWalletError` subclasses with stable SDK fields: `code`, `operation`,
+`status` and `retryable`. Branch on `code`. A failure from a remote OMS service response or the
+transport also has `upstreamError`. When the service explains the error, `upstreamError.cause` holds
+its reason, for example `'wallet is not activated on chain: it must receive TRX or a token before it
+can send'` behind the message `'The request was invalid'`; `message` carries both, as
+`<generic message>: <reason>`. A 401 that is not about the session says to check the publishable key
+and the page's origin. `operation` values are exported as the `WalletOperation`, `IndexerOperation`
+and `RemoteAccessOperation` constants, typed `OMSWalletOperation`.
+
 ## Terms
 
 - `upstreamError` is normalized diagnostic detail from a remote OMS service response or transport

@@ -12,10 +12,7 @@ what to include, and response times.
 
 ## Supported versions
 
-| Version            | Supported        |
-| ------------------ | ---------------- |
-| 0.2.x              | ✅ Supported     |
-| Earlier than 0.2.0 | ❌ Not supported |
+The latest minor release is supported.
 
 ## Scope
 

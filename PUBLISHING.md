@@ -32,7 +32,7 @@ pnpm exec changeset
 ```
 
 Pick the bump type and write a user-facing changelog entry. Selecting any package of the `fixed`
-group bumps all three; the server SDK is bumped only when selected. For changes with no consumer impact (internal refactors,
+group bumps all four; the server SDK is bumped only when selected. For changes with no consumer impact (internal refactors,
 chores), record an empty changeset instead:
 
 ```bash

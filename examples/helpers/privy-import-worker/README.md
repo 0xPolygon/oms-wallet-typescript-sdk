@@ -11,7 +11,8 @@ to five disposable wallets per minute.
 Copy `.dev.vars.example` to `.dev.vars` and add a Privy app ID and secret to run it locally:
 
 ```bash
-pnpm dev:privy-import-worker
+pnpm dev:privy-import-worker      # runs on port 8788
+pnpm build:privy-import-worker    # typechecks and dry-runs the deployment
 ```
 
 Set `PRIVY_APP_ID` and `PRIVY_APP_SECRET` with `wrangler secret put` before deploying:
