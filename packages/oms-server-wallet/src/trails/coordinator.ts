@@ -154,6 +154,8 @@ interface TransactionSlot {
   id(): string;
   get(): StoredEvmOperation | undefined;
   set(op: StoredEvmOperation | undefined): void;
+  /** Give up this attempt, which was not sent, so that a new one is prepared under a new ID. */
+  renew(): void;
 }
 
 /**
@@ -316,20 +318,29 @@ export class TrailsCoordinator {
       {
         id: () => record.fundingId,
         get: () => record.funding,
-        set: (op) => (record.funding = op)
+        set: (op) => (record.funding = op),
+        renew: () => this.retryFunding(record)
       },
       ...record.recoveries.flatMap((recovery): TransactionSlot[] => [
         {
           recovery,
           id: () => recovery.deploymentId,
           get: () => recovery.deployment,
-          set: (op) => (recovery.deployment = op)
+          set: (op) => (recovery.deployment = op),
+          renew: () => {
+            recovery.deploymentId = retryId(recovery.deploymentId);
+            recovery.deployment = undefined;
+          }
         },
         {
           recovery,
           id: () => recovery.transactionId,
           get: () => recovery.transaction,
-          set: (op) => (recovery.transaction = op)
+          set: (op) => (recovery.transaction = op),
+          renew: () => {
+            recovery.transactionId = retryId(recovery.transactionId);
+            recovery.transaction = undefined;
+          }
         }
       ])
     ];
@@ -947,6 +958,43 @@ export class TrailsCoordinator {
     }
   }
 
+  /**
+   * Replace an attempt that was refused because the credential changed, so it sent nothing. Its
+   * final copy is kept, so that a store which adopted its `submitting` copy replaces that too
+   * (see `adoptLocked`) instead of holding the chain.
+   */
+  private retireUnsent(record: SwapRecord, slot: TransactionSlot): boolean {
+    const op = slot.get();
+    if (op?.status !== 'failed' || op.error !== 'CREDENTIAL_CHANGED') return false;
+    (record.retired ??= []).push(op);
+    slot.renew();
+    return true;
+  }
+
+  /**
+   * Execute the slot's quoted transaction. False when the credential changed first: nothing was
+   * sent, the record holds the refused copy, and the next step replaces it. An expired funding
+   * quote is judged from its stored copy like any other outcome; an expired recovery one is thrown.
+   */
+  private async send(
+    record: SwapRecord,
+    slot: TransactionSlot,
+    kind: 'transfer' | 'deployment' | 'recovery'
+  ): Promise<boolean> {
+    try {
+      slot.set(
+        await this.journaled(record, slot.id(), slot, () =>
+          this.config.primitives.executeEvmOperationLocked(slot.id(), [kind], { skipGate: true })
+        )
+      );
+    } catch (error) {
+      if (credentialChanged(error)) return false;
+      const expired = error instanceof WalletError && error.code === 'QUOTE_EXPIRED';
+      if (kind !== 'transfer' || !expired) throw error;
+    }
+    return true;
+  }
+
   /** Prepare the funding again under a new ID: the previous attempt was proven unsent. */
   private retryFunding(record: SwapRecord) {
     record.fundingId = retryId(record.fundingId);
@@ -1077,10 +1125,8 @@ export class TrailsCoordinator {
         'Funding operation is missing; reconcile before proceeding.',
         409
       );
-    if (record.funding.status === 'failed' && record.funding.error === 'CREDENTIAL_CHANGED') {
-      this.retire(record, record.funding);
-      return this.retryFunding(record);
-    }
+    const [slot] = this.slots(record);
+    if (this.retireUnsent(record, slot)) return;
     if (record.funding.status === 'quoted') {
       await this.enabledLocked();
       this.sponsored(record.funding);
@@ -1095,23 +1141,8 @@ export class TrailsCoordinator {
         }
         return;
       }
-      if (!(await this.ownQuoteLocked(record.funding))) return this.retryFunding(record);
-      try {
-        record.funding = await this.journaled(
-          record,
-          record.fundingId,
-          { get: () => record.funding, set: (op) => (record.funding = op) },
-          () =>
-            this.config.primitives.executeEvmOperationLocked(record.fundingId, ['transfer'], {
-              skipGate: true
-            })
-        );
-      } catch (error) {
-        // The record already holds the engine's final copy. A refused one replaces the claim in
-        // every store that adopted it; the next step retires it and prepares the funding again.
-        if (credentialChanged(error)) return;
-        if (!(error instanceof WalletError) || error.code !== 'QUOTE_EXPIRED') throw error;
-      }
+      if (!(await this.ownQuoteLocked(record.funding))) return slot.renew();
+      if (!(await this.send(record, slot, 'transfer'))) return;
     }
     if (record.funding.status === 'executed' && record.funding.txnHash) {
       const receipt = await this.config.chains.receipt(
