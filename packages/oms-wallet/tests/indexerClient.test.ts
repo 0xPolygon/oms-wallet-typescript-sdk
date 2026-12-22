@@ -565,3 +565,350 @@ describe('IndexerClient deadline', () => {
     vi.useRealTimers();
   });
 });
+
+describe('IndexerClient response fields', () => {
+  const contractInfo = {
+    chainId: 137,
+    address: usdc,
+    source: 'directory',
+    name: 'USDC',
+    type: 'ERC20',
+    symbol: 'USDC',
+    decimals: 6,
+    logoURI: 'https://example.com/usdc.png',
+    deployed: true,
+    bytecodeHash: '0xbytecode',
+    extensions: { verified: true },
+    updatedAt: '2026-01-01T00:00:00Z',
+    queuedAt: '2026-01-02T00:00:00Z',
+    status: 'AVAILABLE'
+  };
+  const asset = {
+    id: 1,
+    collectionId: 2,
+    tokenId: '3',
+    url: 'https://example.com/a.png',
+    metadataField: 'image',
+    name: 'a',
+    filesize: 4,
+    mimeType: 'image/png',
+    width: 5,
+    height: 6,
+    updatedAt: '2026-01-01T00:00:00Z'
+  };
+  const tokenMetadata = {
+    chainId: 137,
+    contractAddress: usdc,
+    tokenId: '0',
+    source: 'metadata',
+    name: 'USD Coin',
+    description: 'description',
+    image: 'image',
+    video: 'video',
+    audio: 'audio',
+    properties: { a: 1 },
+    attributes: [{ trait: 'a' }],
+    image_data: 'data',
+    external_url: 'https://example.com',
+    background_color: '000000',
+    animation_url: 'animation',
+    decimals: 6,
+    updatedAt: '2026-01-01T00:00:00Z',
+    assets: [asset],
+    status: 'AVAILABLE',
+    queuedAt: '2026-01-02T00:00:00Z',
+    lastFetched: '2026-01-03T00:00:00Z'
+  };
+  const page = {
+    page: 1,
+    column: 'blockNumber',
+    before: { block: 1 },
+    after: 'cursor',
+    sort: [{ column: 'blockNumber', order: 'DESC' }],
+    pageSize: 25,
+    more: false
+  };
+  const nativeRow = {
+    accountAddress: evmWallet,
+    name: 'POL',
+    symbol: 'POL',
+    balance: '1',
+    balanceUSD: '2',
+    priceUSD: '3',
+    priceUpdatedAt: '2026-01-01T00:00:00Z',
+    chainId: 137
+  };
+  const contractRow = {
+    contractType: 'ERC20',
+    contractAddress: usdc,
+    accountAddress: evmWallet,
+    tokenID: '0',
+    balance: '1',
+    balanceUSD: '2',
+    priceUSD: '3',
+    priceUpdatedAt: '2026-01-01T00:00:00Z',
+    blockHash: '0xb',
+    blockNumber: 1,
+    chainId: 137,
+    uniqueCollectibles: '1',
+    isSummary: false,
+    contractInfo,
+    tokenMetadata
+  };
+  const transfer = {
+    transferType: 'RECEIVE',
+    contractAddress: usdc,
+    contractType: 'ERC20',
+    from: evmWallet,
+    to: evmWallet,
+    tokenIds: ['0'],
+    amounts: ['1'],
+    logIndex: 0,
+    amountsUSD: ['1'],
+    pricesUSD: ['1'],
+    contractInfo,
+    tokenMetadata: { '0': tokenMetadata }
+  };
+  const transaction = {
+    txnHash: '0xt',
+    blockNumber: 1,
+    blockHash: '0xb',
+    chainId: 137,
+    metaTxnID: 'meta',
+    transfers: [transfer],
+    timestamp: '2026-01-01T00:00:00Z'
+  };
+  const shared = {
+    accountAddress: 'wallet',
+    name: 'Token',
+    symbol: 'TKN',
+    decimals: 6,
+    balance: '1',
+    formattedBalance: '0.000001',
+    imageUrl: 'https://example.com/t.png',
+    metadataUri: 'https://example.com/t.json',
+    verificationStatus: 'verified',
+    priceUSD: '1',
+    balanceUSD: '1'
+  };
+  const solanaToken = {
+    ...shared,
+    network: 'solana:mainnet',
+    verificationSource: 'jupiter',
+    assetType: 'fungible-token',
+    tokenProgram: 'spl-token',
+    mintAddress: 'mint'
+  };
+  const tronToken = {
+    ...shared,
+    network: 'tron:mainnet',
+    verificationSource: 'directory',
+    assetType: 'fungible-token',
+    tokenStandard: 'trc20',
+    contractAddress: tronWallet
+  };
+
+  const balancesBody = {
+    page,
+    nativeBalances: [{ chainId: 137, results: [nativeRow] }],
+    balances: [{ chainId: 137, results: [contractRow] }]
+  };
+  const historyBody = { page, transactions: [{ chainId: 137, results: [transaction] }] };
+  const solanaBody = {
+    balances: [solanaToken],
+    errors: [{ network: 'solana:devnet', reason: 'down' }]
+  };
+  const tronBody = { balances: [tronToken], errors: [{ network: 'tron:nile', reason: 'down' }] };
+
+  const calls = {
+    balances: (indexer: IndexerClientImpl) => indexer.getBalances({ walletAddress: evmWallet }),
+    history: (indexer: IndexerClientImpl) =>
+      indexer.getTransactionHistory({ walletAddress: evmWallet }),
+    solana: (indexer: IndexerClientImpl) => indexer.getSolanaBalances({ walletAddress: 'w' }),
+    tron: (indexer: IndexerClientImpl) => indexer.getTronBalances({ walletAddress: tronWallet })
+  };
+
+  it('returns every field under its public name', async () => {
+    const decodedMetadata = {
+      ...tokenMetadata,
+      image_data: undefined,
+      external_url: undefined,
+      background_color: undefined,
+      animation_url: undefined,
+      imageData: 'data',
+      externalUrl: 'https://example.com',
+      backgroundColor: '000000',
+      animationUrl: 'animation'
+    };
+    const balances = await calls.balances(indexerReplying(balancesBody).indexer);
+    expect(balances).toEqual({
+      status: 200,
+      page,
+      nativeBalances: [{ ...nativeRow, contractType: 'NATIVE' }],
+      balances: [
+        { ...contractRow, tokenID: undefined, tokenId: '0', tokenMetadata: decodedMetadata }
+      ],
+      errors: []
+    });
+
+    const history = await calls.history(indexerReplying(historyBody).indexer);
+    expect(history.transactions).toEqual([
+      {
+        ...transaction,
+        metaTxnID: undefined,
+        metaTxnId: 'meta',
+        transfers: [{ ...transfer, tokenMetadata: { '0': decodedMetadata } }]
+      }
+    ]);
+
+    await expect(calls.solana(indexerReplying(solanaBody).indexer)).resolves.toEqual({
+      status: 200,
+      ...solanaBody
+    });
+    await expect(calls.tron(indexerReplying(tronBody).indexer)).resolves.toEqual({
+      status: 200,
+      ...tronBody
+    });
+  });
+
+  type Path = ReadonlyArray<string | number>;
+  interface Row {
+    of: string;
+    call: keyof typeof calls;
+    body: unknown;
+    at: Path;
+    required: string;
+    optional?: string;
+  }
+  const rows: Row[] = [
+    {
+      of: 'page',
+      call: 'balances',
+      body: balancesBody,
+      at: ['page'],
+      required: 'page pageSize more',
+      optional: 'column sort'
+    },
+    {
+      of: 'sort entry',
+      call: 'balances',
+      body: balancesBody,
+      at: ['page', 'sort', 0],
+      required: 'column order'
+    },
+    {
+      of: 'native balance',
+      call: 'balances',
+      body: balancesBody,
+      at: ['nativeBalances', 0, 'results', 0],
+      required: 'accountAddress name symbol balance chainId',
+      optional: 'balanceUSD priceUSD priceUpdatedAt'
+    },
+    {
+      of: 'token balance',
+      call: 'balances',
+      body: balancesBody,
+      at: ['balances', 0, 'results', 0],
+      required:
+        'contractType contractAddress accountAddress tokenID balance blockHash blockNumber chainId',
+      optional:
+        'balanceUSD priceUSD priceUpdatedAt uniqueCollectibles isSummary contractInfo tokenMetadata'
+    },
+    {
+      of: 'contract info',
+      call: 'balances',
+      body: balancesBody,
+      at: ['balances', 0, 'results', 0, 'contractInfo'],
+      required:
+        'chainId address source name type symbol deployed bytecodeHash extensions updatedAt status',
+      optional: 'decimals logoURI queuedAt'
+    },
+    {
+      of: 'token metadata',
+      call: 'balances',
+      body: balancesBody,
+      at: ['balances', 0, 'results', 0, 'tokenMetadata'],
+      required: 'tokenId source name attributes status',
+      optional:
+        'chainId contractAddress description image video audio properties image_data external_url background_color animation_url decimals updatedAt assets queuedAt lastFetched'
+    },
+    {
+      of: 'metadata asset',
+      call: 'balances',
+      body: balancesBody,
+      at: ['balances', 0, 'results', 0, 'tokenMetadata', 'assets', 0],
+      required: '',
+      optional:
+        'id collectionId tokenId url metadataField name filesize mimeType width height updatedAt'
+    },
+    {
+      of: 'transaction',
+      call: 'history',
+      body: historyBody,
+      at: ['transactions', 0, 'results', 0],
+      required: 'txnHash blockNumber blockHash chainId transfers timestamp',
+      optional: 'metaTxnID'
+    },
+    {
+      of: 'transfer',
+      call: 'history',
+      body: historyBody,
+      at: ['transactions', 0, 'results', 0, 'transfers', 0],
+      required: 'transferType contractAddress contractType from to amounts logIndex',
+      optional: 'tokenIds amountsUSD pricesUSD contractInfo tokenMetadata'
+    },
+    {
+      of: 'Solana balance',
+      call: 'solana',
+      body: solanaBody,
+      at: ['balances', 0],
+      required:
+        'network accountAddress name symbol decimals balance formattedBalance verificationStatus verificationSource assetType tokenProgram mintAddress',
+      optional: 'imageUrl metadataUri priceUSD balanceUSD'
+    },
+    {
+      of: 'Solana network error',
+      call: 'solana',
+      body: solanaBody,
+      at: ['errors', 0],
+      required: 'network reason'
+    },
+    {
+      of: 'Tron balance',
+      call: 'tron',
+      body: tronBody,
+      at: ['balances', 0],
+      required:
+        'network accountAddress name symbol decimals balance formattedBalance verificationStatus verificationSource assetType tokenStandard contractAddress',
+      optional: 'imageUrl metadataUri priceUSD balanceUSD'
+    }
+  ];
+
+  const names = (list = '') => list.split(' ').filter(Boolean);
+
+  /** `body` with `key` of the object at `at` replaced, or removed when `value` is undefined. */
+  function changed(body: unknown, at: Path, key: string, value: unknown): unknown {
+    const copy = JSON.parse(JSON.stringify(body));
+    const target = at.reduce<any>((node, step) => node[step], copy);
+    target[key] = value;
+    return copy;
+  }
+
+  it.each(rows)('checks the fields of a $of', async (row) => {
+    const call = (key: string, value: unknown) =>
+      calls[row.call](indexerReplying(changed(row.body, row.at, key, value)).indexer);
+    const valid = row.at.reduce<any>((node, step) => node[step], row.body);
+    const mistyped = (key: string) => (typeof valid[key] === 'boolean' ? 'true' : true);
+    const invalid = { code: 'OMS_INVALID_RESPONSE' };
+
+    for (const key of names(row.required)) {
+      await expect(call(key, undefined), `missing ${key}`).rejects.toMatchObject(invalid);
+      await expect(call(key, mistyped(key)), `mistyped ${key}`).rejects.toMatchObject(invalid);
+    }
+    for (const key of names(row.optional)) {
+      await expect(call(key, undefined), `absent ${key}`).resolves.toBeDefined();
+      await expect(call(key, null), `null ${key}`).resolves.toBeDefined();
+      await expect(call(key, mistyped(key)), `mistyped ${key}`).rejects.toMatchObject(invalid);
+    }
+  });
+});

@@ -30,6 +30,33 @@ function createWallet(trustedPcr0s: string[] | null = null): WalletClientImpl {
 }
 
 describe('WalletClient errors', () => {
+  it.each([
+    [7003, 'AnswerIncorrect', 'OMS_REQUEST_FAILED', 400, false],
+    [7008, 'CommitmentConsumed', 'OMS_AUTH_COMMITMENT_CONSUMED', 400, false],
+    [7200, 'InvalidRequest', 'OMS_REQUEST_FAILED', 400, false],
+    [7206, 'PreconditionFailed', 'OMS_REQUEST_FAILED', 400, true],
+    [7209, 'StepUpRequired', 'OMS_STEP_UP_REQUIRED', 403, false],
+    [7313, 'AddressAlreadyImported', 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED', 409, false],
+    [7314, 'TransactionSimulationFailed', 'OMS_REQUEST_FAILED', 400, false],
+    [7315, 'GuardRejected', 'OMS_GUARD_REJECTED', 403, false],
+    [7316, 'GuardUnavailable', 'OMS_GUARD_UNAVAILABLE', 503, true]
+  ])('maps WaaS %i %s to %s', async (waasCode, name, code, status, retryable) => {
+    const waas = new FakeWaas();
+    waas.install();
+    waas.on('CommitVerifier', () =>
+      jsonResponse({ code: waasCode, name, message: name, status }, status)
+    );
+
+    await expect(
+      createWallet().startEmailAuth({ email: 'user@example.com' })
+    ).rejects.toMatchObject({
+      code,
+      status,
+      retryable,
+      upstreamError: { name, code: String(waasCode) }
+    });
+  });
+
   const expired = 'This code can no longer be used. Call startEmailAuth to send a new one.';
   it.each([
     [

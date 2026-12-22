@@ -167,6 +167,32 @@ describe('setup', () => {
 });
 
 describe('wallet changes', () => {
+  it('destroys the old backend once, after the running operation, when two are queued', async () => {
+    const first = new FakeBackend();
+    const { privacy, wallet } = setup({ backends: [first, new FakeBackend(OTHER_WALLET)] });
+    const destroy = vi.spyOn(first, 'destroy');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    first.recoverableBalances = async () => {
+      await gate;
+      return [];
+    };
+    const running = rejection(privacy.getRecoverableBalances());
+    const queued = rejection(privacy.getRecoverableBalances());
+    await tick();
+
+    wallet.switchTo(OTHER_WALLET);
+    await tick();
+    expect(destroy).not.toHaveBeenCalled();
+    release();
+
+    expect((await running).code).toBe('OMS_PRIVACY_WALLET_CHANGED');
+    expect((await queued).code).toBe('OMS_PRIVACY_WALLET_CHANGED');
+    await vi.waitFor(() => expect(destroy).toHaveBeenCalledTimes(1));
+    await privacy.getRecoverableBalances();
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
   it('signs nothing when the wallet changes before the operation runs', async () => {
     const { privacy, wallet, createBackend, signReservedMessage } = setup({
       backends: [new FakeBackend(), new FakeBackend(OTHER_WALLET)]
