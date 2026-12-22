@@ -91,6 +91,19 @@ describe('useOMSWallet', () => {
     expect(result.current.pendingWalletSelection).toBeUndefined();
   });
 
+  it('stays loading when dismissed before the redirect has completed', async () => {
+    const { wallet, wrapper } = fakeOMSWallet();
+    const redirect = deferred<unknown>();
+    wallet.completeOidcRedirectAuth.mockReturnValue(redirect.promise);
+    const { result } = renderHook(() => useOMSWallet(), { wrapper });
+
+    act(() => result.current.dismissRedirect());
+    expect(result.current.status).toBe('loading');
+
+    await act(async () => redirect.resolve(undefined));
+    expect(result.current.status).toBe('signedOut');
+  });
+
   it('creates one client from a publishable key, through StrictMode', async () => {
     const publishableKey = 'pk_sdbx_01m2mwxcn8p59_01m2n33tshe52vt5jyjyt0kc6g';
     const { result, rerender } = renderHook(() => useOMSWallet(), {

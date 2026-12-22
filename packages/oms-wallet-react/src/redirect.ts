@@ -28,7 +28,8 @@ function createRedirectStore(wallet: WalletClient) {
     state = next;
     for (const listener of listeners) listener();
   };
-  const dismiss = () => set({ done: true });
+  // `done` is kept: dismissing does not end a sign-in that is still completing.
+  const dismiss = () => set({ done: state.done });
   const settle = (next: Redirect) => {
     set(next);
     if (!next.error && !next.pendingWalletSelection) return;
