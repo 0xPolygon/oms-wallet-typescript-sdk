@@ -250,36 +250,37 @@ export function createSerialFetch(fetch: Fetch, signer: CredentialSigner): Fetch
     requireOpenSession((init as SigningRequestInit | undefined)?.sessionEnded);
     const credentialId = (await untilAborted(signer.credentialId(), signal)).toLowerCase();
     const queued: SigningRequestInit = { ...init, queuedCredentialId: credentialId };
-    const previous = queues.get(credentialId) ?? Promise.resolve();
-    let releaseTurn!: () => void;
-    const turn = new Promise<void>((resolve) => (releaseTurn = resolve));
-    queues.set(credentialId, turn);
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      releaseTurn();
-      if (queues.get(credentialId) === turn) queues.delete(credentialId);
-    };
-    try {
-      await untilAborted(previous, signal);
-    } catch (error) {
-      // Gave up before its turn: the requests behind it still wait for the ones ahead.
-      void previous.then(release);
-      throw error;
-    }
-    const releaseIfNotSent = () => {
-      if (signal && !wasRequestSent(signal)) release();
-    };
-    signal?.addEventListener('abort', releaseIfNotSent, { once: true });
     const lockName = `oms-wallet-signed-requests:${credentialId}`;
-    try {
-      return await withWebLock(lockName, signal, () => fetch(input, queued));
-    } finally {
-      signal?.removeEventListener('abort', releaseIfNotSent);
-      release();
-    }
+    const previous = queues.get(credentialId) ?? Promise.resolve();
+    const result = untilAborted(previous, signal).then(() =>
+      withWebLock(lockName, signal, () => fetch(input, queued))
+    );
+    // A request that gives up early still keeps those behind it waiting for those ahead.
+    const turn = previous.then(() => settledOrNeverSent(result, signal));
+    queues.set(credentialId, turn);
+    void turn.then(() => {
+      if (queues.get(credentialId) === turn) queues.delete(credentialId);
+    });
+    return result;
   };
+}
+
+/** Resolves once `result` settles, or once `signal` aborts before its request was sent. */
+function settledOrNeverSent(
+  result: Promise<unknown>,
+  signal: AbortSignal | undefined
+): Promise<void> {
+  return new Promise<void>((resolve) => {
+    result.then(
+      () => resolve(),
+      () => resolve()
+    );
+    const resolveIfNotSent = () => {
+      if (signal && !wasRequestSent(signal)) resolve();
+    };
+    if (signal?.aborted) resolveIfNotSent();
+    else signal?.addEventListener('abort', resolveIfNotSent, { once: true });
+  });
 }
 
 /** On `globalThis`, so every client, and every copy of this SDK version, shares one queue per credential. */
@@ -312,18 +313,7 @@ export async function withWebLock<T>(
   let result!: Promise<T>;
   await locks.request(name, signal ? { signal } : {}, async () => {
     result = run();
-    // Held until the request settles or, aborted before it was sent, can no longer reach WaaS.
-    await new Promise<void>((resolve) => {
-      result.then(
-        () => resolve(),
-        () => resolve()
-      );
-      const resolveIfNotSent = () => {
-        if (signal && !wasRequestSent(signal)) resolve();
-      };
-      if (signal?.aborted) resolveIfNotSent();
-      else signal?.addEventListener('abort', resolveIfNotSent, { once: true });
-    });
+    await settledOrNeverSent(result, signal);
   });
   return result;
 }

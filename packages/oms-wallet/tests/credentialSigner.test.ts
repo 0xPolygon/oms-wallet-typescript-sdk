@@ -279,6 +279,35 @@ describe('wallet request ordering', () => {
     expect(signer.preimages).toHaveLength(1);
   });
 
+  it('keeps later requests behind the one in flight when a waiting one gives up', async () => {
+    // Without Web Locks the process queue alone orders them.
+    vi.stubGlobal('navigator', {});
+    const sent: Array<(response: Response) => void> = [];
+    const send = createSerialFetch(
+      () => new Promise<Response>((resolve) => sent.push(resolve)),
+      new MockSigner('0x04' + '55'.repeat(64))
+    );
+    const url = 'https://wallet.example/v1/Waas/SignMessage';
+    // Every request the clients make carries its deadline's signal.
+    const request = () => ({ signal: new AbortController().signal });
+    const givingUp = new AbortController();
+
+    const first = send(url, request());
+    const second = send(url, { signal: givingUp.signal });
+    const third = send(url, request());
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    givingUp.abort(new Error('gave up'));
+    await expect(second).rejects.toThrow('gave up');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toHaveLength(1);
+
+    sent[0](new Response());
+    await first;
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    sent[1](new Response());
+    await third;
+  });
+
   it('does not hold a request signed with a new credential behind one of the old credential', async () => {
     // A new sign-in replaces the signing key, so its requests cannot conflict with the old ones.
     const signer = new IncreasingNonceSigner();

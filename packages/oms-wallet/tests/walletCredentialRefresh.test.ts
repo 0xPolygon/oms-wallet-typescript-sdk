@@ -1184,14 +1184,15 @@ describe('WalletClient request deadline', () => {
     await vi.advanceTimersByTimeAsync(30_000);
 
     expect(await pending).toMatchObject({ code: 'OMS_REQUEST_FAILED' });
-    signer.finishSigning();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(requestCount(fetchMock, '/SignMessage')).toBe(0);
-
+    // While the signer still hangs, later requests and an expiry read are sent.
     signer.signing = 'normal';
     vi.setSystemTime(Date.now() + 6 * HOUR);
     await expect(signMessage(wallet)).resolves.toBe('0xsigned');
     await vi.waitFor(() => expect(requestCount(fetchMock, '/GetCredential')).toBe(1));
+
+    signer.finishSigning();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requestCount(fetchMock, '/SignMessage')).toBe(1);
   });
 
   it.each(['hang', 'fail'] as const)(
