@@ -1,11 +1,13 @@
 import type { Abi, ContractFunctionName } from 'viem';
 
+import type { WalletEngineConfig } from './engine/core.js';
 import type { PreparedHook } from './engine/inputs.js';
 import type { Operations } from './engine/operations.js';
 import type { ResolvedEnvironment } from './environment.js';
 import type { SwapsConfig } from './internal/swapsBridge.js';
 import type { NetworkFamily } from './protocol.js';
 import type { StoredOperationRecord } from './state.js';
+import type { NamespacedStateStore, StateStore } from './storage.js';
 import type { RpcTransport } from './transport.js';
 import type {
   ApprovalMode,
@@ -58,8 +60,7 @@ import type {
   WaitForOperationOptions,
   WaitResult,
   WalletIndexerFacet,
-  WalletOperation,
-  WalletStorageOption
+  WalletOperation
 } from './types.js';
 
 import { SecretKeyAccess } from './apiAccess.js';
@@ -73,6 +74,7 @@ import { WaasErrorCode } from './internal/protocol/waasErrors.js';
 import { resolveSwapsBinder } from './internal/swapsBridge.js';
 import { CLAIM_GRACE_MS } from './settlement.js';
 import {
+  assertEncryptionKey,
   computeIdentityNamespace,
   EncryptedStore,
   MemoryStateStore,
@@ -225,44 +227,43 @@ function validateApproval(approval: unknown): ApprovalMode {
   return approval;
 }
 
-function resolveWalletStore(store: Exclude<WalletStorageOption, 'memory'>, namespace: string) {
-  if (!store || typeof store !== 'object')
-    throw new WalletError(
-      'CONFIGURATION',
-      'Configure storage as "memory", { adapter, encryptionKey }, or { encryptedStore }.',
-      503
-    );
-  const hasAdapter = 'adapter' in store && store.adapter !== undefined;
-  const hasEncrypted = 'encryptedStore' in store && store.encryptedStore !== undefined;
-  if (hasAdapter === hasEncrypted)
-    throw new WalletError(
-      'CONFIGURATION',
-      'Provide either { adapter, encryptionKey } or { encryptedStore }, not both.',
-      503
-    );
-  if (hasEncrypted) {
-    if (
-      typeof store.encryptedStore.read !== 'function' ||
-      typeof store.encryptedStore.write !== 'function'
-    )
-      throw new WalletError(
-        'CONFIGURATION',
-        'encryptedStore must implement read(key) and write(key, value).',
-        503
+/**
+ * Check durable storage once and return the store of each identity namespace. A service's storage
+ * takes the namespace as an argument; a single wallet's is already its own.
+ */
+function resolveStorage(
+  storage: unknown,
+  factory: 'wallet' | 'service'
+): (namespace: string) => StateStore {
+  const fail = (message: string) => new WalletError('CONFIGURATION', message, 503);
+  if (!storage || typeof storage !== 'object')
+    throw fail('Configure storage as "memory", { adapter, encryptionKey }, or { encryptedStore }.');
+  const { adapter, encryptedStore, encryptionKey } = storage as Record<string, unknown>;
+  if ((adapter !== undefined) === (encryptedStore !== undefined))
+    throw fail('Provide either { adapter, encryptionKey } or { encryptedStore }, not both.');
+  const readsAndWrites = (store: unknown) => {
+    const { read, write } = (store ?? {}) as Partial<StateStore>;
+    return typeof read === 'function' && typeof write === 'function';
+  };
+  const scoped = (store: unknown, namespace: string) =>
+    factory === 'service'
+      ? scopeNamespacedStore(store as NamespacedStateStore, namespace)
+      : (store as StateStore);
+  if (encryptedStore !== undefined) {
+    if (!readsAndWrites(encryptedStore))
+      throw fail(
+        factory === 'service'
+          ? 'encryptedStore must implement read(namespace, key) and write(namespace, key, value).'
+          : 'encryptedStore must implement read(key) and write(key, value).'
       );
-    return store.encryptedStore;
+    return (namespace) => scoped(encryptedStore, namespace);
   }
-  if (
-    typeof store.adapter.read !== 'function' ||
-    typeof store.adapter.write !== 'function' ||
-    typeof store.encryptionKey !== 'string'
-  )
-    throw new WalletError(
-      'CONFIGURATION',
-      'store.adapter must implement read/write and include a 32-byte base64 encryptionKey.',
-      503
+  if (!readsAndWrites(adapter) || typeof encryptionKey !== 'string')
+    throw fail(
+      `${factory === 'service' ? 'storage' : 'store'}.adapter must implement read/write and include a 32-byte base64 encryptionKey.`
     );
-  return new EncryptedStore(store.adapter, store.encryptionKey, namespace);
+  assertEncryptionKey(encryptionKey);
+  return (namespace) => new EncryptedStore(scoped(adapter, namespace), encryptionKey, namespace);
 }
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
@@ -640,65 +641,106 @@ type AnyInMemoryWallet = InMemoryServerWallet<ApprovalMode, undefined, boolean> 
   readonly swaps?: unknown;
 };
 
-/** One in-memory handle for one identity, shared by the single-identity factory and the service. */
-function buildInMemoryHandle(params: {
-  environment: ResolvedEnvironment;
-  approval: ApprovalMode;
-  authorizeTypedData: ReturnType<typeof resolveSigning>;
-  subject: string;
-  oidc: {
-    readonly issuer: string;
-    readonly audience: string;
-    readonly sessionLifetimeSeconds?: number;
+/** Check the options both factories take and build what all their handles share. */
+function resolveCommon(
+  options: ServerWalletOptions | ServerWalletServiceOptions,
+  overrides: Overrides,
+  factory: 'wallet' | 'service'
+) {
+  const fail = (message: string) => new WalletError('CONFIGURATION', message, 503);
+  if (!options || typeof options !== 'object')
+    throw fail(
+      factory === 'wallet'
+        ? 'Configure createServerWallet options.'
+        : 'Configure createServerWalletService options.'
+    );
+  const environment = resolveApiCredentials(options);
+  const approval = validateApproval(options.approval);
+  const authorizeTypedData = resolveSigning(options.signing);
+  validateOidcCore(
+    options.oidc?.issuer,
+    options.oidc?.audience,
+    options.oidc?.sessionLifetimeSeconds
+  );
+  if (typeof options.oidc?.getIdToken !== 'function')
+    throw fail(
+      factory === 'wallet' ? 'Configure oidc.getIdToken.' : 'Configure oidc.getIdToken(subject).'
+    );
+  const fetcher = options.fetch ?? fetch;
+  const access = new SecretKeyAccess(options.apiKey, options.apiSecret, environment, fetcher);
+  return {
+    environment,
+    approval,
+    authorizeTypedData,
+    oidc: options.oidc,
+    transport:
+      overrides.transport ?? new WaasTransport(access, environment, options.attestation, fetcher),
+    indexer: new IndexerClient(access, environment, fetcher),
+    swapsBinder:
+      options.swaps !== undefined
+        ? resolveSwapsBinder(options.swaps as SwapsConfig<typeof factory>, factory)
+        : undefined,
+    overrides
   };
-  getIdToken: () => Promise<{ readonly token: string; readonly expiresAt: number }>;
-  swapsBinder: ReturnType<typeof resolveSwapsBinder> | undefined;
-  transport: RpcTransport;
-  indexer: IndexerClient;
-  overrides: Overrides;
-  /** For a service's handles: whether the service has closed. */
-  serviceClosed?: () => boolean;
-}): AnyInMemoryWallet {
-  const { environment, approval, authorizeTypedData, swapsBinder, transport, indexer, overrides } =
-    params;
-  const namespace = computeIdentityNamespace({
-    waasOrigin: environment.origin,
-    issuer: params.oidc.issuer,
-    audience: params.oidc.audience,
-    subject: params.subject
-  });
+}
 
-  const executor = new ClosableExecutor(params.serviceClosed);
+type Common = ReturnType<typeof resolveCommon>;
+
+/** One identity's engine and facade, over the storage and queue its factory chose. */
+function openHandle(
+  common: Common,
+  identity: Pick<WalletEngineConfig, 'subject' | 'getIdToken' | 'sessionLifetimeSeconds'>,
+  backing: (namespace: string) => Pick<WalletEngineConfig, 'store' | 'executor' | 'createWallets'>
+) {
+  const { overrides, authorizeTypedData, oidc } = common;
+  const namespace = computeIdentityNamespace({
+    waasOrigin: common.environment.origin,
+    issuer: oidc.issuer,
+    audience: oidc.audience,
+    subject: identity.subject
+  });
   const engine = new WalletEngine({
+    ...identity,
+    ...backing(namespace),
     namespace,
-    subject: params.subject,
-    issuer: params.oidc.issuer,
-    audience: params.oidc.audience,
-    getIdToken: params.getIdToken,
-    sessionLifetimeSeconds: params.oidc.sessionLifetimeSeconds ?? 3600,
-    store: new MemoryStateStore(),
-    executor,
-    transport,
+    issuer: oidc.issuer,
+    audience: oidc.audience,
+    transport: common.transport,
     clock: overrides.clock,
     creationRecheckDelaysMs: overrides.creationRecheckDelaysMs,
     executeResendDelaysMs: overrides.executeResendDelaysMs,
-    createWallets: false,
     authorizeTypedData
   });
   let swapsFacet: unknown;
-  if (swapsBinder) {
-    const bound = swapsBinder.bind(engine.lockedPrimitives());
+  if (common.swapsBinder) {
+    const bound = common.swapsBinder.bind(engine.lockedPrimitives());
     engine.attachGate(bound.gate);
     swapsFacet = bound.facet;
   }
   const facade = buildWalletFacade({
     engine,
-    indexer,
-    approval,
+    indexer: common.indexer,
+    approval: common.approval,
     typedData: authorizeTypedData !== undefined,
     swapsFacet,
     clock: overrides.clock
   });
+  return { engine, facade, swapsFacet };
+}
+
+/** One in-memory handle for one identity, shared by the single-identity factory and the service. */
+function buildInMemoryHandle(
+  common: Common,
+  identity: Pick<WalletEngineConfig, 'subject' | 'getIdToken'>,
+  /** For a service's handles: whether the service has closed. */
+  serviceClosed?: () => boolean
+): AnyInMemoryWallet {
+  const executor = new ClosableExecutor(serviceClosed);
+  const { engine, facade, swapsFacet } = openHandle(
+    common,
+    { ...identity, sessionLifetimeSeconds: common.oidc.sessionLifetimeSeconds ?? 3600 },
+    () => ({ store: new MemoryStateStore(), executor, createWallets: false })
+  );
   const lifecycle = new EphemeralLifecycle(engine.core, executor);
   return Object.freeze({
     restore: (restoreOptions?: CreateOrRestoreOptions) =>
@@ -714,33 +756,15 @@ function buildInMemoryHandle(params: {
     tron: facade.tron,
     indexer: facade.indexer,
     ...(swapsFacet !== undefined ? { swaps: swapsFacet } : {})
-  });
+  }) as unknown as AnyInMemoryWallet;
 }
 
 function instantiateServerWallet(
   options: ServerWalletOptions,
   overrides: Overrides = {}
 ): AnyServerWallet | AnyInMemoryWallet {
-  if (!options || typeof options !== 'object')
-    throw new WalletError('CONFIGURATION', 'Configure createServerWallet options.', 503);
-  const environment = resolveApiCredentials(options);
-  const approval = validateApproval(options.approval);
-  const authorizeTypedData = resolveSigning(options.signing);
-  validateOidcCore(
-    options.oidc?.issuer,
-    options.oidc?.audience,
-    options.oidc?.sessionLifetimeSeconds
-  );
-  if (typeof options.oidc?.getIdToken !== 'function')
-    throw new WalletError('CONFIGURATION', 'Configure oidc.getIdToken.', 503);
-
-  const fetcher = options.fetch ?? fetch;
-  const access = new SecretKeyAccess(options.apiKey, options.apiSecret, environment, fetcher);
-  const transport =
-    overrides.transport ?? new WaasTransport(access, environment, options.attestation, fetcher);
-  const indexer = new IndexerClient(access, environment, fetcher);
-  const swapsBinder =
-    options.swaps !== undefined ? resolveSwapsBinder(options.swaps, 'wallet') : undefined;
+  const common = resolveCommon(options, overrides, 'wallet');
+  const { subject, getIdToken, sessionLifetimeSeconds } = options.oidc;
 
   if (options.storage === 'memory') {
     for (const key of ['store', 'executor'])
@@ -750,66 +774,20 @@ function instantiateServerWallet(
           `storage: "memory" does not take "${key}": its credential and records live in memory and it queues its own calls. Pass durable storage to use an executor.`,
           503
         );
-    return buildInMemoryHandle({
-      environment,
-      approval,
-      authorizeTypedData,
-      subject: options.oidc.subject,
-      oidc: options.oidc,
-      getIdToken: options.oidc.getIdToken,
-      swapsBinder,
-      transport,
-      indexer,
-      overrides
-    });
+    return buildInMemoryHandle(common, { subject, getIdToken });
   }
 
-  if (!options.executor || typeof options.executor.run !== 'function')
+  const { executor, storage } = options;
+  if (!executor || typeof executor.run !== 'function')
     throw new WalletError(
       'CONFIGURATION',
       'Configure an ExclusiveExecutor (use createSingleProcessExecutor() for a single process/DO).',
       503
     );
-
-  const namespace = computeIdentityNamespace({
-    waasOrigin: environment.origin,
-    issuer: options.oidc.issuer,
-    audience: options.oidc.audience,
-    subject: options.oidc.subject
-  });
-  const store = resolveWalletStore(options.storage, namespace);
-
-  const engine = new WalletEngine({
-    namespace,
-    subject: options.oidc.subject,
-    issuer: options.oidc.issuer,
-    audience: options.oidc.audience,
-    getIdToken: options.oidc.getIdToken,
-    sessionLifetimeSeconds: options.oidc.sessionLifetimeSeconds,
-    store,
-    executor: options.executor,
-    transport,
-    clock: overrides.clock,
-    creationRecheckDelaysMs: overrides.creationRecheckDelaysMs,
-    executeResendDelaysMs: overrides.executeResendDelaysMs,
-    authorizeTypedData
-  });
-
-  let swapsFacet: unknown;
-  if (swapsBinder) {
-    const bound = swapsBinder.bind(engine.lockedPrimitives());
-    engine.attachGate(bound.gate);
-    swapsFacet = bound.facet;
-  }
-
-  return buildWalletFacade({
-    engine,
-    indexer,
-    approval,
-    typedData: authorizeTypedData !== undefined,
-    swapsFacet,
-    clock: overrides.clock
-  });
+  return openHandle(common, { subject, getIdToken, sessionLifetimeSeconds }, (namespace) => ({
+    store: resolveStorage(storage, 'wallet')(namespace),
+    executor
+  })).facade;
 }
 
 /** Package-private test seam: runs the exact public factory wiring over a custom `RpcTransport` and clock. */
@@ -844,26 +822,8 @@ function instantiateServerWalletService(
       close(): Promise<void>;
       readonly indexer: ServiceIndexerFacet;
     } {
-  if (!options || typeof options !== 'object')
-    throw new WalletError('CONFIGURATION', 'Configure createServerWalletService options.', 503);
-  const environment = resolveApiCredentials(options);
-  const approval = validateApproval(options.approval);
-  const authorizeTypedData = resolveSigning(options.signing);
-  validateOidcCore(
-    options.oidc?.issuer,
-    options.oidc?.audience,
-    options.oidc?.sessionLifetimeSeconds
-  );
-  if (typeof options.oidc?.getIdToken !== 'function')
-    throw new WalletError('CONFIGURATION', 'Configure oidc.getIdToken(subject).', 503);
-
-  const fetcher = options.fetch ?? fetch;
-  const access = new SecretKeyAccess(options.apiKey, options.apiSecret, environment, fetcher);
-  const transport =
-    overrides.transport ?? new WaasTransport(access, environment, options.attestation, fetcher);
-  const indexer = new IndexerClient(access, environment, fetcher);
-  const swapsBinder =
-    options.swaps !== undefined ? resolveSwapsBinder(options.swaps, 'service') : undefined;
+  const common = resolveCommon(options, overrides, 'service');
+  const { indexer } = common;
 
   const serviceIndexer: ServiceIndexerFacet = Object.freeze({
     getEvmBalances: (address: string, opts?: GetEvmBalancesOptions) =>
@@ -925,19 +885,11 @@ function instantiateServerWalletService(
         if (entry) cache.delete(subject);
         else
           entry = {
-            handle: buildInMemoryHandle({
-              environment,
-              approval,
-              authorizeTypedData,
-              subject,
-              oidc: options.oidc,
-              getIdToken: () => options.oidc.getIdToken(subject),
-              swapsBinder,
-              transport,
-              indexer,
-              overrides,
-              serviceClosed: () => closed
-            }),
+            handle: buildInMemoryHandle(
+              common,
+              { subject, getIdToken: () => options.oidc.getIdToken(subject) },
+              () => closed
+            ),
             usedAt: 0
           };
         entry.usedAt = now();
@@ -983,49 +935,8 @@ function instantiateServerWalletService(
       503
     );
 
-  const storage = options.storage;
-  if (!storage || typeof storage !== 'object')
-    throw new WalletError(
-      'CONFIGURATION',
-      'Configure storage as "memory", { adapter, encryptionKey }, or { encryptedStore }.',
-      503
-    );
-  const hasAdapter = 'adapter' in storage && storage.adapter !== undefined;
-  const hasEncrypted = 'encryptedStore' in storage && storage.encryptedStore !== undefined;
-  if (hasAdapter === hasEncrypted)
-    throw new WalletError(
-      'CONFIGURATION',
-      'Provide either { adapter, encryptionKey } or { encryptedStore }, not both.',
-      503
-    );
-  if (hasEncrypted) {
-    if (
-      typeof storage.encryptedStore.read !== 'function' ||
-      typeof storage.encryptedStore.write !== 'function'
-    )
-      throw new WalletError(
-        'CONFIGURATION',
-        'encryptedStore must implement read(namespace, key) and write(namespace, key, value).',
-        503
-      );
-  } else {
-    if (
-      typeof storage.adapter.read !== 'function' ||
-      typeof storage.adapter.write !== 'function' ||
-      typeof storage.encryptionKey !== 'string'
-    )
-      throw new WalletError(
-        'CONFIGURATION',
-        'storage.adapter must implement read/write and include a 32-byte base64 encryptionKey.',
-        503
-      );
-    // Validate the base64 encryption key eagerly at service construction.
-    new EncryptedStore(
-      { read: async () => null, write: async () => undefined },
-      storage.encryptionKey,
-      'validate'
-    );
-  }
+  const storeFor = resolveStorage(options.storage, 'service');
+  const executorFor = options.executor;
 
   return Object.freeze({
     forSubject(subject: string) {
@@ -1034,55 +945,25 @@ function instantiateServerWalletService(
           'INVALID_IDENTITY',
           'Wallet identifiers must contain 1–128 characters.'
         );
-      const namespace = computeIdentityNamespace({
-        waasOrigin: environment.origin,
-        issuer: options.oidc.issuer,
-        audience: options.oidc.audience,
-        subject
-      });
-      const store = hasEncrypted
-        ? scopeNamespacedStore(storage.encryptedStore, namespace)
-        : new EncryptedStore(
-            scopeNamespacedStore(storage.adapter, namespace),
-            storage.encryptionKey,
-            namespace
-          );
-      const executor = options.executor(namespace);
-      if (!executor || typeof executor.run !== 'function')
-        throw new WalletError(
-          'CONFIGURATION',
-          'ExecutorProvider must return an ExclusiveExecutor.',
-          503
-        );
-      const engine = new WalletEngine({
-        namespace,
-        subject,
-        issuer: options.oidc.issuer,
-        audience: options.oidc.audience,
-        getIdToken: () => options.oidc.getIdToken(subject),
-        sessionLifetimeSeconds: options.oidc.sessionLifetimeSeconds,
-        store,
-        executor,
-        transport,
-        clock: overrides.clock,
-        creationRecheckDelaysMs: overrides.creationRecheckDelaysMs,
-        executeResendDelaysMs: overrides.executeResendDelaysMs,
-        authorizeTypedData
-      });
-      let swapsFacet: unknown;
-      if (swapsBinder) {
-        const bound = swapsBinder.bind(engine.lockedPrimitives());
-        engine.attachGate(bound.gate);
-        swapsFacet = bound.facet;
-      }
-      return buildWalletFacade({
-        engine,
-        indexer,
-        approval,
-        typedData: authorizeTypedData !== undefined,
-        swapsFacet,
-        clock: overrides.clock
-      });
+      return openHandle(
+        common,
+        {
+          subject,
+          getIdToken: () => options.oidc.getIdToken(subject),
+          sessionLifetimeSeconds: options.oidc.sessionLifetimeSeconds
+        },
+        (namespace) => {
+          const store = storeFor(namespace);
+          const executor = executorFor(namespace);
+          if (!executor || typeof executor.run !== 'function')
+            throw new WalletError(
+              'CONFIGURATION',
+              'ExecutorProvider must return an ExclusiveExecutor.',
+              503
+            );
+          return { store, executor };
+        }
+      ).facade;
     },
     indexer: serviceIndexer
   });
