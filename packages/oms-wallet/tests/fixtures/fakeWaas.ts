@@ -13,7 +13,7 @@ export type FakeWaasRequest = { method: string; body: Body; credentialId: string
 /** Answers `method` instead of the fake; return undefined to let the fake answer. */
 export type FakeWaasOverride = (
   request: FakeWaasRequest
-) => Response | Promise<Response> | undefined;
+) => Response | Promise<Response | undefined> | undefined;
 
 type Wallet = {
   id: string;
@@ -22,13 +22,15 @@ type Wallet = {
   address: string;
   type?: string;
 };
-type Owner = { identity: Identity; email?: string; linkedAt: string };
+type Owner = { identity: Identity; email?: string; linkedAt: string; linked?: boolean };
 type Credential = {
   credentialId: string;
   identity: Identity;
   email?: string;
   expiresAt: string;
   revoked?: boolean;
+  /** The wallets this sign-in may use: `UseWallet` binds one, and a new sign-in drops them all. */
+  bindings: Set<string>;
 };
 type Commitment = {
   identityType: string;
@@ -38,6 +40,7 @@ type Commitment = {
   email?: string;
   callerKeyHash?: string;
   iss?: string;
+  consumed?: boolean;
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -59,8 +62,9 @@ function decodeJwtPayload(token: string): Body {
 /**
  * An in-memory WaaS that keeps the server's auth rules: an email OTP answer is
  * sha256(challenge + code) base64url; a guest signs in with CommitVerifier and CompleteAuth on its
- * own device key and an empty answer; a caller reaches only wallets its identity owns; device
- * callers cannot unlink; nobody unlinks their own identity; a revoked or expired credential is
+ * own device key and an empty answer; a caller uses only wallets its identity owns and this sign-in
+ * bound; linking from a guest removes the guest from the wallets it created; device callers cannot
+ * unlink; nobody unlinks their own identity; a proof works once; a revoked or expired credential is
  * refused. `install` routes the global `fetch` to it.
  */
 export class FakeWaas {
@@ -77,6 +81,7 @@ export class FakeWaas {
   private readonly owners = new Map<string, Owner[]>();
   private readonly credentials = new Map<string, Credential>();
   private readonly commitments = new Map<string, Commitment>();
+  private readonly lostAnswers = new Set<string>();
   private readonly overrides = new Map<string, FakeWaasOverride[]>();
   private counter = 0;
 
@@ -114,6 +119,17 @@ export class FakeWaas {
       left -= 1;
       return waasErrorResponse(name);
     });
+  }
+
+  /** Fails the next `times` requests of `method` before WaaS receives them. */
+  failToSend(method: string, times: number): void {
+    let left = times;
+    this.on(method, () => (left-- > 0 ? Promise.reject(new TypeError('fetch failed')) : undefined));
+  }
+
+  /** Runs the next request of `method`, then loses its answer. */
+  loseAnswer(method: string): void {
+    this.lostAnswers.add(method);
   }
 
   /** Adds a wallet owned by `identity`. */
@@ -165,10 +181,12 @@ export class FakeWaas {
     const request = { method, body, credentialId };
     this.requests.push(request);
     for (const override of this.overrides.get(method) ?? []) {
-      const answered = override(request);
+      const answered = await override(request);
       if (answered) return answered;
     }
-    return this.answer(request);
+    const answer = this.answer(request);
+    if (this.lostAnswers.delete(method)) throw new TypeError('fetch failed');
+    return answer;
   }
 
   private answer({ method, body, credentialId }: FakeWaasRequest): Response {
@@ -185,28 +203,36 @@ export class FakeWaas {
 
     switch (method) {
       case 'GetCredential':
-        return jsonResponse({ credential: this.credentialInfo(caller, true) });
+        // WaaS names the identity only in ListAccess and ListAccounts.
+        return jsonResponse({
+          credential: { ...this.credentialInfo(caller, true), identity: undefined }
+        });
       case 'ListWallets':
         return jsonResponse(this.walletPage(caller.identity, body.page?.cursor));
       case 'CreateWallet': {
         const wallet = this.addWallet(caller.identity, { type: body.type }, caller.email);
+        caller.bindings.add(wallet.id);
         return jsonResponse({ wallet });
       }
       case 'UseWallet': {
         const wallet = this.reachable(caller, body.walletId);
-        return wallet ? jsonResponse({ wallet }) : waasErrorResponse('AccountNotFound');
+        if (!wallet) return waasErrorResponse('AccountNotFound');
+        caller.bindings.add(wallet.id);
+        return jsonResponse({ wallet });
       }
       case 'ClaimWallet': {
         const wallet = this.reachable(caller, body.walletId);
-        return wallet ? jsonResponse({ wallet }) : waasErrorResponse('Unauthorized');
+        if (!wallet) return waasErrorResponse('Unauthorized');
+        caller.bindings.add(wallet.id);
+        return jsonResponse({ wallet });
       }
       case 'SignMessage':
       case 'SignTypedData':
-        return this.reachable(caller, body.walletId)
+        return caller.bindings.has(body.walletId)
           ? jsonResponse({ signature: '0x' + 'ab'.repeat(65) })
           : waasErrorResponse('Unauthorized');
       case 'ListAccounts': {
-        if (!this.reachable(caller, body.walletId)) return waasErrorResponse('Unauthorized');
+        if (!caller.bindings.has(body.walletId)) return waasErrorResponse('Unauthorized');
         const accounts = (this.owners.get(body.walletId) ?? []).map((owner) => ({
           identity: owner.identity,
           walletId: body.walletId,
@@ -222,7 +248,7 @@ export class FakeWaas {
       case 'UnlinkAccount':
         return this.unlink(body, caller);
       case 'RevokeAccess': {
-        if (!this.reachable(caller, body.walletId)) return waasErrorResponse('Unauthorized');
+        if (!caller.bindings.has(body.walletId)) return waasErrorResponse('Unauthorized');
         if (body.sessionId === undefined) {
           const target = this.credentials.get(body.targetCredentialId);
           if (!target) return waasErrorResponse('KeyNotFound');
@@ -265,16 +291,17 @@ export class FakeWaas {
     return jsonResponse({ verifier, challenge: commitment.challenge });
   }
 
-  /** The identity a commitment's answer proves, or the WaaS error for a wrong answer. */
+  /** The identity a commitment's answer proves, using it up, or the WaaS error for a wrong answer. */
   private verify(
     body: Body,
     keyHash: string | undefined
   ): { identity: Identity; email?: string; commitment: Commitment } | WaasError {
     const commitment = this.commitments.get(body.verifier);
     if (!commitment || commitment.identityType !== body.identityType) return 'InvalidRequest';
+    if (commitment.consumed) return 'CommitmentConsumed';
     if (commitment.identityType === 'device') {
       if (body.answer !== '' || commitment.callerKeyHash !== keyHash) return 'InvalidRequest';
-      this.commitments.delete(body.verifier);
+      commitment.consumed = true;
       return { identity: { type: 'device', sub: keyHash! }, commitment };
     }
     if (commitment.identityType === 'email') {
@@ -283,14 +310,14 @@ export class FakeWaas {
         .update(commitment.challenge + code)
         .digest('base64url');
       if (body.answer !== expected) return 'InvalidRequest';
-      this.commitments.delete(body.verifier);
+      commitment.consumed = true;
       return {
         identity: this.emailIdentity(commitment.email!),
         email: commitment.email,
         commitment
       };
     }
-    this.commitments.delete(body.verifier);
+    commitment.consumed = true;
     if (commitment.authMode === 'id-token') {
       const claims = decodeJwtPayload(body.answer);
       return {
@@ -323,7 +350,7 @@ export class FakeWaas {
   private link(method: string, body: Body, caller: Credential): Response {
     if (this.stepUpRequired.has(caller.credentialId)) return waasErrorResponse('StepUpRequired');
     const walletIds: string[] = body.walletIds ?? [];
-    if (walletIds.some((walletId) => !this.reachable(caller, walletId))) {
+    if (walletIds.some((walletId) => !caller.bindings.has(walletId))) {
       return waasErrorResponse('Unauthorized');
     }
     const proof = this.verify(body, caller.credentialId);
@@ -331,12 +358,21 @@ export class FakeWaas {
     if (proof.commitment.purpose !== 'link') return waasErrorResponse('InvalidRequest');
     for (const walletId of walletIds) {
       const owners = this.owners.get(walletId)!;
-      if (!owners.some((owner) => identityKey(owner.identity) === identityKey(proof.identity))) {
-        owners.push({
-          identity: proof.identity,
-          email: proof.email,
-          linkedAt: new Date().toISOString()
-        });
+      if (owners.some((owner) => identityKey(owner.identity) === identityKey(proof.identity))) {
+        continue;
+      }
+      owners.push({
+        identity: proof.identity,
+        email: proof.email,
+        linkedAt: new Date().toISOString(),
+        linked: true
+      });
+      if (caller.identity.type === 'device') {
+        // The new owner replaces the device that created the wallet.
+        this.owners.set(
+          walletId,
+          owners.filter((owner) => owner.linked)
+        );
       }
     }
     if (method === 'LinkAccount') return jsonResponse({ ok: true });
@@ -352,8 +388,8 @@ export class FakeWaas {
 
   private unlink(body: Body, caller: Credential): Response {
     if (this.stepUpRequired.has(caller.credentialId)) return waasErrorResponse('StepUpRequired');
-    if (!this.reachable(caller, body.walletId)) return waasErrorResponse('Unauthorized');
-    if (caller.identity.type === 'device') return waasErrorResponse('InvalidRequest');
+    if (!caller.bindings.has(body.walletId)) return waasErrorResponse('Unauthorized');
+    if (caller.identity.type === 'device') return waasErrorResponse('Unauthorized');
     if (identityKey(body.identity) === identityKey(caller.identity)) {
       return waasErrorResponse('InvalidRequest');
     }
@@ -377,7 +413,8 @@ export class FakeWaas {
       credentialId: keyHash,
       identity,
       email,
-      expiresAt: new Date(Date.now() + lifetimeMs).toISOString()
+      expiresAt: new Date(Date.now() + lifetimeMs).toISOString(),
+      bindings: new Set()
     };
     this.credentials.set(keyHash, credential);
     this.stepUpRequired.delete(keyHash);

@@ -80,6 +80,7 @@ export function waasErrorResponse(
     | 'GuardUnavailable'
     | 'TransactionBroadcastFailed'
     | 'StepUpRequired'
+    | 'CommitmentConsumed'
     | 'WalletNotFound'
     | 'AccountNotFound'
     | 'WebrpcBadRoute' = 'KeyExpired'
@@ -98,6 +99,7 @@ export function waasErrorResponse(
     GuardUnavailable: { code: 7316, status: 503 },
     TransactionBroadcastFailed: { code: 7311, status: 502 },
     StepUpRequired: { code: 7209, status: 401 },
+    CommitmentConsumed: { code: 7008, status: 409 },
     WalletNotFound: { code: 7300, status: 404 },
     AccountNotFound: { code: 7301, status: 404 },
     WebrpcBadRoute: { code: -2, status: 404 }

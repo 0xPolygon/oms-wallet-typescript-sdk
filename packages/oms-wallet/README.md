@@ -241,6 +241,8 @@ const result = await omsWallet.wallet.signInWithOidcIdToken({
 console.log('Wallet address:', result.wallet.address)
 ```
 
+An ID token works once: get a fresh one for each sign-in or link attempt.
+
 Use `walletSelection: 'manual'` with `signInWithOidcIdToken` when your app needs
 to present its own wallet picker after the token is verified.
 
@@ -1104,13 +1106,20 @@ When the guest's credential ends, the SDK signs in again with the guest key and 
 continues; the request WaaS rejected fails with its request error, so retry it. If signing in again
 fails, for example on a network error, the session ends with `expired` like any other, and the guest
 key stays, so `signInAsGuest` returns to the same wallet. Losing the key (clearing browser data,
-another browser or device) loses a guest wallet that was not upgraded.
+another browser or device) loses a guest wallet that was not upgraded. A browser can also delete
+site data by itself: Safari does after 7 days of use without a
+visit to the site. Ask guests
+to link an account before they hold funds; `navigator.storage.persist()` asks the browser to keep
+the data, which some browsers show as a prompt.
 
 To keep the wallet, link an account with `startEmailLink`/`completeEmailLink`, `linkOidcIdToken`
 or `startOidcRedirectLink`/`completeOidcRedirectLink`. For a guest the link adds the account to
 every wallet the guest owns, including ones it created or imported, replaces the guest on them, and
 switches the session to that account. If one of those wallets cannot be reached, the link fails and
-the guest is left as it was, so it can be tried again. After the upgrade,
+the guest is left as it was, so it can be tried again. If the connection drops while the upgrade
+completes, the SDK checks whether it went through and finishes it, or does so when the link is tried
+again. If only selecting the wallet fails, the link call rejects but `session.auth` is already the
+account: call `useWallet` with the wallet's ID. After the upgrade,
 `session.auth` becomes its email, OIDC or X sign-in, and the user signs in with it from then on.
 The guest key signs the upgraded session and is deleted when that session ends, by `signOut` or
 expiry; the next `signInAsGuest` then starts a new guest. A guest cannot unlink accounts and cannot use extensions that sign reserved messages, such as private
@@ -1123,12 +1132,11 @@ this device. After an upgrade it only deletes what is left of the guest. With a 
 `credentialSigner`, pass `guestCredentialSigner` too: a second signer whose key sign-in and
 sign-out leave alone.
 
-`signInAsGuest` fails with `OMS_GUEST_WALLET_UNREACHABLE` when WaaS reports that the key no longer
-owns the guest wallet saved on this device for that type. It never creates a replacement wallet:
-the user signs in with an account linked to that wallet, or the app calls `deleteGuestAccount` to
-start over as a new guest. Other
-failures, such as a network error, fail as usual and leave the guest key in place; retry the
-sign-in.
+`signInAsGuest`, and linking from a guest session, fail with `OMS_GUEST_WALLET_UNREACHABLE` when WaaS
+reports that the key no longer owns the guest wallet. An account may own it already, so offer
+account sign-in first; `deleteGuestAccount` starts over as a new guest. The SDK never creates a
+replacement wallet. Other failures, such as a network error, fail as usual and leave the guest key
+in place; retry the call.
 
 ### Manage Access
 

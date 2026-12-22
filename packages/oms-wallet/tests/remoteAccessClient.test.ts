@@ -187,7 +187,9 @@ describe('RemoteAccessClient', () => {
 
   it.each([
     ['GuardRejected', 'OMS_GUARD_REJECTED'],
-    ['GuardUnavailable', 'OMS_GUARD_UNAVAILABLE']
+    ['GuardUnavailable', 'OMS_GUARD_UNAVAILABLE'],
+    ['KeyExpired', 'OMS_REQUEST_FAILED'],
+    ['KeyNotFound', 'OMS_REQUEST_FAILED']
   ] as const)('reports an Execute refused with %s without resending', async (name, code) => {
     const { waas, client } = setup();
     waas.fail('Execute', name, 100);
