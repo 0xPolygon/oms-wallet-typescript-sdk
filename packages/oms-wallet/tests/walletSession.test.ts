@@ -959,6 +959,39 @@ describe('PendingWalletSelection', () => {
     }
   );
 
+  it.each<[string, (signer: MockSigner) => unknown, string]>([
+    [
+      'holds no key',
+      (signer) => vi.spyOn(signer, 'hasCredential').mockResolvedValue(false),
+      'OMS_SESSION_MISSING'
+    ],
+    [
+      'holds another key',
+      (signer) => signer.setCredential('0x04' + '99'.repeat(64)),
+      'OMS_WALLET_SELECTION_STALE'
+    ],
+    [
+      'signs with another algorithm',
+      (signer) => Object.assign(signer, { signingAlgorithm: 'ecdsa-p256k-eip191' }),
+      'OMS_WALLET_SELECTION_STALE'
+    ]
+  ])(
+    'refuses a selection, before any request, when the signer %s',
+    async (_label, change, code) => {
+      const waas = installWaas();
+      addEmailWallet(waas, 'user@example.com', 'wallet-1');
+      const signer = new MockSigner();
+      const selection = await signIn(createClient({ signer }), waas, { walletSelection: 'manual' });
+      const requestsBefore = waas.requests.length;
+      change(signer);
+
+      await expect(selection.selectWallet({ walletId: 'wallet-1' })).rejects.toMatchObject({
+        code
+      });
+      expect(waas.requests).toHaveLength(requestsBefore);
+    }
+  );
+
   it('refuses a selection that was already used, before any request', async () => {
     const waas = installWaas();
     addEmailWallet(waas, 'user@example.com', 'wallet-1');

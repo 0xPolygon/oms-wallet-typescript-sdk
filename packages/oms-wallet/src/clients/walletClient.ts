@@ -860,7 +860,8 @@ export class WalletClientImpl implements WalletClient {
     ) {
       return;
     }
-    const holdsKey = await this.signerHoldsKeyOf(stored);
+    const signer = stored.signerSlot === 'guest' ? this.guestSigner : this.mainSigner;
+    const holdsKey = !!signer && (await keyState(signer, stored).catch(() => 'other')) === 'held';
     if (
       this.sessionRevision !== revision ||
       this.storage.get(this.storageKeys.session) !== serialized
@@ -873,25 +874,6 @@ export class WalletClientImpl implements WalletClient {
     this.resetSessionStateInMemory();
     this.installStoredSession(stored);
     this.publishSessionChange({ reason: 'signedIn' });
-  }
-
-  /** Whether the signer holds the key `record` was signed in with. */
-  private async signerHoldsKeyOf(record: StoredSessionRecord): Promise<boolean> {
-    const signer = record.signerSlot === 'guest' ? this.guestSigner : this.mainSigner;
-    if (!signer) return false;
-    try {
-      if (signer.hasCredential && !(await signer.hasCredential())) {
-        return false;
-      }
-      const credentialId: unknown = await signer.credentialId();
-      return (
-        typeof credentialId === 'string' &&
-        normalizeCredentialId(credentialId) === normalizeCredentialId(record.signerCredentialId) &&
-        signer.signingAlgorithm === record.signerKeyType
-      );
-    } catch {
-      return false;
-    }
   }
 
   /**
@@ -3701,20 +3683,15 @@ export class WalletClientImpl implements WalletClient {
       });
     }
 
-    if (this.credentialSigner.hasCredential && !(await this.credentialSigner.hasCredential())) {
+    const state = await keyState(this.credentialSigner, selectionSession);
+    if (state === 'absent') {
       this.activePendingWalletSelection = undefined;
       throw new OMSWalletSessionError({
         operation,
         message: 'No active credential'
       });
     }
-
-    const signerCredentialId = await this.credentialSigner.credentialId();
-    if (
-      normalizeCredentialId(signerCredentialId) !==
-        normalizeCredentialId(selectionSession.signerCredentialId) ||
-      this.credentialSigner.signingAlgorithm !== selectionSession.signerKeyType
-    ) {
+    if (state === 'other') {
       throw new OMSWalletSelectionError({
         code: 'OMS_WALLET_SELECTION_STALE',
         operation,
@@ -3931,19 +3908,14 @@ export class WalletClientImpl implements WalletClient {
     pending: PendingOidcRedirectAuth,
     operation: WalletOperation
   ): Promise<void> {
-    if (this.credentialSigner.hasCredential && !(await this.credentialSigner.hasCredential())) {
+    const state = await keyState(this.credentialSigner, pending);
+    if (state === 'absent') {
       throw new OMSWalletSessionError({
         operation,
         message: 'No active credential'
       });
     }
-
-    const signerCredentialId = await this.credentialSigner.credentialId();
-    if (
-      normalizeCredentialId(signerCredentialId) !==
-        normalizeCredentialId(pending.signerCredentialId) ||
-      this.credentialSigner.signingAlgorithm !== pending.signerKeyType
-    ) {
+    if (state === 'other') {
       throw new OMSWalletSessionError({
         operation,
         message: 'OIDC redirect auth signer mismatch'
@@ -4408,20 +4380,11 @@ export class WalletClientImpl implements WalletClient {
    * removed or replaced outside this client, for example by a sign-in in another tab.
    */
   private async sessionSignerMatches(): Promise<boolean> {
-    if (this.credentialSigner.hasCredential && !(await this.credentialSigner.hasCredential())) {
-      return false;
-    }
-
-    const signerCredentialId: unknown = await this.credentialSigner.credentialId();
-    // A custom signer may report no credential: that is not the session's key.
-    if (typeof signerCredentialId !== 'string' || !signerCredentialId) return false;
-    return (
-      !!this.sessionSignerCredentialId &&
-      !!this.sessionSignerKeyType &&
-      normalizeCredentialId(signerCredentialId) ===
-        normalizeCredentialId(this.sessionSignerCredentialId) &&
-      this.credentialSigner.signingAlgorithm === this.sessionSignerKeyType
-    );
+    const session = {
+      signerCredentialId: this.sessionSignerCredentialId,
+      signerKeyType: this.sessionSignerKeyType
+    };
+    return (await keyState(this.credentialSigner, session)) === 'held';
   }
 
   /**
@@ -4486,14 +4449,7 @@ export class WalletClientImpl implements WalletClient {
       ) {
         return false;
       }
-      if (this.credentialSigner.hasCredential && !(await this.credentialSigner.hasCredential())) {
-        return false;
-      }
-      return (
-        normalizeCredentialId(await this.credentialSigner.credentialId()) ===
-          normalizeCredentialId(stored.signerCredentialId) &&
-        this.credentialSigner.signingAlgorithm === stored.signerKeyType
-      );
+      return (await keyState(this.credentialSigner, stored)) === 'held';
     } catch {
       return false;
     }
@@ -5156,6 +5112,24 @@ function sameEmailAuthCompletionParams(
 
 function normalizeCredentialId(value: string): string {
   return value.trim().toLowerCase();
+}
+
+/**
+ * Whether `signer` still holds `key`, holds no key at all, or holds another one. A custom signer may
+ * report no credential ID: that is not the key. Errors from the signer propagate.
+ */
+async function keyState(
+  signer: CredentialSigner,
+  key: { signerCredentialId?: string; signerKeyType?: string }
+): Promise<'held' | 'absent' | 'other'> {
+  if (signer.hasCredential && !(await signer.hasCredential())) return 'absent';
+  const credentialId: unknown = await signer.credentialId();
+  return typeof credentialId === 'string' &&
+    !!key.signerCredentialId &&
+    normalizeCredentialId(credentialId) === normalizeCredentialId(key.signerCredentialId) &&
+    signer.signingAlgorithm === key.signerKeyType
+    ? 'held'
+    : 'other';
 }
 
 /** Waits before each resend of the `UseWallet` that ends a guest upgrade. */

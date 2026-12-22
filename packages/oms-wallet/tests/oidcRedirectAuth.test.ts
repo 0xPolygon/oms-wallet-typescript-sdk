@@ -566,6 +566,21 @@ describe('WalletClient OIDC redirect callback checks', () => {
     expect(redirectAuthStorage.get(testStorageKeys.redirectAuth)).toBeNull();
   });
 
+  it('rejects a callback when the signer lost its key after starting redirect auth', async () => {
+    const { waas, redirectAuthStorage } = setup();
+    const signer = new MockSigner();
+    const wallet = createWalletClient({ redirectAuthStorage, credentialSigner: signer });
+    const started = await startGoogle(wallet);
+    vi.spyOn(signer, 'hasCredential').mockResolvedValue(false);
+
+    await expect(
+      wallet.completeOidcRedirectAuth({
+        callbackUrl: `${callbackBase}?code=auth-code&state=${authorizationState(started)}`
+      })
+    ).rejects.toMatchObject({ code: 'OMS_SESSION_MISSING', message: 'No active credential' });
+    expect(waas.requestsOf('CompleteAuth')).toHaveLength(0);
+  });
+
   it('cleans the callback URL and pending state when completion fails', async () => {
     const { waas, redirectAuthStorage } = setup();
     waas.fail('CompleteAuth', 'InvalidRequest');
