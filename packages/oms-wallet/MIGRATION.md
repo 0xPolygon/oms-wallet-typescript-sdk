@@ -187,7 +187,8 @@ omsWallet.wallet.onSessionChange((event) => {
 Listeners now run shortly after the change instead of during the call that made it. The expiry
 replay is unchanged: a listener added while signed out first receives the last `expired` change.
 Changes made in other tabs of the same origin are applied and reported too, including a wallet
-switch, so all tabs show the same active wallet. See "Keep your UI in sync" in the README.
+switch, so all tabs show the same active wallet. See
+[Keep your UI in sync](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet/docs/sessions.md#keep-your-ui-in-sync).
 
 A session whose signing key another tab or process removed or replaced now reports its end on
 every path: `expired` when its stored record is still its own or its expiry passed, `signedOut`
@@ -403,7 +404,8 @@ one page and resume from `page.cursor`. Update deep-equality assertions on yield
 
 Automatic wallet selection now claims a preallocated wallet: when the user owns no wallet of the
 requested type but one is claimable, sign-in claims and activates it instead of creating a wallet.
-A rejected claim fails the sign-in. See the README's claimable wallets section.
+A rejected claim fails the sign-in. See
+[Claimable wallets](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet/docs/sign-in.md#claimable-wallets).
 
 `CompleteEmailAuthResult`, `CompleteOidcIdTokenAuthResult` and `CompleteOidcRedirectAuthResult`
 gained `claimableWallets`, `PendingWalletSelection` gained `claimableWallets` and

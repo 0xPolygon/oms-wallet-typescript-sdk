@@ -5,8 +5,8 @@ Tron to web and Node.js apps.
 
 **Before you start:** web apps must add their origin (for Vite, `http://localhost:5173`) to the
 publishable key's **allowed origins** in the
-[OMS Dashboard](https://dashboard.polygon.technology). Node's `fetch` sends no `Origin` header and
-the SDK adds none, so a key used only from Node needs no allowed origins.
+[OMS Dashboard](https://dashboard.polygon.technology). A key used from Node must have no allowed
+origins: Node sends no `Origin` header, so a key that has them is refused.
 
 Building with React? [`@polygonlabs/oms-wallet-react`](https://www.npmjs.com/package/@polygonlabs/oms-wallet-react)
 has a provider and hooks for this SDK.

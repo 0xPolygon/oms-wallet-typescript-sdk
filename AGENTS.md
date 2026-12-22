@@ -39,7 +39,7 @@ Repo-local agent skills live under `.agents/skills/` (agent-neutral); `.claude/s
 - Use Node `22`. `.nvmrc` and GitHub Actions target that major version.
 - Use pnpm `11.1.3`, matching the `packageManager` field and GitHub Actions setup.
 - Install dependencies from the repo root with `pnpm install --frozen-lockfile` when validating CI parity.
-- Run workspace commands from the repo root. SDK-scoped scripts (build, test, type checks, API checks) live in `packages/oms-wallet` and are run from the root with `pnpm --filter @polygonlabs/oms-wallet <script>` (or from inside that package). The root `build` and `test` scripts delegate to the SDK package for convenience.
+- Run workspace commands from the repo root. SDK-scoped scripts (build, test, type checks, API checks) live in `packages/oms-wallet` and are run from the root with `pnpm --filter @polygonlabs/oms-wallet <script>` (or from inside that package). The root `build` and `test` scripts run every workspace package.
 
 ## Repository Layout
 
