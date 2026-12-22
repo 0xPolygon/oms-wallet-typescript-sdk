@@ -11,7 +11,7 @@ The Worker accepts only this checked-in network and asset allowlist:
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Polygon Amoy    | Native POL, [USDC](https://amoy.polygonscan.com/token/0x41e94eb019c0762f9bfcf9fb1e58725bfb0e7582)                                                                              |
 | Polygon mainnet | Native POL, [USDC](https://polygonscan.com/token/0x3c499c542cef5e3811e1192ce70d8cc03d5c3359), [USDT](https://polygonscan.com/token/0xc2132d05d31c914a87c6611c10748aeb04b58e8f) |
-| Base            | Native ETH, [USDC](https://basescan.org/token/0x833589fcd6edb6e08f4c7c32d4f71b54bdA02913)                                                                                      |
+| Base            | Native ETH, [USDC](https://basescan.org/token/0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913)                                                                                      |
 | Base Sepolia    | Native ETH, [USDC](https://sepolia.basescan.org/token/0x036cbd53842c5426634e7929541ec2318f3dcf7e)                                                                              |
 
 Polygon and Base mainnet assets have real value. Keep Polygon Amoy selected unless you intend to
