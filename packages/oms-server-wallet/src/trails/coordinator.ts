@@ -148,6 +148,14 @@ export class SwapRecordCodec {
  */
 const FOREIGN_QUOTE_GRACE_MS = 60_000;
 
+/** One of a swap record's transactions; its ID changes when an unsent attempt is replaced. */
+interface TransactionSlot {
+  readonly recovery?: RecoveryRecord;
+  id(): string;
+  get(): StoredEvmOperation | undefined;
+  set(op: StoredEvmOperation | undefined): void;
+}
+
 /**
  * A step another process may be running: nothing is written, and `tick` reports `until` as this
  * swap's next wake-up instead of its stored, already due `nextAt`.
@@ -302,21 +310,47 @@ export class TrailsCoordinator {
     );
   }
 
+  /** Where the record keeps each of the swap's transactions: funding, then every recovery's. */
+  private slots(record: SwapRecord): TransactionSlot[] {
+    return [
+      {
+        id: () => record.fundingId,
+        get: () => record.funding,
+        set: (op) => (record.funding = op)
+      },
+      ...record.recoveries.flatMap((recovery): TransactionSlot[] => [
+        {
+          recovery,
+          id: () => recovery.deploymentId,
+          get: () => recovery.deployment,
+          set: (op) => (recovery.deployment = op)
+        },
+        {
+          recovery,
+          id: () => recovery.transactionId,
+          get: () => recovery.transaction,
+          set: (op) => (recovery.transaction = op)
+        }
+      ])
+    ];
+  }
+
+  /** Take this wallet store's copy of each of these transactions, where it has one. */
+  private async readCopiesLocked(slots: readonly TransactionSlot[]): Promise<void> {
+    const local = await this.config.primitives.readEvmOperationsLocked(slots.map((s) => s.id()));
+    for (const slot of slots) slot.set(local.find((op) => op.id === slot.id()) ?? slot.get());
+  }
+
   /** Give this wallet store the swap's internal operations it lacks, from the record's copies. */
   private async adoptLocked(record: SwapRecord): Promise<void> {
-    const recovery = this.currentRecovery(record, false);
+    const active = this.currentRecovery(record, false);
     // An ended recovery's final copies too: another store may still hold them as `submitting`.
-    const ended = record.recoveries
-      .filter((r) => r !== recovery)
-      .flatMap((r) => [r.deployment, r.transaction])
-      .filter((op) => !uncertain(op));
-    const copies = [
-      ...(record.retired ?? []),
-      ...ended,
-      record.funding,
-      recovery?.deployment,
-      recovery?.transaction
-    ].filter((op): op is StoredEvmOperation => !!op);
+    const current = this.slots(record)
+      .filter((slot) => !slot.recovery || slot.recovery === active || !uncertain(slot.get()))
+      .map((slot) => slot.get());
+    const copies = [...(record.retired ?? []), ...current].filter(
+      (op): op is StoredEvmOperation => !!op
+    );
     if (copies.length) await this.config.primitives.adoptEvmOperationsLocked(copies);
   }
 
@@ -682,72 +716,40 @@ export class TrailsCoordinator {
       await this.adoptLocked(record);
       // Adopting the record's copies above already settles this store's copy of a transaction the
       // record shows as settled (for example one refused unsent before the swap expired).
-      const recovery = this.currentRecovery(record, false);
-      const copies = [
-        record.funding,
-        ...record.recoveries.flatMap((r) => [r.deployment, r.transaction]),
-        ...(record.retired ?? [])
-      ];
+      const slots = this.slots(record);
+      const copies = [...slots.map((slot) => slot.get()), ...(record.retired ?? [])];
       if (copies.some((op) => op?.quote?.txnId === txnId && !uncertain(op)))
         return swapView(record);
-      // Case 1: funding transaction in RECONCILIATION_REQUIRED
-      if (record.funding?.quote?.txnId === txnId) {
-        record.funding = await this.config.primitives.resolveEvmReconciliationLocked(
-          record.fundingId,
-          txnId
+      const active = this.currentRecovery(record, false);
+      const slot = slots.find(
+        (candidate) =>
+          (!candidate.recovery || candidate.recovery === active) &&
+          candidate.get()?.quote?.txnId === txnId
+      );
+      if (!slot)
+        throw new WalletError(
+          'NOT_FOUND',
+          'No funding or active recovery operation matches that txnId.',
+          404
         );
-        if (record.funding.status === 'expired' && record.funding.operatorResolved === true) {
+      const op = await this.config.primitives.resolveEvmReconciliationLocked(slot.id(), txnId);
+      slot.set(op);
+      if (op.status === 'expired' && op.operatorResolved === true) {
+        if (slot.recovery) {
+          slot.recovery.status = 'expired';
+          slot.recovery.error = 'RECOVERY_EXPIRED';
+          record.activeRecoveryId = undefined;
+          record.phase = 'attention';
+          record.action = 'observe';
+          record.error = 'RECOVERY_EXPIRED';
+        } else {
           record.phase = 'expired';
           record.action = null;
           record.error = 'QUOTE_EXPIRED';
         }
-        await this.saveLocked(record);
-        return swapView(record);
       }
-      // Case 2: active recovery deployment or transaction in RECONCILIATION_REQUIRED
-      if (recovery && recovery.deployment?.quote?.txnId === txnId) {
-        recovery.deployment = await this.config.primitives.resolveEvmReconciliationLocked(
-          recovery.deploymentId,
-          txnId
-        );
-        if (
-          recovery.deployment.status === 'expired' &&
-          recovery.deployment.operatorResolved === true
-        ) {
-          recovery.status = 'expired';
-          recovery.error = 'RECOVERY_EXPIRED';
-          record.activeRecoveryId = undefined;
-          record.phase = 'attention';
-          record.action = 'observe';
-          record.error = 'RECOVERY_EXPIRED';
-        }
-        await this.saveLocked(record);
-        return swapView(record);
-      }
-      if (recovery && recovery.transaction?.quote?.txnId === txnId) {
-        recovery.transaction = await this.config.primitives.resolveEvmReconciliationLocked(
-          recovery.transactionId,
-          txnId
-        );
-        if (
-          recovery.transaction.status === 'expired' &&
-          recovery.transaction.operatorResolved === true
-        ) {
-          recovery.status = 'expired';
-          recovery.error = 'RECOVERY_EXPIRED';
-          record.activeRecoveryId = undefined;
-          record.phase = 'attention';
-          record.action = 'observe';
-          record.error = 'RECOVERY_EXPIRED';
-        }
-        await this.saveLocked(record);
-        return swapView(record);
-      }
-      throw new WalletError(
-        'NOT_FOUND',
-        'No funding or active recovery operation matches that txnId.',
-        404
-      );
+      await this.saveLocked(record);
+      return swapView(record);
     });
   }
 
@@ -775,24 +777,14 @@ export class TrailsCoordinator {
     try {
       this.checkEnvironment(record);
       await this.adoptLocked(record);
-      if (['prepare-funding', 'activate', 'fund'].includes(record.action ?? '')) {
-        record.funding =
-          (await this.config.primitives.readEvmOperationsLocked([record.fundingId])).find(
-            (op) => op.id === record.fundingId
-          ) ?? record.funding;
-        if (uncertain(record.funding) || record.funding?.status === 'executed')
-          record.action = 'fund';
-      }
+      const funding = ['prepare-funding', 'activate', 'fund'].includes(record.action ?? '');
       const recovery = this.currentRecovery(record, false);
+      await this.readCopiesLocked(
+        this.slots(record).filter((slot) => (slot.recovery ? slot.recovery === recovery : funding))
+      );
+      if (funding && (uncertain(record.funding) || record.funding?.status === 'executed'))
+        record.action = 'fund';
       if (recovery) {
-        const children = await this.config.primitives.readEvmOperationsLocked([
-          recovery.deploymentId,
-          recovery.transactionId
-        ]);
-        recovery.deployment =
-          children.find((op) => op.id === recovery.deploymentId) ?? recovery.deployment;
-        recovery.transaction =
-          children.find((op) => op.id === recovery.transactionId) ?? recovery.transaction;
         if (
           uncertain(recovery.deployment) &&
           !(await this.config.primitives.inspectLocked()).disabled
@@ -1273,10 +1265,7 @@ export class TrailsCoordinator {
 
   private async recoveryAllowedLocked(record: SwapRecord) {
     await this.adoptLocked(record);
-    record.funding =
-      (await this.config.primitives.readEvmOperationsLocked([record.fundingId])).find(
-        (op) => op.id === record.fundingId
-      ) ?? record.funding;
+    await this.readCopiesLocked(this.slots(record).filter((slot) => !slot.recovery));
     if (uncertain(record.funding))
       throw new WalletError('DEBIT_PENDING', 'Reconcile funding before starting recovery.', 409);
     const { intent } = await this.config.trails.getIntent(record.quote.intent.intentId);
