@@ -218,27 +218,20 @@ export async function resolveNotBroadcast(
       'Cannot resolve an operation with an observed transaction hash as not-broadcast.',
       409
     );
-  let result: TransactionStatus;
+  // Undefined when WaaS has no live transaction to report.
+  let result: TransactionStatus | undefined;
   try {
     result = await status();
   } catch (error) {
     if (!isAbsenceRead(error)) throw error;
-    if (now() < Date.parse(op.quote.expiresAt) + CLAIM_GRACE_MS)
-      throw new WalletError(
-        'RECONCILIATION_REQUIRED',
-        'Cannot resolve before the post-expiry grace window has elapsed.',
-        409
-      );
-    op.status = 'expired';
-    op.error = 'QUOTE_EXPIRED';
-    op.operatorResolved = true;
-    return;
   }
-  if (result.status === 'quoted') {
+  if (!result || result.status === 'quoted') {
     if (now() < Date.parse(op.quote.expiresAt) + CLAIM_GRACE_MS)
       throw new WalletError(
         'RECONCILIATION_REQUIRED',
-        'WaaS still reports this transaction as quoted; cannot resolve before the post-expiry grace window has elapsed.',
+        result
+          ? 'WaaS still reports this transaction as quoted; cannot resolve before the post-expiry grace window has elapsed.'
+          : 'Cannot resolve before the post-expiry grace window has elapsed.',
         409
       );
     op.status = 'expired';

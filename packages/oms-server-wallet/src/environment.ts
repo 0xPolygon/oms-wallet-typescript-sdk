@@ -105,39 +105,25 @@ export function resolveAttestationPolicy(
   const allowDebug = options.allowDebugEnclave === true;
   const isDebugEligibleStage = environment.stage === 'local' || environment.stage === 'dev';
 
-  if (explicit === undefined) {
-    const defaults = normalizeTrustedPcr0s(environment.trustedPcr0s);
-    if (trustsDebugEnclave(defaults)) {
-      if (!isDebugEligibleStage || !allowDebug)
-        throw new WalletError(
-          'CONFIGURATION',
-          'Debug enclaves require an explicit allowDebugEnclave: true opt-in on local/dev routes, or explicit non-debug trustedPcr0s.',
-          503
-        );
-    }
-    return defaults;
-  }
-
   let pcrs: ReadonlySet<string>;
-  try {
-    pcrs = normalizeTrustedPcr0s(explicit);
-  } catch {
-    throw new WalletError('CONFIGURATION', 'Configure approved enclave PCR0 measurements.', 503);
+  if (explicit === undefined) pcrs = normalizeTrustedPcr0s(environment.trustedPcr0s);
+  else {
+    try {
+      pcrs = normalizeTrustedPcr0s(explicit);
+    } catch {
+      throw new WalletError('CONFIGURATION', 'Configure approved enclave PCR0 measurements.', 503);
+    }
   }
 
-  if (trustsDebugEnclave(pcrs)) {
-    if (!isDebugEligibleStage)
-      throw new WalletError(
-        'CONFIGURATION',
-        'Debug enclaves are not permitted on staging or production routes.',
-        503
-      );
-    if (!allowDebug)
-      throw new WalletError(
-        'CONFIGURATION',
-        'An all-zero debug PCR0 requires explicit allowDebugEnclave: true on local/dev routes.',
-        503
-      );
-  }
+  if (trustsDebugEnclave(pcrs) && !(isDebugEligibleStage && allowDebug))
+    throw new WalletError(
+      'CONFIGURATION',
+      explicit === undefined
+        ? 'Debug enclaves require an explicit allowDebugEnclave: true opt-in on local/dev routes, or explicit non-debug trustedPcr0s.'
+        : isDebugEligibleStage
+          ? 'An all-zero debug PCR0 requires explicit allowDebugEnclave: true on local/dev routes.'
+          : 'Debug enclaves are not permitted on staging or production routes.',
+      503
+    );
   return pcrs;
 }

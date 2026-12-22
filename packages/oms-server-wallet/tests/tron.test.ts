@@ -214,7 +214,14 @@ describe('Tron transfers, calls and fees', () => {
   it.each([
     ['an EVM recipient', { to: '0x2222222222222222222222222222222222222222' }, 'INVALID_ADDRESS'],
     ['the token contract as recipient', { asset: TRON_RECIPIENT }, 'INVALID_ADDRESS'],
-    ['a TRX amount from 2^63', { amount: (2n ** 63n).toString() }, 'INVALID_AMOUNT']
+    ['a TRX amount from 2^63', { amount: (2n ** 63n).toString() }, 'INVALID_AMOUNT'],
+    ['a zero amount', { amount: '0' }, 'INVALID_AMOUNT'],
+    [
+      'a TRC-20 amount from 2^256',
+      { asset: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', amount: (2n ** 256n).toString() },
+      'INVALID_AMOUNT'
+    ],
+    ['a maxBurn from 2^63', { maxBurn: (2n ** 63n).toString() }, 'INVALID_FEE']
   ])('rejects a transfer with %s before contacting WaaS', async (_, change, code) => {
     const h = sdkHarness();
     await expect(

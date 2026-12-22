@@ -86,7 +86,25 @@ export interface ChainBalances {
   readonly fetchedAt: string;
 }
 
-const nativeDecimals = { solana: 9, tron: 6 } as const;
+/** What differs between the Solana and Tron indexer gateways. */
+const CHAIN_INDEXERS = {
+  solana: {
+    isAddress: isSolanaAddress,
+    badAddress: 'Provide a base58 Solana wallet address.',
+    url: 'solanaIndexerUrl',
+    webrpc: 'webrpc@v0.31.2;gen-typescript@v0.23.1;solana-indexer-gateway@v1',
+    networks: SOLANA_NETWORKS,
+    nativeDecimals: 9
+  },
+  tron: {
+    isAddress: isTronAddress,
+    badAddress: 'Provide a Base58Check Tron wallet address (T…).',
+    url: 'tronIndexerUrl',
+    webrpc: 'webrpc@v0.31.2;gen-typescript@v0.23.1;tron-indexer-gateway@v1',
+    networks: TRON_NETWORKS,
+    nativeDecimals: 6
+  }
+} as const;
 const gatewayRowSchema = z.object({
   network: z.string(),
   accountAddress: z.string(),
@@ -179,41 +197,23 @@ export class IndexerClient {
     walletAddress: string,
     networks: readonly SolanaNetwork[] = SOLANA_NETWORKS
   ): Promise<ChainBalances> {
-    if (!isSolanaAddress(walletAddress))
-      throw new WalletError('INVALID_ADDRESS', 'Provide a base58 Solana wallet address.');
-    return this.chainBalances(
-      'solana',
-      this.environment.solanaIndexerUrl,
-      'webrpc@v0.31.2;gen-typescript@v0.23.1;solana-indexer-gateway@v1',
-      walletAddress,
-      networks,
-      SOLANA_NETWORKS
-    );
+    return this.chainBalances('solana', walletAddress, networks);
   }
   /** TRX (6 decimals) and TRC-20 balances on the requested networks (both by default). */
   async getTronBalances(
     walletAddress: string,
     networks: readonly TronNetwork[] = TRON_NETWORKS
   ): Promise<ChainBalances> {
-    if (!isTronAddress(walletAddress))
-      throw new WalletError('INVALID_ADDRESS', 'Provide a Base58Check Tron wallet address (T…).');
-    return this.chainBalances(
-      'tron',
-      this.environment.tronIndexerUrl,
-      'webrpc@v0.31.2;gen-typescript@v0.23.1;tron-indexer-gateway@v1',
-      walletAddress,
-      networks,
-      TRON_NETWORKS
-    );
+    return this.chainBalances('tron', walletAddress, networks);
   }
   private async chainBalances(
-    family: 'solana' | 'tron',
-    url: string,
-    webrpc: string,
+    family: keyof typeof CHAIN_INDEXERS,
     address: string,
-    networks: readonly string[],
-    supported: readonly string[]
+    networks: readonly string[]
   ): Promise<ChainBalances> {
+    const indexer = CHAIN_INDEXERS[family];
+    const supported: readonly string[] = indexer.networks;
+    if (!indexer.isAddress(address)) throw new WalletError('INVALID_ADDRESS', indexer.badAddress);
     if (
       !Array.isArray(networks) ||
       !networks.length ||
@@ -225,8 +225,8 @@ export class IndexerClient {
       );
     const requested = [...new Set(networks)];
     const response = await this.post(
-      url,
-      webrpc,
+      this.environment[indexer.url],
+      indexer.webrpc,
       JSON.stringify({
         networks: requested,
         filter: { accountAddresses: [address], omitNativeBalances: false },
@@ -240,7 +240,7 @@ export class IndexerClient {
       if (!requested.includes(row.network) || row.accountAddress !== address)
         throw invalid('Indexer returned balances for a different wallet or network.');
       if (row.assetType === 'native') {
-        if (row.mintAddress || row.contractAddress || row.decimals !== nativeDecimals[family])
+        if (row.mintAddress || row.contractAddress || row.decimals !== indexer.nativeDecimals)
           throw invalid('Incomplete native balance response.');
         items.push({
           network: row.network,

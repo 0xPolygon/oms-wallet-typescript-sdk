@@ -150,6 +150,38 @@ export function assertReviewId(op: { readonly reviewId?: string }, reviewId: str
     );
 }
 
+/** A decimal string of an unsigned integer below `2 ** bits`, without leading zeros. */
+function isUint(value: unknown, bits: bigint, allowZero: boolean): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length <= 78 &&
+    /^(0|[1-9][0-9]*)$/.test(value) &&
+    BigInt(value) < 1n << bits &&
+    (allowZero || value !== '0')
+  );
+}
+
+/** The fields of a request object; a property left `undefined` counts as absent. */
+function givenFields(
+  input: unknown,
+  code: 'INVALID_TRANSFER' | 'INVALID_CALL',
+  missing: string
+): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input))
+    throw new WalletError(code, missing);
+  return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
+}
+
+function refuseUnknownFields(
+  fields: Record<string, unknown>,
+  allowed: readonly string[],
+  code: 'INVALID_TRANSFER' | 'INVALID_CALL',
+  noun: string
+): void {
+  const unexpected = Object.keys(fields).find((key) => !allowed.includes(key));
+  if (unexpected) throw new WalletError(code, `Unexpected ${noun} "${unexpected}".`);
+}
+
 export function normalizeEvmTransfer(input: {
   chainId: unknown;
   to: unknown;
@@ -189,11 +221,7 @@ export function normalizeEvmCall(input: unknown): {
   chainId: number;
   transaction: { to: string; value: string; data: Hex };
 } {
-  if (!input || typeof input !== 'object' || Array.isArray(input))
-    throw new WalletError('INVALID_CALL', 'Provide a chain and the call to make.');
-  const fields = Object.fromEntries(
-    Object.entries(input).filter(([, item]) => item !== undefined)
-  ) as Record<string, unknown>;
+  const fields = givenFields(input, 'INVALID_CALL', 'Provide a chain and the call to make.');
   const idempotencyKey = validateIdempotencyKey(fields.idempotencyKey);
   if (typeof fields.chainId !== 'number' || !Number.isInteger(fields.chainId))
     throw new WalletError('INVALID_CALL', 'Provide a chain and the call to make.');
@@ -201,18 +229,11 @@ export function normalizeEvmCall(input: unknown): {
   const raw = 'data' in fields;
   if (raw && ['abi', 'functionName', 'args'].some((key) => key in fields))
     throw new WalletError('INVALID_CALL', 'Provide either an ABI call or hex calldata, not both.');
-  const unexpected = Object.keys(fields).find(
-    (key) => !(raw ? rawCallFields : abiCallFields).includes(key)
-  );
-  if (unexpected) throw new WalletError('INVALID_CALL', `Unexpected call field "${unexpected}".`);
+  refuseUnknownFields(fields, raw ? rawCallFields : abiCallFields, 'INVALID_CALL', 'call field');
   if (typeof fields.to !== 'string' || !isAddress(fields.to))
     throw new WalletError('INVALID_ADDRESS', 'Provide a valid EVM contract address.');
   const value = 'value' in fields ? fields.value : '0';
-  if (
-    typeof value !== 'string' ||
-    !/^(0|[1-9][0-9]{0,77})$/.test(value) ||
-    BigInt(value) >= 2n ** 256n
-  )
+  if (!isUint(value, 256n, true))
     throw new WalletError(
       'INVALID_AMOUNT',
       'Provide the call value as a base-unit decimal string.'
@@ -266,16 +287,17 @@ export function normalizeSolanaTransfer(input: unknown): {
   idempotencyKey: string;
   transfer: SolanaTransfer;
 } {
-  if (!input || typeof input !== 'object' || Array.isArray(input))
-    throw new WalletError('INVALID_TRANSFER', 'Provide a network, recipient, asset and amount.');
-  const fields = Object.fromEntries(
-    Object.entries(input).filter(([, value]) => value !== undefined)
-  ) as Record<string, unknown>;
-  const unexpected = Object.keys(fields).find(
-    (key) => !['idempotencyKey', 'network', 'to', 'asset', 'amount'].includes(key)
+  const fields = givenFields(
+    input,
+    'INVALID_TRANSFER',
+    'Provide a network, recipient, asset and amount.'
   );
-  if (unexpected)
-    throw new WalletError('INVALID_TRANSFER', `Unexpected transfer field "${unexpected}".`);
+  refuseUnknownFields(
+    fields,
+    ['idempotencyKey', 'network', 'to', 'asset', 'amount'],
+    'INVALID_TRANSFER',
+    'transfer field'
+  );
   const idempotencyKey = validateIdempotencyKey(fields.idempotencyKey);
   const { network, to, asset, amount } = fields;
   if (!SOLANA_NETWORKS.includes(network as SolanaNetwork))
@@ -285,11 +307,7 @@ export function normalizeSolanaTransfer(input: unknown): {
       'INVALID_ADDRESS',
       'Provide a base58 Solana recipient, and "native" or a token mint address.'
     );
-  if (
-    typeof amount !== 'string' ||
-    !/^[1-9][0-9]{0,19}$/.test(amount) ||
-    BigInt(amount) >= 2n ** 64n
-  )
+  if (!isUint(amount, 64n, false))
     throw new WalletError(
       'INVALID_AMOUNT',
       'Provide a positive base-unit amount that fits in 64 bits.'
@@ -306,11 +324,7 @@ export function requireTronNetwork(network: unknown): TronNetwork {
   return network as TronNetwork;
 }
 
-export const isSun = (value: unknown, allowZero: boolean) =>
-  typeof value === 'string' &&
-  /^(0|[1-9][0-9]{0,18})$/.test(value) &&
-  BigInt(value) < 2n ** 63n &&
-  (allowZero || value !== '0');
+export const isSun = (value: unknown, allowZero: boolean) => isUint(value, 63n, allowZero);
 
 export function requireTronSunLimit(
   value: unknown,
@@ -327,14 +341,9 @@ export function normalizeTronFields(
   allowed: readonly string[],
   code: 'INVALID_TRANSFER' | 'INVALID_CALL'
 ): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input))
-    throw new WalletError(code, 'Provide the Tron transaction to prepare.');
-  const record = Object.fromEntries(
-    Object.entries(input).filter(([, value]) => value !== undefined)
-  );
-  const unexpected = Object.keys(record).find((key) => !allowed.includes(key));
-  if (unexpected) throw new WalletError(code, `Unexpected field "${unexpected}".`);
-  return record;
+  const fields = givenFields(input, code, 'Provide the Tron transaction to prepare.');
+  refuseUnknownFields(fields, allowed, code, 'field');
+  return fields;
 }
 
 /** A TRX transfer (below 2^63 sun) or a TRC-20 `transfer(address,uint256)` (uint256 units). */
@@ -359,13 +368,7 @@ export function normalizeTronTransfer(input: unknown): {
     );
   if (to === asset)
     throw new WalletError('INVALID_ADDRESS', 'The recipient cannot be the token contract.');
-  const valid =
-    asset === 'native'
-      ? isSun(amount, false)
-      : typeof amount === 'string' &&
-        /^[1-9][0-9]{0,77}$/.test(amount) &&
-        BigInt(amount) < 2n ** 256n;
-  if (!valid)
+  if (!isUint(amount, asset === 'native' ? 63n : 256n, false))
     throw new WalletError(
       'INVALID_AMOUNT',
       asset === 'native'
