@@ -1,12 +1,8 @@
 import { zeroAddress } from 'viem';
 import { z } from 'zod';
 
-import type {
-  BoundSwaps,
-  CoordinatorGate,
-  LockedEnginePrimitives,
-  SwapsConfig
-} from '../internal/swapsBridge.js';
+import type { LockedEnginePrimitives } from '../engine.js';
+import type { BoundSwaps, CoordinatorGate, SwapsConfig } from '../internal/swapsBridge.js';
 import type { StoredEvmOperation } from '../state.js';
 import type { ChainReader } from './chain.js';
 import type { TrailsIntent, TrailsReceipt } from './protocol.js';

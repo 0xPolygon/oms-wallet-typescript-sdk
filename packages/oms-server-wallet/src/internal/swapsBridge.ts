@@ -1,5 +1,4 @@
-import type { RecoveryTransaction } from '../authorization.js';
-import type { StoredEvmOperation, StoredOperationRecord } from '../state.js';
+import type { LockedEnginePrimitives } from '../engine.js';
 
 import { WalletError } from '../errors.js';
 
@@ -20,53 +19,6 @@ export interface SwapsConfig<
 > {
   readonly [swapsConfigScope]: TScope;
   readonly [swapsConfigFacet]: TFacet;
-}
-
-/** Package-private locked wallet primitives passed to the swaps coordinator. Never reacquires the executor. */
-export interface LockedEnginePrimitives {
-  readonly namespace: string;
-  runLocked<T>(task: () => Promise<T>): Promise<T>;
-  inspectLocked(): Promise<{
-    wallet?: { id: string; address: string };
-    disabled: boolean;
-    /** The credential this wallet state signs with, if signed in and not expired. */
-    credentialId?: string;
-    /** The credential this wallet state holds, even when expired. */
-    storedCredentialId?: string;
-  }>;
-  markSwapsCoordinatedLocked(): Promise<void>;
-  /**
-   * Store copies of a swap's internal operations that this wallet store lacks (an in-memory
-   * handle, or another worker's store), so they can be refreshed by `txnId`. Never overwrites.
-   */
-  adoptEvmOperationsLocked(ops: readonly StoredEvmOperation[]): Promise<void>;
-  resolveEvmReconciliationLocked(id: string, txnId: string): Promise<StoredEvmOperation>;
-  readEvmOperationsLocked(ids: readonly string[]): Promise<StoredEvmOperation[]>;
-  listOpenEvmOperationsLocked(): Promise<StoredEvmOperation[]>;
-  refreshEvmOperationLocked(id: string): Promise<StoredEvmOperation | null>;
-  prepareEvmTransferLocked(
-    id: string,
-    transfer: { chainId: number; to: string; asset: string; amount: string },
-    options: { allowSwapsPrefix: true; skipGate: true }
-  ): Promise<StoredEvmOperation>;
-  executeEvmOperationLocked(
-    id: string,
-    kinds: readonly ('transfer' | 'call' | 'deployment' | 'recovery')[],
-    options: { skipGate: true }
-  ): Promise<StoredEvmOperation>;
-  /** Run `task` with `observe` told of every operation record before the wallet store has it. */
-  mirroredLocked<T>(
-    observe: (op: StoredOperationRecord) => Promise<void>,
-    task: () => Promise<T>
-  ): Promise<T>;
-  prepareDeploymentLocked(id: string, chainId: number): Promise<StoredEvmOperation>;
-  prepareRecoveryLocked(id: string, transaction: RecoveryTransaction): Promise<StoredEvmOperation>;
-  signEvmTypedDataLocked(
-    id: string,
-    chainId: number,
-    typedData: unknown,
-    options: { allowSwapsPrefix: true }
-  ): Promise<StoredEvmOperation>;
 }
 
 /** Package-private debit coordination gate checked under the identity executor before EVM debits. */
