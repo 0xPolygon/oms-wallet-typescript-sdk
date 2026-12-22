@@ -77,7 +77,7 @@ and `RemoteAccessOperation` constants, typed `OMSWalletOperation`.
 | `OMS_TRANSACTION_EXECUTION_UNCONFIRMED` | Execute got no conclusive answer | Possibly | Check `getTransactionStatus` with `txnId`; never send a replacement while it is `pending` |
 | `OMS_TRANSACTION_STATUS_LOOKUP_FAILED` | Submitted, but reading its status failed | Yes | Check `getTransactionStatus` with `txnId` |
 | `OMS_FEE_OPTION_NOT_SELECTED` | The transaction is not sponsored and no fee option was chosen, or none is covered by the balance found | Nothing was sent | Fund the wallet or choose an offered option; if it has funds, try again |
-| `OMS_VALIDATION_ERROR` | A caller argument or local precondition is wrong | No | Fix what `message` names |
+| `OMS_VALIDATION_ERROR` | A caller argument or local precondition is wrong, or a callback you passed threw (its error is `cause`) | No | Fix what `message` names |
 | `OMS_STORAGE_ERROR` | Session or key storage failed | No | Restore storage access and retry |
 
 A transaction that failed on chain is not an error: the send returns it with status `failed`.

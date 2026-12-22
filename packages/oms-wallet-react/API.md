@@ -89,7 +89,8 @@ export interface UseEmailSignInResult {
 
 ### `useSendTransaction`
 
-One transaction at a time: a call while the last one is `pending` or `unknown` is refused.
+One transaction at a time for each wallet client, across components: a call is refused while one is
+`pending`, or while the wallet's last one is `unknown`. Reloading the page forgets this.
 
 ```typescript
 export declare function useSendTransaction(): UseSendTransactionResult;
@@ -126,6 +127,7 @@ export type SendTransactionState = {
 } | {
     status: "unknown";
     txnId: string;
+    txnHash?: string;
     error?: OMSWalletError;
     check: () => Promise<void>;
 };

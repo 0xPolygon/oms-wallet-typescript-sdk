@@ -133,8 +133,8 @@ await omsWallet.wallet.sendTransaction({
 ```
 
 To store the transaction ID before anything is submitted, pass `onPrepared`. It runs after the
-wallet API prepares the transaction and before it is executed; throwing from it stops the
-transaction.
+wallet API prepares the transaction and before `selectFeeOption`; throwing from it stops the
+transaction. A transaction whose fee is declined has already reported its `txnId`.
 
 ```typescript
 import { parseUnits } from 'viem'
@@ -167,7 +167,8 @@ value, and `decimals` is the token decimal count used for formatting. Use
 `FeeOptionSelector.firstAvailable` to choose the first option the wallet can
 pay on Ethereum, Solana, or Tron, or return `option.selection` from a custom selector. A
 sponsored transaction invokes the selector with an empty array. Resolve with `undefined`
-after acknowledging the free fee, or throw to stop execution.
+after acknowledging the free fee, or throw to stop execution: the call fails with
+`OMS_VALIDATION_ERROR` and your error is in `error.cause`.
 `FeeOptionSelector.firstAvailable` returns `undefined` for that empty array and continues
 execution as before.
 

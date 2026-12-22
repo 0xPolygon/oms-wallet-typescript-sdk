@@ -18,7 +18,7 @@ to the publishable key's **allowed origins**. 0.x releases: a minor version may 
 ```tsx
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Networks } from '@polygonlabs/oms-wallet';
+import { FeeOptionSelector, Networks } from '@polygonlabs/oms-wallet';
 import {
   OMSWalletProvider,
   useEmailSignIn,
@@ -35,7 +35,7 @@ function SignIn() {
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        // Failures are in `error`, so there is nothing to catch.
+        // Failures are in `error`. Catch them too if you `await` these calls.
         void (step === 'email' ? start(value) : complete(value));
       }}
     >
@@ -59,7 +59,13 @@ function Wallet() {
   if (status === 'signedOut') return <SignIn />;
 
   const to = '0x000000000000000000000000000000000000dEaD';
-  const sendTest = () => void send({ network: Networks.amoy, to, value: 0n });
+  const sendTest = () =>
+    void send({
+      network: Networks.amoy,
+      to,
+      value: 0n,
+      selectFeeOption: FeeOptionSelector.firstAvailable
+    });
 
   return (
     <>
@@ -87,6 +93,8 @@ createRoot(document.getElementById('root')!).render(
 - **Sign in another way:** call the core, and the hooks follow. The provider completes redirects:
   `omsWallet.wallet.signInWithOidcRedirect({ provider: OmsRelayOidcProviders.google })`. Show
   `redirectError`; with `walletSelection: 'manual'`, choose with `pendingWalletSelection`.
+- **Link an account by redirect:** the provider does not complete link redirects. Call
+  `omsWallet.wallet.completeOidcRedirectLink()` when the callback page loads.
 - **Guest sign-in:** `omsWallet.wallet.signInAsGuest()`, only if guest sign-in is enabled for your
   project. The dashboard has no switch for it; otherwise it fails with `AuthMethodUnavailable`.
 - **Balances:** `const { data, errors } = useBalances({ networks: [Networks.amoy] })` reads the active
@@ -99,16 +107,20 @@ createRoot(document.getElementById('root')!).render(
 
 Hook errors are the core's errors: branch on `code` ([table](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet/docs/error-contracts.md#error-codes)).
 
+- **Awaiting a call:** `start`, `complete`, `send` and `callContract` also reject, so use `try`/`catch`
+  when you `await` them.
 - **Outcome unknown** (`state.status === 'unknown'`): it may still execute. Do not send it again;
   call `state.check()`.
-- **Session ended:** `status` becomes `signedOut`. **Wrong origin or key:** the message says so.
+- **Session ended:** `status` becomes `signedOut`; `omsWallet.wallet.onSessionChange` reports the
+  reason `expired`. **Wrong origin or key:** the message says so.
 
 ## Security
 
 - The publishable key is public. Never put a secret key in a web app.
 - Only allow your own origins on it. The hooks keep no keys, codes or tokens in React state.
-- A second `send` is refused while one is pending or its outcome is unknown, and no hook resends a
-  transaction. `reset()` allows a new one.
+- A second `send` is refused while one is pending or its outcome is unknown, in every component and
+  after a remount, and no hook resends a transaction. `reset()` allows a new one. A page reload
+  forgets this: save the `txnId` from `onPrepared` and check it with `getTransactionStatus`.
 - Script running in your page can act as the signed-in user, as with any web wallet.
 
 ## Links

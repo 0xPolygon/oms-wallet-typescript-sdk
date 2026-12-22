@@ -184,6 +184,66 @@ describe('useSendTransaction', () => {
     expect(result.current.state.status).toBe('unknown');
   });
 
+  it('keeps refusing after a remount, for each wallet, until the outcome is known', async () => {
+    const { result, wallet, activate, wrapper, unmount } = setup();
+    wallet.sendTransaction.mockResolvedValue({ ...timedOut, txnHash: '0xhash' });
+    await act(async () => {
+      await result.current.send(transfer);
+    });
+    // Another wallet may send, and does not release the first one.
+    act(() => activate(bob));
+    wallet.sendTransaction.mockResolvedValue(executed);
+    await act(async () => {
+      await result.current.send(transfer);
+    });
+    expect(result.current.state.status).toBe('succeeded');
+    act(() => activate(alice));
+    unmount();
+
+    const { result: next } = renderHook(() => useSendTransaction(), {
+      wrapper,
+      reactStrictMode: true
+    });
+    expect(next.current.state).toMatchObject({
+      status: 'unknown',
+      txnId: 'txn-1',
+      txnHash: '0xhash'
+    });
+    await act(() => expect(next.current.send(transfer)).rejects.toThrow('may still execute'));
+    expect(wallet.sendTransaction).toHaveBeenCalledTimes(2);
+
+    wallet.getTransactionStatus.mockResolvedValue({ status: 'executed', txnHash: '0xhash' });
+    await act(async () => {
+      if (next.current.state.status === 'unknown') await next.current.state.check();
+    });
+    expect(next.current.state.status).toBe('succeeded');
+    await act(async () => {
+      await next.current.send(transfer);
+    });
+    expect(wallet.sendTransaction).toHaveBeenCalledTimes(3);
+  });
+
+  it('refuses a send from another component, which does not show the transaction', async () => {
+    const { result, wallet, wrapper } = setup();
+    const other = renderHook(() => useSendTransaction(), { wrapper });
+    const execution = deferred<SendTransactionResponse>();
+    wallet.sendTransaction.mockReturnValue(execution.promise);
+    let sent!: Promise<SendTransactionResponse>;
+    act(() => {
+      sent = result.current.send(transfer);
+    });
+    await act(() => expect(other.result.current.send(transfer)).rejects.toThrow('already being'));
+    await act(async () => {
+      execution.resolve(timedOut);
+      await sent;
+    });
+    act(() => other.result.current.reset());
+    await act(() => expect(other.result.current.send(transfer)).rejects.toThrow('may still'));
+    expect(other.result.current.state).toEqual({ status: 'idle' });
+    expect(result.current.state.status).toBe('unknown');
+    expect(wallet.sendTransaction).toHaveBeenCalledTimes(1);
+  });
+
   it('still answers the caller after unmount', async () => {
     const { result, wallet, unmount } = setup();
     const execution = deferred<SendTransactionResponse>();
