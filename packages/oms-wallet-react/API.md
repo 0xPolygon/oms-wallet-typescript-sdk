@@ -89,7 +89,7 @@ export interface UseEmailSignInResult {
 
 ### `useSendTransaction`
 
-One transaction at a time; a second call while one is `pending` is refused.
+One transaction at a time: a call while the last one is `pending` or `unknown` is refused.
 
 ```typescript
 export declare function useSendTransaction(): UseSendTransactionResult;

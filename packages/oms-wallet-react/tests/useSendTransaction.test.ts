@@ -144,13 +144,21 @@ describe('useSendTransaction', () => {
     expect(wallet.sendTransaction).toHaveBeenCalledTimes(1);
   });
 
-  it('is unknown, not failed, when status polling timed out', async () => {
+  it('is unknown when status polling timed out, and refuses to send until reset', async () => {
     const { result, wallet } = setup();
     wallet.sendTransaction.mockResolvedValue(timedOut);
     await act(async () => {
       await result.current.send(transfer);
     });
     expect(result.current.state).toMatchObject({ status: 'unknown', txnId: 'txn-1' });
+
+    await act(() => expect(result.current.send(transfer)).rejects.toThrow('may still execute'));
+    expect(wallet.sendTransaction).toHaveBeenCalledTimes(1);
+    act(() => result.current.reset());
+    await act(async () => {
+      await result.current.send(transfer);
+    });
+    expect(wallet.sendTransaction).toHaveBeenCalledTimes(2);
   });
 
   it('shows a transaction only to the wallet that sent it', async () => {

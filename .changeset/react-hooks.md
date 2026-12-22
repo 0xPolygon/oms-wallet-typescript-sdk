@@ -6,4 +6,4 @@ New package `@polygonlabs/oms-wallet-react`: a provider and headless hooks for R
 
 - `OMSWalletProvider` creates the client from a publishable key, or takes your own, and completes a redirect sign-in once.
 - `useOMSWallet`, `useEmailSignIn`, `useSendTransaction` and `useBalances` cover sign-in state, email sign-in, transactions and balances.
-- A transaction whose outcome is unknown is reported as `unknown`, with `check()` to read its status again without sending it.
+- A transaction whose outcome is unknown is reported as `unknown`, with `check()` to read its status again without sending it. A new transaction is refused until then, or until `reset()`.

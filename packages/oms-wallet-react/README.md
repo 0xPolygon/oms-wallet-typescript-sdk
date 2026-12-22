@@ -107,7 +107,8 @@ Hook errors are the core's errors: branch on `code` ([table](https://github.com/
 
 - The publishable key is public. Never put a secret key in a web app.
 - Only allow your own origins on it. The hooks keep no keys, codes or tokens in React state.
-- A second `send` is refused while one is pending, and no hook resends a transaction.
+- A second `send` is refused while one is pending or its outcome is unknown, and no hook resends a
+  transaction. `reset()` allows a new one.
 - Script running in your page can act as the signed-in user, as with any web wallet.
 
 ## Links

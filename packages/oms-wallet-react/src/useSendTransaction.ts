@@ -43,7 +43,7 @@ export interface UseSendTransactionResult {
   send: WalletClient['sendTransaction'];
   /** `wallet.callContract` of the core, tracked in `state`. */
   callContract: WalletClient['callContract'];
-  /** Back to `idle`; does nothing while `pending`. */
+  /** Back to `idle`, also from `unknown`; does nothing while `pending`. */
   reset: () => void;
 }
 
@@ -62,7 +62,7 @@ interface Run {
   isFinal: boolean;
 }
 
-/** One transaction at a time; a second call while one is `pending` is refused. */
+/** One transaction at a time: a call while the last one is `pending` or `unknown` is refused. */
 export function useSendTransaction(): UseSendTransactionResult {
   const omsWallet = useProvidedOMSWallet();
   const walletId = useSessionSnapshot(omsWallet, () => omsWallet.wallet.activeWallet)?.id;
@@ -81,9 +81,19 @@ export function useSendTransaction(): UseSendTransactionResult {
       if (latest.current?.isPending && latest.current.omsWallet === omsWallet) {
         return refused('A transaction is already being sent. Wait for it before sending another.');
       }
+      const walletId = omsWallet.wallet.activeWallet?.id;
+      if (
+        latest.current?.omsWallet === omsWallet &&
+        latest.current.walletId === walletId &&
+        !latest.current.isFinal
+      ) {
+        return refused(
+          'The last transaction may still execute. Call state.check() to read its status, or reset() to send another anyway.'
+        );
+      }
       const run: Run = {
         omsWallet,
-        walletId: omsWallet.wallet.activeWallet?.id,
+        walletId,
         isPending: true,
         isFinal: false
       };
