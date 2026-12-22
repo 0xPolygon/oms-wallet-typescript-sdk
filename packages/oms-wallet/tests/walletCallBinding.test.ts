@@ -1,0 +1,266 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { WalletClientImpl } from '../src/clients/walletClient';
+import { Networks, SolanaNetworks, TronNetworks } from '../src/networks';
+import { TransactionMode } from '../src/types/waas';
+import { FakeWaas } from './fixtures/fakeWaas.js';
+import { createWalletWithSession, jsonResponse } from './fixtures/helpers.js';
+import { testWalletAccount } from './fixtures/walletAccount.js';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const addresses = {
+  ethereum: '0x1111111111111111111111111111111111111111',
+  solana: '4Nd1mYQbqjVU2aR7cJNPyqW9XjHnBYvWQd7ZxYxvT6uP',
+  tron: 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL'
+} as const;
+type Family = keyof typeof addresses;
+
+const contract = '0x2222222222222222222222222222222222222222';
+const sendOptions = () => ({ waitForStatus: false, statusPolling: { timeoutMs: 1_000 } });
+
+/** Every send and sign method: its params, a change to all of them, and the request they make. */
+const calls: Array<{
+  operation: string;
+  family: Family;
+  method: string;
+  params: () => any;
+  mutate: (params: any) => void;
+  request: Record<string, unknown>;
+  call: (wallet: WalletClientImpl, params: any) => Promise<unknown>;
+}> = [
+  {
+    operation: 'wallet.callContract',
+    family: 'ethereum',
+    method: 'PrepareEthereumContractCall',
+    params: () => ({
+      network: { ...Networks.polygon },
+      contractAddress: contract,
+      method: 'transfer',
+      args: [{ type: 'uint256', value: '1' }],
+      mode: TransactionMode.Native,
+      ...sendOptions()
+    }),
+    mutate: (params) => {
+      params.network.id = Networks.mainnet.id;
+      params.contractAddress = addresses.ethereum;
+      params.method = 'approve';
+      params.args[0].value = '2';
+      params.mode = TransactionMode.Relayer;
+    },
+    request: {
+      network: '137',
+      contract,
+      method: 'transfer',
+      args: [{ type: 'uint256', value: '1' }],
+      mode: 'native'
+    },
+    call: (wallet, params) => wallet.callContract(params)
+  },
+  {
+    operation: 'wallet.sendSolanaTransfer',
+    family: 'solana',
+    method: 'PrepareSolanaTransfer',
+    params: () => ({
+      network: SolanaNetworks.devnet,
+      asset: 'SOL',
+      to: addresses.solana,
+      amount: 1n,
+      ...sendOptions()
+    }),
+    mutate: (params) => {
+      params.network = SolanaNetworks.mainnet;
+      params.asset = 'USDC';
+      params.to = 'other';
+      params.amount = 2n;
+    },
+    request: {
+      network: 'solana:devnet',
+      asset: 'SOL',
+      recipient: { address: addresses.solana },
+      amount: '1'
+    },
+    call: (wallet, params) => wallet.sendSolanaTransfer(params)
+  },
+  {
+    operation: 'wallet.sendTronTransaction',
+    family: 'tron',
+    method: 'PrepareTronTransaction',
+    params: () => ({
+      network: TronNetworks.nile,
+      to: addresses.tron,
+      value: 1n,
+      data: '0x12',
+      maxBurn: 1_000_000n,
+      ...sendOptions()
+    }),
+    mutate: (params) => {
+      params.network = TronNetworks.mainnet;
+      params.to = 'other';
+      params.value = 2n;
+      params.data = '0x34';
+      params.maxBurn = 1n;
+    },
+    request: {
+      network: 'tron:nile',
+      to: addresses.tron,
+      value: '1',
+      data: '0x12',
+      maxBurn: '1000000'
+    },
+    call: (wallet, params) => wallet.sendTronTransaction(params)
+  },
+  {
+    operation: 'wallet.callTronContract',
+    family: 'tron',
+    method: 'PrepareTronContractCall',
+    params: () => ({
+      network: TronNetworks.nile,
+      contractAddress: addresses.tron,
+      method: 'transfer',
+      args: [{ type: 'uint256', value: '1' }],
+      maxBurn: 1_000_000n,
+      ...sendOptions()
+    }),
+    mutate: (params) => {
+      params.network = TronNetworks.mainnet;
+      params.contractAddress = 'other';
+      params.method = 'approve';
+      params.args[0].value = '2';
+      params.maxBurn = 1n;
+    },
+    request: {
+      network: 'tron:nile',
+      contract: addresses.tron,
+      method: 'transfer',
+      args: [{ type: 'uint256', value: '1' }],
+      maxBurn: '1000000'
+    },
+    call: (wallet, params) => wallet.callTronContract(params)
+  },
+  {
+    operation: 'wallet.signSolanaMessage',
+    family: 'solana',
+    method: 'SignMessage',
+    params: () => ({ message: 'hello' }),
+    mutate: (params) => (params.message = 'changed'),
+    request: { message: 'hello' },
+    call: (wallet, params) => wallet.signSolanaMessage(params)
+  },
+  {
+    operation: 'wallet.signTronMessage',
+    family: 'tron',
+    method: 'SignMessage',
+    params: () => ({ message: 'hello' }),
+    mutate: (params) => (params.message = 'changed'),
+    request: { message: 'hello' },
+    call: (wallet, params) => wallet.signTronMessage(params)
+  },
+  {
+    operation: 'wallet.signTronTypedData',
+    family: 'tron',
+    method: 'SignTypedData',
+    params: () => ({ typedData: { message: { amount: '1' } } }),
+    mutate: (params) => (params.typedData.message.amount = '2'),
+    request: { typedData: '{"message":{"amount":"1"}}' },
+    call: (wallet, params) => wallet.signTronTypedData(params)
+  }
+];
+const sends = calls.filter((entry) => entry.method.startsWith('Prepare'));
+
+function setup(family: Family, feeOptions: unknown[] = [], onPrepare?: () => void) {
+  const waas = new FakeWaas();
+  waas.install();
+  const wallet = createWalletWithSession(addresses[family], family);
+  const switchWallet = () => {
+    (wallet as any).activeWalletAccount = testWalletAccount('wallet-2', 'other', family);
+  };
+  const prepared = () => {
+    onPrepare?.();
+    return jsonResponse({
+      txnId: 'txn-1',
+      status: 'quoted',
+      feeOptions,
+      sponsored: feeOptions.length === 0,
+      expiresAt: '2099-01-01T00:00:00Z',
+      maxBurn: '500000'
+    });
+  };
+  for (const { method } of sends) waas.on(method, prepared);
+  for (const method of ['SignMessage', 'SignTypedData']) {
+    waas.on(method, () => jsonResponse({ signature: '0xsig' }));
+  }
+  waas.on('Execute', () => jsonResponse({ status: 'pending' }));
+  return { waas, wallet, switchWallet };
+}
+
+describe('the wallet and arguments of a send or sign call', () => {
+  it.each(calls)('$operation does not act for a wallet switched to while it waited', async (c) => {
+    const { waas, wallet, switchWallet } = setup(c.family);
+
+    const pending = c.call(wallet, c.params());
+    switchWallet();
+
+    await expect(pending).rejects.toMatchObject({
+      operation: c.operation,
+      message: 'Active wallet session changed'
+    });
+    expect(waas.requests).toHaveLength(0);
+  });
+
+  it.each(calls)('$operation uses the arguments it was called with', async (c) => {
+    const { waas, wallet } = setup(c.family);
+    const params = c.params();
+
+    const pending = c.call(wallet, params);
+    c.mutate(params);
+    await pending;
+
+    expect(waas.requestsOf(c.method)[0].body).toMatchObject({
+      walletId: 'wallet-id',
+      ...c.request
+    });
+  });
+
+  it.each(sends)('$operation stops before Execute after a later switch', async (c) => {
+    const { waas, wallet, switchWallet } = setup(c.family);
+
+    await expect(
+      c.call(wallet, { ...c.params(), selectFeeOption: () => void switchWallet() })
+    ).rejects.toMatchObject({
+      operation: c.operation,
+      message: 'Active wallet session changed'
+    });
+    expect(waas.requestsOf('Execute')).toHaveLength(0);
+  });
+
+  it.each(sends.filter((entry) => entry.family !== 'ethereum'))(
+    '$operation shows fee balances of the call wallet after a switch',
+    async (c) => {
+      const fee = {
+        token: {
+          network: c.params().network,
+          name: 'Native',
+          symbol: 'N',
+          type: 'NATIVE'
+        },
+        value: '1',
+        displayValue: '1'
+      };
+      const { waas, wallet, switchWallet } = setup(c.family, [fee], () => switchWallet());
+      waas.on('GetTokenBalancesDetails', () => jsonResponse({ balances: [], errors: [] }));
+      const selectFeeOption = vi.fn((options: any) => options[0].selection);
+
+      await expect(c.call(wallet, { ...c.params(), selectFeeOption })).rejects.toMatchObject({
+        operation: c.operation,
+        message: 'Active wallet session changed'
+      });
+      expect(waas.requestsOf('GetTokenBalancesDetails')[0].body).toMatchObject({
+        filter: { accountAddresses: [addresses[c.family]] }
+      });
+    }
+  );
+});

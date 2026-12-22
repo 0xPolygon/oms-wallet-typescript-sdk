@@ -850,9 +850,8 @@ await omsWallet.wallet.sendTransaction({
 })
 ```
 
-`sendTransaction`, `signMessage` and `signTypedData` act for the wallet that is active when they
-are called, with the arguments they were called with: changing the params object afterwards has no
-effect. Every request a call makes (Prepare, Execute, signing) is for that wallet: if another wallet
+The send, contract call and signing methods act for the wallet that is active when they are called,
+with the arguments they were called with: changing the params object afterwards has no effect. Every request a call makes (Prepare, Execute, signing) is for that wallet: if another wallet
 is active by then, the call fails with `OMSWalletSessionError` instead of acting for the new wallet.
 Fee balances given to `selectFeeOption` are that wallet's. Callbacks such as `selectFeeOption` and
 `onPrepared` can run after a switch; Execute is then refused. A failure before Execute leaves the

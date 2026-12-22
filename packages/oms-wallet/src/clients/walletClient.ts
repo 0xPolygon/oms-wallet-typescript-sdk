@@ -2109,11 +2109,15 @@ export class WalletClientImpl implements WalletClient {
 
   async signSolanaMessage(params: SignSolanaMessageParams): Promise<string> {
     return this.runOperation(WalletOperation.signSolanaMessage, async () => {
+      // Read before any await: the call acts for the wallet active when it was made, with the
+      // arguments it was made with.
+      const walletId = this.walletId;
+      const message = params.message;
       await this.requireActiveSolanaSession(WalletOperation.signSolanaMessage);
       const request: SignMessageRequest = {
         network: '',
-        walletId: this.walletId,
-        message: params.message
+        walletId: this.requireCallWallet(walletId, WalletOperation.signSolanaMessage),
+        message
       };
       const response = await this.client.signMessage(request);
       return response.signature;
@@ -2198,11 +2202,15 @@ export class WalletClientImpl implements WalletClient {
 
   async signTronMessage(params: SignTronMessageParams): Promise<string> {
     return this.runOperation(WalletOperation.signTronMessage, async () => {
+      // Read before any await: the call acts for the wallet active when it was made, with the
+      // arguments it was made with.
+      const walletId = this.walletId;
+      const message = params.message;
       await this.requireActiveTronSession(WalletOperation.signTronMessage);
       const request: SignMessageRequest = {
         network: '',
-        walletId: this.walletId,
-        message: params.message
+        walletId: this.requireCallWallet(walletId, WalletOperation.signTronMessage),
+        message
       };
       const response = await this.client.signMessage(request);
       return response.signature;
@@ -2211,11 +2219,15 @@ export class WalletClientImpl implements WalletClient {
 
   async signTronTypedData(params: SignTronTypedDataParams): Promise<string> {
     return this.runOperation(WalletOperation.signTronTypedData, async () => {
+      // Read before any await: the call acts for the wallet active when it was made, with the
+      // arguments it was made with.
+      const walletId = this.walletId;
+      const typedData = typedDataJson(params.typedData);
       await this.requireActiveTronSession(WalletOperation.signTronTypedData);
       const request: SignTypedDataRequest = {
         network: '',
-        walletId: this.walletId,
-        typedData: typedDataJson(params.typedData)
+        walletId: this.requireCallWallet(walletId, WalletOperation.signTronTypedData),
+        typedData
       };
       const response = await this.client.signTypedData(request);
       return response.signature;
@@ -2268,13 +2280,9 @@ export class WalletClientImpl implements WalletClient {
   >(params: SendContractTransactionParams<abi, functionName>): Promise<SendTransactionResponse>;
   async sendTransaction(params: SendTransactionParams): Promise<SendTransactionResponse> {
     return this.runOperation(WalletOperation.sendTransaction, async () => {
-      // Read before any await: the call acts for the wallet active when it was made, with the
-      // arguments it was made with. Objects are copied, so later changes to them have no effect.
-      const walletId = this.walletId;
-      const walletAddress = this.activeWalletAccount?.address;
+      const call = this.captureSendCall(params);
       const network = Object.freeze({ ...params.network });
-      const statusPolling = params.statusPolling && Object.freeze({ ...params.statusPolling });
-      const { selectFeeOption, waitForStatus, onPrepared } = params;
+      const { onPrepared } = params;
       const data =
         'abi' in params ? encodeFunctionData(params as EncodeFunctionDataParameters) : params.data;
       const fields = {
@@ -2285,99 +2293,117 @@ export class WalletClientImpl implements WalletClient {
         mode: toGeneratedTransactionMode(params.mode ?? TransactionMode.Relayer)
       };
       // Invalid options fail before anything is prepared.
-      if (waitForStatus !== false) this.validateTransactionStatusPollingOptions(statusPolling);
+      if (call.waitForStatus !== false) {
+        this.validateTransactionStatusPollingOptions(call.statusPolling);
+      }
       await this.requireActiveEthereumSession(WalletOperation.sendTransaction);
 
       const request: PrepareEthereumTransactionRequest = {
         ...fields,
-        walletId: this.requireCallWallet(walletId, WalletOperation.sendTransaction)
+        walletId: this.requireCallWallet(call.wallet.id, WalletOperation.sendTransaction)
       };
 
       const prepared = await this.client.prepareEthereumTransaction(request);
       return this.executePreparedTransaction({
+        ...call,
+        operation: WalletOperation.sendTransaction,
         prepared,
         network,
-        selectFeeOption,
-        waitForStatus,
-        statusPolling,
-        onPrepared,
-        wallet: { id: walletId, address: walletAddress }
+        onPrepared
       });
     });
   }
 
   async sendSolanaTransfer(params: SendSolanaTransferParams): Promise<SendTransactionResponse> {
     return this.runOperation(WalletOperation.sendSolanaTransfer, async () => {
-      await this.requireActiveSolanaSession(WalletOperation.sendSolanaTransfer);
-      const request: PrepareSolanaTransferRequest = {
-        network: params.network,
-        walletId: this.walletId,
+      const operation = WalletOperation.sendSolanaTransfer;
+      const call = this.captureSendCall(params);
+      const network = params.network;
+      const fields = {
+        network,
         asset: params.asset,
         recipient: { address: params.to },
         amount: params.amount.toString(),
         mode: toGeneratedTransactionMode(params.mode ?? TransactionMode.Relayer)
       };
+      await this.requireActiveSolanaSession(operation);
+
+      const request: PrepareSolanaTransferRequest = {
+        ...fields,
+        walletId: this.requireCallWallet(call.wallet.id, operation)
+      };
 
       const prepared = await this.client.prepareSolanaTransfer(request);
       return this.executePreparedTransaction({
+        ...call,
+        operation,
         prepared,
-        network: params.network,
-        selectFeeOption: params.selectFeeOption,
-        waitForStatus: params.waitForStatus,
-        statusPolling: params.statusPolling
+        network
       });
     });
   }
 
   async sendTronTransaction(params: SendTronTransactionParams): Promise<SendTransactionResponse> {
     return this.runOperation(WalletOperation.sendTronTransaction, async () => {
-      await this.requireActiveTronSession(WalletOperation.sendTronTransaction);
+      const operation = WalletOperation.sendTronTransaction;
+      const call = this.captureSendCall(params);
+      const { network, maxBurn, data } = params;
       // `data` is forwarded as given: omitted means a TRX transfer, while any value (even '0x')
       // makes this a contract call.
-      const request: PrepareTronTransactionRequest = {
-        network: params.network,
-        walletId: this.walletId,
+      const fields = {
+        network,
         to: params.to,
         value: (params.value ?? 0n).toString(),
-        ...(params.data === undefined ? {} : { data: params.data }),
+        ...(data === undefined ? {} : { data }),
         mode: toGeneratedTransactionMode(TransactionMode.Native),
-        maxBurn: tronMaxBurnRequest(params.maxBurn)
+        maxBurn: tronMaxBurnRequest(maxBurn)
+      };
+      await this.requireActiveTronSession(operation);
+
+      const request: PrepareTronTransactionRequest = {
+        ...fields,
+        walletId: this.requireCallWallet(call.wallet.id, operation)
       };
 
       const prepared = await this.client.prepareTronTransaction(request);
-      requireTronMaxBurnFits(prepared, params.maxBurn);
+      requireTronMaxBurnFits(prepared, maxBurn);
       return this.executePreparedTransaction({
+        ...call,
+        operation,
         prepared,
-        network: params.network,
-        selectFeeOption: params.selectFeeOption,
-        waitForStatus: params.waitForStatus,
-        statusPolling: params.statusPolling
+        network
       });
     });
   }
 
   async callTronContract(params: CallTronContractParams): Promise<SendTransactionResponse> {
     return this.runOperation(WalletOperation.callTronContract, async () => {
-      await this.requireActiveTronSession(WalletOperation.callTronContract);
-      requireContractMethodName(params.method);
-      const request: PrepareTronContractCallRequest = {
-        network: params.network,
-        walletId: this.walletId,
+      const operation = WalletOperation.callTronContract;
+      const call = this.captureSendCall(params);
+      const { network, maxBurn } = params;
+      const fields = {
+        network,
         contract: params.contractAddress,
         method: params.method,
-        args: params.args,
+        args: jsonCopy(params.args),
         mode: toGeneratedTransactionMode(TransactionMode.Native),
-        maxBurn: tronMaxBurnRequest(params.maxBurn)
+        maxBurn: tronMaxBurnRequest(maxBurn)
+      };
+      await this.requireActiveTronSession(operation);
+      requireContractMethodName(fields.method);
+
+      const request: PrepareTronContractCallRequest = {
+        ...fields,
+        walletId: this.requireCallWallet(call.wallet.id, operation)
       };
 
       const prepared = await this.client.prepareTronContractCall(request);
-      requireTronMaxBurnFits(prepared, params.maxBurn);
+      requireTronMaxBurnFits(prepared, maxBurn);
       return this.executePreparedTransaction({
+        ...call,
+        operation,
         prepared,
-        network: params.network,
-        selectFeeOption: params.selectFeeOption,
-        waitForStatus: params.waitForStatus,
-        statusPolling: params.statusPolling
+        network
       });
     });
   }
@@ -2393,24 +2419,30 @@ export class WalletClientImpl implements WalletClient {
     statusPolling?: TransactionStatusPollingOptions;
   }): Promise<SendTransactionResponse> {
     return this.runOperation(WalletOperation.callContract, async () => {
-      await this.requireActiveEthereumSession(WalletOperation.callContract);
-      requireContractMethodName(params.method);
-      const request: PrepareEthereumContractCallRequest = {
-        network: params.network.id.toString(),
-        walletId: this.walletId,
+      const operation = WalletOperation.callContract;
+      const call = this.captureSendCall(params);
+      const network = Object.freeze({ ...params.network });
+      const fields = {
+        network: network.id.toString(),
         contract: params.contractAddress,
         method: params.method,
-        args: params.args,
+        args: jsonCopy(params.args),
         mode: toGeneratedTransactionMode(params.mode ?? TransactionMode.Relayer)
+      };
+      await this.requireActiveEthereumSession(operation);
+      requireContractMethodName(fields.method);
+
+      const request: PrepareEthereumContractCallRequest = {
+        ...fields,
+        walletId: this.requireCallWallet(call.wallet.id, operation)
       };
 
       const prepared = await this.client.prepareEthereumContractCall(request);
       return this.executePreparedTransaction({
+        ...call,
+        operation,
         prepared,
-        network: params.network,
-        selectFeeOption: params.selectFeeOption,
-        waitForStatus: params.waitForStatus,
-        statusPolling: params.statusPolling
+        network
       });
     });
   }
@@ -3919,7 +3951,26 @@ export class WalletClientImpl implements WalletClient {
     return (url: string) => window.location.assign(url);
   }
 
+  /**
+   * The wallet and options of a send, read when the call is made: call it before any await. The
+   * call acts for that wallet, and later changes to its params have no effect.
+   */
+  private captureSendCall(params: {
+    selectFeeOption?: FeeOptionSelector;
+    waitForStatus?: boolean;
+    statusPolling?: TransactionStatusPollingOptions;
+  }) {
+    const { selectFeeOption, waitForStatus } = params;
+    return {
+      wallet: { id: this.walletId, address: this.activeWalletAccount?.address },
+      selectFeeOption,
+      waitForStatus,
+      statusPolling: params.statusPolling && Object.freeze({ ...params.statusPolling })
+    };
+  }
+
   private async executePreparedTransaction(params: {
+    operation: WalletOperation;
     prepared: PrepareResponse;
     network?: Network | SolanaNetwork | TronNetwork;
     selectFeeOption?: FeeOptionSelector;
@@ -3930,7 +3981,7 @@ export class WalletClientImpl implements WalletClient {
      * The wallet the call is for: fee balances are read for it, and Execute stops if another
      * wallet is active by then. Callbacks such as the fee selector may run after a switch.
      */
-    wallet?: { id: string; address?: string };
+    wallet: { id: string; address?: string };
   }): Promise<SendTransactionResponse> {
     if (params.waitForStatus !== false) {
       this.validateTransactionStatusPollingOptions(params.statusPolling);
@@ -3938,7 +3989,7 @@ export class WalletClientImpl implements WalletClient {
     // Nothing is submitted yet: a callback that throws stops the transaction here.
     await params.onPrepared?.(params.prepared.txnId);
     const feeOption = await this.selectFeeOption({
-      walletAddress: params.wallet?.address,
+      walletAddress: params.wallet.address,
       feeOptions: params.prepared.feeOptions,
       sponsored: params.prepared.sponsored,
       network: params.network,
@@ -3949,7 +4000,7 @@ export class WalletClientImpl implements WalletClient {
       request.feeOption = toGeneratedFeeOptionSelection(feeOption);
     }
 
-    if (params.wallet) this.requireCallWallet(params.wallet.id, WalletOperation.sendTransaction);
+    this.requireCallWallet(params.wallet.id, params.operation);
     const revision = this.sessionRevision;
     const executed = await executeWithResends({
       txnId: params.prepared.txnId,
@@ -3958,8 +4009,7 @@ export class WalletClientImpl implements WalletClient {
       delay: (ms) => this.delay(ms),
       // A resend must not run under a session that ended or replaced the one that sent first,
       // nor for a wallet that is no longer the active one.
-      mayResend: () =>
-        this.sessionRevision === revision && (!params.wallet || this.walletId === params.wallet.id),
+      mayResend: () => this.sessionRevision === revision && this.walletId === params.wallet.id,
       firstAttemptError: (error, sdkError) =>
         // WaaS rejected the session credential before running Execute.
         isCredentialEndedError(sdkError) && this.rejectedSessionCredentialRevision === revision
@@ -4004,8 +4054,8 @@ export class WalletClientImpl implements WalletClient {
   }
 
   private async selectFeeOption(params: {
-    /** Whose balances to show the selector; the active wallet when not given. */
-    walletAddress?: string;
+    /** Whose balances to show the selector. */
+    walletAddress: string | undefined;
     feeOptions: GeneratedFeeOption[];
     sponsored: boolean;
     network?: Network | SolanaNetwork | TronNetwork;
@@ -4041,17 +4091,15 @@ export class WalletClientImpl implements WalletClient {
   private async enrichFeeOptionsWithBalances(
     network: Network | SolanaNetwork | TronNetwork,
     feeOptions: FeeOption[],
-    callWalletAddress?: string
+    walletAddress: string | undefined
   ): Promise<FeeOptionWithBalance[]> {
-    if (typeof network === 'string') {
-      return isTronNetwork(network)
-        ? this.enrichTronFeeOptionsWithBalances(network, feeOptions)
-        : this.enrichSolanaFeeOptionsWithBalances(network, feeOptions);
-    }
-
-    const walletAddress = callWalletAddress ?? this.activeWalletAccount?.address;
     if (!walletAddress) {
       throw new Error('No active wallet session');
+    }
+    if (typeof network === 'string') {
+      return isTronNetwork(network)
+        ? this.enrichTronFeeOptionsWithBalances(network, feeOptions, walletAddress)
+        : this.enrichSolanaFeeOptionsWithBalances(network, feeOptions, walletAddress);
     }
 
     const contractAddresses = Array.from(
@@ -4100,11 +4148,12 @@ export class WalletClientImpl implements WalletClient {
 
   private enrichSolanaFeeOptionsWithBalances(
     network: SolanaNetwork,
-    feeOptions: FeeOption[]
+    feeOptions: FeeOption[],
+    walletAddress: string
   ): Promise<FeeOptionWithBalance[]> {
     return this.enrichGatewayFeeOptionsWithBalances(
       feeOptions,
-      async (walletAddress, tokenAddresses, omitNativeBalances) => {
+      async (tokenAddresses, omitNativeBalances) => {
         const result = await this.indexerClient.getSolanaBalances({
           networks: [network],
           walletAddress,
@@ -4121,11 +4170,12 @@ export class WalletClientImpl implements WalletClient {
 
   private enrichTronFeeOptionsWithBalances(
     network: TronNetwork,
-    feeOptions: FeeOption[]
+    feeOptions: FeeOption[],
+    walletAddress: string
   ): Promise<FeeOptionWithBalance[]> {
     return this.enrichGatewayFeeOptionsWithBalances(
       feeOptions,
-      async (walletAddress, tokenAddresses, omitNativeBalances) => {
+      async (tokenAddresses, omitNativeBalances) => {
         const result = await this.indexerClient.getTronBalances({
           networks: [network],
           walletAddress,
@@ -4147,7 +4197,6 @@ export class WalletClientImpl implements WalletClient {
   private async enrichGatewayFeeOptionsWithBalances(
     feeOptions: FeeOption[],
     fetchBalances: (
-      walletAddress: string,
       tokenAddresses: string[],
       omitNativeBalances: boolean
     ) => Promise<
@@ -4159,11 +4208,6 @@ export class WalletClientImpl implements WalletClient {
       }>
     >
   ): Promise<FeeOptionWithBalance[]> {
-    const walletAddress = this.activeWalletAccount?.address;
-    if (!walletAddress) {
-      throw new Error('No active wallet session');
-    }
-
     const tokenAddresses = Array.from(
       new Set(
         feeOptions
@@ -4173,7 +4217,6 @@ export class WalletClientImpl implements WalletClient {
       )
     );
     const balances = await fetchBalances(
-      walletAddress,
       tokenAddresses,
       !feeOptions.some((option) => this.isNativeToken(option))
     ).catch(() => undefined);
@@ -4977,6 +5020,11 @@ function createApiKeyFetch(publishableKey: () => string): Fetch {
 
     return globalThis.fetch(input, { ...init, headers });
   };
+}
+
+/** A copy of `value` as it would be sent, so later changes to the caller's objects have no effect. */
+function jsonCopy<T>(value: T): T {
+  return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
 }
 
 // Mirrors the wallet service: it builds the signature from the arg types and accepts a bare name.
