@@ -79,7 +79,7 @@ export class Transactions {
 
   sendTransaction(params: SendTransactionParams): Promise<SendTransactionResponse> {
     const operation = WalletOperation.sendTransaction;
-    return this.send(operation, WalletType.Ethereum, params, (options) => {
+    return this.send(operation, WalletType.Ethereum, params, () => {
       const network = Object.freeze({ ...params.network });
       const { onPrepared } = params;
       requireAddressChecksum(params.to, 'to');
@@ -93,8 +93,6 @@ export class Transactions {
         data,
         mode: toGeneratedTransactionMode(params.mode ?? TransactionMode.Relayer)
       };
-      // Invalid options fail before anything is prepared.
-      if (options.waitForStatus !== false) requirePollingOptions(options.statusPolling);
       return {
         network,
         onPrepared,
@@ -215,7 +213,7 @@ export class Transactions {
     operation: WalletOperation,
     type: WalletType,
     params: SendOptions,
-    read: (options: SendOptions) => Send
+    read: () => Send
   ): Promise<SendTransactionResponse> {
     return this.calls.run(operation, type, () => {
       const address = this.sessions.activeWallet?.address;
@@ -224,7 +222,9 @@ export class Transactions {
         waitForStatus: params.waitForStatus,
         statusPolling: params.statusPolling && Object.freeze({ ...params.statusPolling })
       };
-      const { network, onPrepared, prepare } = read(options);
+      const { network, onPrepared, prepare } = read();
+      // Invalid options fail before anything is prepared.
+      if (options.waitForStatus !== false) requirePollingOptions(options.statusPolling);
       return async ({ at, waas, walletId }) => {
         const prepared = await prepare(waas, walletId);
         const wallet = { id: walletId, address };
@@ -248,7 +248,6 @@ export class Transactions {
       onPrepared?: Send['onPrepared'];
     }
   ): Promise<SendTransactionResponse> {
-    if (params.waitForStatus !== false) requirePollingOptions(params.statusPolling);
     const { at } = params;
     const { txnId } = params.prepared;
     // Nothing is submitted yet: a callback that throws stops the transaction here.

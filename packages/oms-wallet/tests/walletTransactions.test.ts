@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseAbi } from 'viem';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
-import { TransactionMode, TransactionStatus } from '../src/types/waas';
-import { Networks, SolanaNetworks } from '../src/networks';
+import { TransactionMode, TransactionStatus, type WalletType } from '../src/types/waas';
+import { Networks, SolanaNetworks, TronNetworks } from '../src/networks';
 import { MemoryStorageManager } from '../src/storageManager';
 import { FeeOptionSelector } from '../src/types/transactionTypes';
 import { FakeWaas } from './fixtures/fakeWaas.js';
@@ -385,6 +385,71 @@ describe('WalletClient Ethereum transactions', () => {
       code: 'OMS_VALIDATION_ERROR'
     });
     expect(waas.requestsOf('Execute')).toHaveLength(0);
+  });
+
+  const badPolling = { network: Networks.polygon, statusPolling: { intervalMs: 0 } };
+  it.each<[string, string, string, (wallet: WalletClientImpl) => Promise<unknown>]>([
+    ['sendTransaction', ETH_ADDRESS, 'ethereum', (wallet) => send(wallet, badPolling)],
+    [
+      'callContract',
+      ETH_ADDRESS,
+      'ethereum',
+      (wallet) =>
+        wallet.callContract({
+          ...badPolling,
+          contractAddress: USDC,
+          method: 'totalSupply',
+          args: []
+        })
+    ],
+    [
+      'sendSolanaTransfer',
+      SOL_ADDRESS,
+      'solana',
+      (wallet) => sendSol(wallet, { statusPolling: badPolling.statusPolling })
+    ],
+    [
+      'sendTronTransaction',
+      'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL',
+      'tron',
+      (wallet) =>
+        wallet.sendTronTransaction({
+          network: TronNetworks.nile,
+          to: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+          value: 1n,
+          statusPolling: badPolling.statusPolling
+        })
+    ],
+    [
+      'callTronContract',
+      'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL',
+      'tron',
+      (wallet) =>
+        wallet.callTronContract({
+          network: TronNetworks.nile,
+          contractAddress: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf',
+          method: 'totalSupply',
+          args: [],
+          maxBurn: 1n,
+          statusPolling: badPolling.statusPolling
+        })
+    ]
+  ])('rejects invalid polling options before %s prepares', async (_, address, type, call) => {
+    const waas = new FakeWaas();
+    waas.install();
+    const wallet = await createWalletWithSession(address, type as WalletType);
+    for (const method of [
+      'PrepareEthereumTransaction',
+      'PrepareEthereumContractCall',
+      'PrepareSolanaTransfer',
+      'PrepareTronTransaction',
+      'PrepareTronContractCall'
+    ]) {
+      stubTransaction(waas, method);
+    }
+
+    await expect(call(wallet)).rejects.toMatchObject({ code: 'OMS_VALIDATION_ERROR' });
+    expect(waas.requests.filter((request) => request.method.startsWith('Prepare'))).toEqual([]);
   });
 
   it('stops polling once another sign-in replaces the session, keeping the txnId', async () => {
