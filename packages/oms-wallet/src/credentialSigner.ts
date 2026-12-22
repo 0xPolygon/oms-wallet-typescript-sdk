@@ -32,8 +32,9 @@ const defaultWebCryptoCredentialId = 'default-webcrypto-p256';
 export class WebCryptoP256CredentialSigner implements CredentialSigner {
   readonly signingAlgorithm = 'ecdsa-p256-sha256' as const;
 
-  /** The key in use, as last read from or written to the store. */
-  private record?: StoredWebCryptoCredential;
+  private keyPair?: CryptoKeyPair;
+  private credential?: string;
+  private nonce = 0n;
   private initialized?: Promise<void>;
 
   constructor(private readonly id = defaultWebCryptoCredentialId) {}
@@ -42,41 +43,42 @@ export class WebCryptoP256CredentialSigner implements CredentialSigner {
     await this.ensureInitialized();
     // Another tab may have removed or replaced the shared key since this signer loaded it. A
     // removed key resets this signer, and the next use loads or creates one.
-    const stored = await this.load();
-    if (stored) this.record = stored;
-    else if (stored === null) this.reset();
-    if (!this.record) throw new Error('WebCrypto credential signer was cleared');
-    return this.record.credentialId;
+    await this.syncWithStoredCredential();
+    if (!this.credential) throw new Error('WebCrypto credential signer was cleared');
+    return this.credential;
   }
 
   async nextNonce(): Promise<string> {
     await this.ensureInitialized();
 
-    const nonce = await withStore('readwrite', async (store) => {
-      const stored = await idbRequestToPromise<StoredWebCryptoCredential | undefined>(
+    const stored = await withStore('readwrite', async (store) => {
+      const record = await idbRequestToPromise<StoredWebCryptoCredential | undefined>(
         store.get(this.id)
       );
-      if (!isUsableStoredCredential(stored)) {
+      if (!isUsableStoredCredential(record)) {
         // Removed elsewhere (another tab signed out): the next use loads or creates a key again.
-        this.reset();
+        this.clearMemory();
+        this.initialized = undefined;
         throw new Error('WebCrypto credential signer was cleared');
       }
-      const record = withNextNonce(stored);
-      this.record = record;
-      await idbRequestToPromise(store.put(record));
-      return record.nonce;
-    });
-    if (nonce !== undefined) return nonce;
 
-    this.record = withNextNonce(this.record!);
-    return this.record.nonce;
+      this.useStoredCredential(record);
+      this.nonce = nextWalletNonce(this.nonce);
+      const nonce = this.nonce.toString();
+      await idbRequestToPromise(store.put({ ...record, nonce }));
+      return nonce;
+    });
+    if (stored !== undefined) return stored;
+
+    this.nonce = nextWalletNonce(this.nonce);
+    return this.nonce.toString();
   }
 
   async sign(preimage: string): Promise<string> {
     await this.ensureInitialized();
     const signature = await crypto.subtle.sign(
       { name: 'ECDSA', hash: 'SHA-256' },
-      this.record!.keyPair.privateKey,
+      this.keyPair!.privateKey,
       new TextEncoder().encode(preimage)
     );
     return `0x${bytesToHex(new Uint8Array(signature))}`;
@@ -85,11 +87,12 @@ export class WebCryptoP256CredentialSigner implements CredentialSigner {
   async hasCredential(): Promise<boolean> {
     // The stored key is shared with other tabs, so it decides; without IndexedDB only memory has one.
     const stored = await this.load();
-    return stored === undefined ? !!this.record : !!stored;
+    return stored === undefined ? !!this.keyPair : !!stored;
   }
 
   async clear(): Promise<void> {
-    this.reset();
+    this.clearMemory();
+    this.initialized = undefined;
     await withStore('readwrite', async (store) => {
       store.delete(this.id);
     });
@@ -105,36 +108,19 @@ export class WebCryptoP256CredentialSigner implements CredentialSigner {
 
     const stored = await this.load();
     if (stored) {
-      this.record = stored;
+      this.useStoredCredential(stored);
       return;
     }
 
-    const keyPair = (await crypto.subtle.generateKey(
-      { name: 'ECDSA', namedCurve: 'P-256' },
-      false,
-      ['sign', 'verify']
-    )) as CryptoKeyPair;
-    const publicKey = await crypto.subtle.exportKey('raw', keyPair.publicKey);
-    this.record = {
-      id: this.id,
-      signingAlgorithm: this.signingAlgorithm,
-      credentialId: `0x${bytesToHex(new Uint8Array(publicKey))}`,
-      keyPair,
-      nonce: '0'
-    };
+    this.keyPair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
+      'sign',
+      'verify'
+    ])) as CryptoKeyPair;
 
-    // Another tab may have stored a key meanwhile; it wins.
-    await withStore('readwrite', async (store) => {
-      const existing = await idbRequestToPromise<StoredWebCryptoCredential | undefined>(
-        store.get(this.id)
-      );
-      if (isUsableStoredCredential(existing)) {
-        this.record = existing;
-        return;
-      }
-      if (!this.record) throw new Error('WebCrypto credential signer is not initialized');
-      await idbRequestToPromise(store.put(this.record));
-    });
+    const publicKey = await crypto.subtle.exportKey('raw', this.keyPair.publicKey);
+    this.credential = `0x${bytesToHex(new Uint8Array(publicKey))}`;
+    this.nonce = 0n;
+    await this.persistNewCredentialOrLoadExisting();
   }
 
   /** The stored key, `null` when there is none, or `undefined` without IndexedDB. */
@@ -147,9 +133,55 @@ export class WebCryptoP256CredentialSigner implements CredentialSigner {
     });
   }
 
-  private reset(): void {
-    this.record = undefined;
-    this.initialized = undefined;
+  private async persistNewCredentialOrLoadExisting(): Promise<void> {
+    await withStore('readwrite', async (store) => {
+      const stored = await idbRequestToPromise<StoredWebCryptoCredential | undefined>(
+        store.get(this.id)
+      );
+      if (isUsableStoredCredential(stored)) {
+        this.useStoredCredential(stored);
+      } else {
+        await idbRequestToPromise(store.put(this.toRecord()));
+      }
+    });
+  }
+
+  /** Matches memory to the stored key: a removed key resets this signer, a replaced one is loaded. */
+  private async syncWithStoredCredential(): Promise<void> {
+    const stored = await this.load();
+    if (stored === undefined) return;
+    if (stored) {
+      this.useStoredCredential(stored);
+    } else {
+      this.clearMemory();
+      this.initialized = undefined;
+    }
+  }
+
+  private useStoredCredential(stored: StoredWebCryptoCredential): void {
+    this.keyPair = stored.keyPair;
+    this.credential = stored.credentialId;
+    this.nonce = parseNonce(stored.nonce);
+  }
+
+  private clearMemory(): void {
+    this.keyPair = undefined;
+    this.credential = undefined;
+    this.nonce = 0n;
+  }
+
+  private toRecord(): StoredWebCryptoCredential {
+    if (!this.keyPair || !this.credential) {
+      throw new Error('WebCrypto credential signer is not initialized');
+    }
+
+    return {
+      id: this.id,
+      signingAlgorithm: this.signingAlgorithm,
+      credentialId: this.credential,
+      keyPair: this.keyPair,
+      nonce: this.nonce.toString()
+    };
   }
 }
 
@@ -222,14 +254,12 @@ function isUsableStoredCredential(
   );
 }
 
-function withNextNonce(record: StoredWebCryptoCredential): StoredWebCryptoCredential {
-  let nonce = 0n;
+function parseNonce(value: string): bigint {
   try {
-    nonce = BigInt(record.nonce);
+    return BigInt(value);
   } catch {
-    // An unreadable stored nonce counts from zero; the next one is taken from the clock.
+    return 0n;
   }
-  return { ...record, nonce: nextWalletNonce(nonce).toString() };
 }
 
 /** Runs `run` in one transaction on the credential store; `undefined` without IndexedDB. */
