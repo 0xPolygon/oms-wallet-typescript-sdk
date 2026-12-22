@@ -159,27 +159,21 @@ export class OMSWalletProvider {
         'waitForStatus: false is not supported by the OMS Wallet wagmi connector because wagmi sendTransaction must return an EVM transaction hash.'
       );
     }
-    const transactionBase = {
+    const transfer = {
       network,
       // A wrong checksum must reach the SDK, which refuses it.
       to: isAddress(request.to) ? getAddress(request.to) : request.to,
       ...transactionOptions,
-      waitForStatus: true
+      waitForStatus: true,
+      value: request.value === undefined ? 0n : normalizeValue(request.value)
     } as const;
-    const value = request.value === undefined ? 0n : normalizeValue(request.value);
     let response: OMSWalletSendTransactionResponse;
     try {
+      // Two calls because `sendTransaction` is overloaded on whether there is `data`.
       response =
         request.data === undefined
-          ? await omsWallet.wallet.sendTransaction({
-              ...transactionBase,
-              value
-            })
-          : await omsWallet.wallet.sendTransaction({
-              ...transactionBase,
-              value,
-              data: request.data
-            });
+          ? await omsWallet.wallet.sendTransaction(transfer)
+          : await omsWallet.wallet.sendTransaction({ ...transfer, data: request.data });
     } catch (error) {
       throw transactionFailed(error);
     }

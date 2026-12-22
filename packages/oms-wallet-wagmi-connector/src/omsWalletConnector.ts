@@ -23,10 +23,11 @@ type OMSWalletConnectorStorageItemMap = Record<`${string}.manuallyDisconnected`,
 export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
   let chainId: number | undefined;
   let provider: OMSWalletProvider | undefined;
-  /** Stops following the session; set exactly while this connector is connected. */
-  let stopFollowingSession: (() => void) | undefined;
-  /** The account last reported to wagmi while connected. */
-  let connectedAddress: Address | undefined;
+  /**
+   * Set exactly while this connector is connected: stops following the session, and the account last
+   * reported to wagmi.
+   */
+  let following: { stop: () => void; account?: Address } | undefined;
   let manuallyDisconnected = false;
   let manuallyDisconnectedVersion = 0;
   const connectorId = parameters.id ?? 'omsWallet';
@@ -127,9 +128,8 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
       (await isManuallyDisconnected()) ? [] : sessionAccounts();
 
     const unfollowSession = (): void => {
-      stopFollowingSession?.();
-      stopFollowingSession = undefined;
-      connectedAddress = undefined;
+      following?.stop();
+      following = undefined;
     };
 
     /**
@@ -138,23 +138,25 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
      * disconnects, and another Ethereum wallet changes the account.
      */
     const followSession = (omsWallet: OMSWalletLike): void => {
-      stopFollowingSession ??= omsWallet.wallet.onSessionChange(({ activeWallet }) => {
-        if (activeWallet?.type === 'ethereum' && isAddress(activeWallet.address)) {
-          const address = getAddress(activeWallet.address);
-          if (address === connectedAddress) return;
-          connectedAddress = address;
-          provider?.emit('accountsChanged', [address]);
-          connector.onAccountsChanged([address]);
-          return;
-        }
-        unfollowSession();
-        provider?.emit('accountsChanged', []);
-        provider?.emit(
-          'disconnect',
-          new OMSWalletProviderRpcError(4900, 'The OMS Wallet session ended.')
-        );
-        connector.onDisconnect();
-      });
+      following ??= {
+        stop: omsWallet.wallet.onSessionChange(({ activeWallet }) => {
+          if (activeWallet?.type === 'ethereum' && isAddress(activeWallet.address)) {
+            const address = getAddress(activeWallet.address);
+            if (address === following?.account) return;
+            if (following) following.account = address;
+            provider?.emit('accountsChanged', [address]);
+            connector.onAccountsChanged([address]);
+            return;
+          }
+          unfollowSession();
+          provider?.emit('accountsChanged', []);
+          provider?.emit(
+            'disconnect',
+            new OMSWalletProviderRpcError(4900, 'The OMS Wallet session ended.')
+          );
+          connector.onDisconnect();
+        })
+      };
     };
 
     const connectWallet = async (
@@ -176,7 +178,7 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
             'No active OMS Wallet session. Sign in first with wallet.startEmailAuth or wallet.signInAsGuest, then connect through wagmi.'
           );
         }
-        connectedAddress = nextAccounts[0];
+        if (following) following.account = nextAccounts[0];
         provider?.emit('accountsChanged', nextAccounts);
         return nextAccounts;
       } catch (error) {
