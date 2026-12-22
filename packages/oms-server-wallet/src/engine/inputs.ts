@@ -312,17 +312,13 @@ export const isSun = (value: unknown, allowZero: boolean) =>
   BigInt(value) < 2n ** 63n &&
   (allowZero || value !== '0');
 
-export function requireTronMaxQuotedFee(value: unknown): string | undefined {
+export function requireTronSunLimit(
+  value: unknown,
+  name: 'maxQuotedFee' | 'maxBurn'
+): string | undefined {
   if (value === undefined) return undefined;
   if (!isSun(value, false))
-    throw new WalletError('INVALID_FEE', 'Set maxQuotedFee as a positive amount of sun.');
-  return value as string;
-}
-
-export function requireTronMaxBurn(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  if (!isSun(value, false))
-    throw new WalletError('INVALID_FEE', 'Set maxBurn as a positive amount of sun.');
+    throw new WalletError('INVALID_FEE', `Set ${name} as a positive amount of sun.`);
   return value as string;
 }
 
@@ -379,8 +375,8 @@ export function normalizeTronTransfer(input: unknown): {
   return {
     idempotencyKey,
     transfer: { network, to: to as string, asset: asset as string, amount: amount as string },
-    maxQuotedFee: requireTronMaxQuotedFee(record.maxQuotedFee),
-    maxBurn: requireTronMaxBurn(record.maxBurn)
+    maxQuotedFee: requireTronSunLimit(record.maxQuotedFee, 'maxQuotedFee'),
+    maxBurn: requireTronSunLimit(record.maxBurn, 'maxBurn')
   };
 }
 
@@ -416,8 +412,8 @@ export function normalizeTronCall(input: unknown): {
   if (!isTronAddress(record.to))
     throw new WalletError('INVALID_ADDRESS', 'Provide a Base58Check contract address (T…).');
   const to = record.to as string;
-  const maxQuotedFee = requireTronMaxQuotedFee(record.maxQuotedFee);
-  const maxBurn = requireTronMaxBurn(record.maxBurn);
+  const maxQuotedFee = requireTronSunLimit(record.maxQuotedFee, 'maxQuotedFee');
+  const maxBurn = requireTronSunLimit(record.maxBurn, 'maxBurn');
   const abiForm = record.method !== undefined || record.args !== undefined;
   if (abiForm === (record.data !== undefined) || (abiForm && record.value !== undefined))
     throw new WalletError(

@@ -886,6 +886,27 @@ export class EngineCore {
     return isInternalEvmOperation(op) ? 'internal' : 'evm';
   }
 
+  /**
+   * The committed entries of a chunk. Slicing to `total` lets a crash after writing a chunk and
+   * before bumping the meta self-heal.
+   */
+  private async readIndexChunk(
+    bucket: OperationIndexBucket,
+    chunkIdx: number,
+    total: number
+  ): Promise<string[]> {
+    const chunk = parseOperationIndexChunk(
+      await this.config.store.read(this.indexChunkKey(bucket, chunkIdx))
+    );
+    const expectedLen = Math.min(
+      OPERATION_INDEX_CHUNK_SIZE,
+      total - chunkIdx * OPERATION_INDEX_CHUNK_SIZE
+    );
+    if (chunk.length < expectedLen)
+      throw new WalletError('STORAGE_INTEGRITY', 'Stored operation index chunk is truncated.', 500);
+    return chunk.slice(0, expectedLen);
+  }
+
   /** Append `id` to the bucket's history index and return its position (its existing one if it is already in the last chunk). */
   private async appendToIndex(bucket: OperationIndexBucket, id: string): Promise<number> {
     const metaKey = this.indexMetaKey(bucket);
@@ -893,16 +914,7 @@ export class EngineCore {
     if (meta.chunks > 0) {
       const lastIdx = meta.chunks - 1;
       const tailKey = this.indexChunkKey(bucket, lastIdx);
-      const tail = parseOperationIndexChunk(await this.config.store.read(tailKey));
-      const committedLen = meta.total - lastIdx * OPERATION_INDEX_CHUNK_SIZE;
-      if (tail.length < committedLen)
-        throw new WalletError(
-          'STORAGE_INTEGRITY',
-          'Stored operation index chunk is truncated.',
-          500
-        );
-      // Slice to meta.total so a crash after writing a chunk and before bumping meta self-heals.
-      const committedTail = tail.slice(0, committedLen);
+      const committedTail = await this.readIndexChunk(bucket, lastIdx, meta.total);
       const existing = committedTail.indexOf(id);
       if (existing !== -1) return lastIdx * OPERATION_INDEX_CHUNK_SIZE + existing;
       if (committedTail.length < OPERATION_INDEX_CHUNK_SIZE) {
@@ -968,20 +980,7 @@ export class EngineCore {
     for (const bucket of OPERATION_INDEX_BUCKETS) {
       const meta = parseOperationIndexMeta(await this.config.store.read(this.indexMetaKey(bucket)));
       for (let chunkIdx = 0; chunkIdx < meta.chunks; chunkIdx++) {
-        const rawChunk = parseOperationIndexChunk(
-          await this.config.store.read(this.indexChunkKey(bucket, chunkIdx))
-        );
-        const expectedLen = Math.min(
-          OPERATION_INDEX_CHUNK_SIZE,
-          meta.total - chunkIdx * OPERATION_INDEX_CHUNK_SIZE
-        );
-        if (rawChunk.length < expectedLen)
-          throw new WalletError(
-            'STORAGE_INTEGRITY',
-            'Stored operation index chunk is truncated.',
-            500
-          );
-        for (const id of rawChunk.slice(0, expectedLen)) {
+        for (const id of await this.readIndexChunk(bucket, chunkIdx, meta.total)) {
           if (seen.has(id)) continue;
           seen.add(id);
           const op = await this.readOperation(id);
@@ -1018,20 +1017,7 @@ export class EngineCore {
     while (pos < meta.total) {
       const chunkIdx = Math.floor(pos / OPERATION_INDEX_CHUNK_SIZE);
       if (chunkIdx !== loadedChunkIdx) {
-        const rawChunk = parseOperationIndexChunk(
-          await this.config.store.read(this.indexChunkKey(bucket, chunkIdx))
-        );
-        const expectedLen = Math.min(
-          OPERATION_INDEX_CHUNK_SIZE,
-          meta.total - chunkIdx * OPERATION_INDEX_CHUNK_SIZE
-        );
-        if (rawChunk.length < expectedLen)
-          throw new WalletError(
-            'STORAGE_INTEGRITY',
-            'Stored operation index chunk is truncated.',
-            500
-          );
-        loadedChunk = rawChunk.slice(0, expectedLen);
+        loadedChunk = await this.readIndexChunk(bucket, chunkIdx, meta.total);
         loadedChunkIdx = chunkIdx;
       }
       const record = await this.readOperation(loadedChunk[pos % OPERATION_INDEX_CHUNK_SIZE]);

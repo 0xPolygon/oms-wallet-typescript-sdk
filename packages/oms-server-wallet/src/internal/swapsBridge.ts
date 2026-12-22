@@ -1,5 +1,4 @@
 import type { RecoveryTransaction } from '../authorization.js';
-import type { Quote } from '../protocol.js';
 import type { StoredEvmOperation } from '../state.js';
 
 import { WalletError } from '../errors.js';
@@ -121,5 +120,3 @@ export function resolveSwapsBinder<TScope extends SwapsConfigScope, TFacet>(
     );
   return binder as SwapsBinder<TScope, TFacet>;
 }
-
-export type { Quote };

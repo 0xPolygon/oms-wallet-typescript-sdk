@@ -35,16 +35,6 @@ export const contractsSchema = z
     trailsUtilsAddress: addressSchema
   })
   .passthrough();
-export const tokenSchema = z
-  .object({
-    chainId: chainSchema,
-    address: addressSchema,
-    name: z.string(),
-    symbol: z.string(),
-    decimals: z.number().int().min(0).max(255),
-    feeOnTransfer: z.boolean().optional()
-  })
-  .passthrough();
 export const chainInfoSchema = z
   .object({
     id: chainSchema,
@@ -133,7 +123,6 @@ export const recoverySchema = z
   })
   .passthrough();
 export type TrailsIntent = z.infer<typeof intentSchema>;
-export type TrailsToken = z.infer<typeof tokenSchema>;
 export type TrailsContracts = z.infer<typeof contractsSchema>;
 export type PreparedRecovery = z.infer<typeof recoverySchema>;
 

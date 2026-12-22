@@ -111,6 +111,36 @@ const indexerUnavailable = (cause: unknown) =>
     cause
   });
 
+async function readIndexerBody<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
+  let body: string;
+  try {
+    body = await boundedText(response);
+  } catch (error) {
+    if (
+      error instanceof WalletError &&
+      (error.code === 'RESPONSE_TOO_LARGE' || error.code === 'INVALID_RESPONSE')
+    )
+      throw error;
+    throw indexerUnavailable(error);
+  }
+  if (!response.ok)
+    throw new WalletError(
+      'INDEXER_UNAVAILABLE',
+      `Balance service returned HTTP ${response.status}.`,
+      502
+    );
+  let json: unknown;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    throw new WalletError('INVALID_RESPONSE', 'Balance service returned invalid JSON.', 502);
+  }
+  const parsed = schema.safeParse(json);
+  if (!parsed.success)
+    throw new WalletError('INVALID_RESPONSE', 'Balance service returned an invalid response.', 502);
+  return parsed.data;
+}
+
 /**
  * Balances come from the indexer and are not attested by the wallet enclave: use them for display
  * and preflight checks only, never as proof of funds.
@@ -203,38 +233,10 @@ export class IndexerClient {
         omitMetadata: false
       })
     );
-    let body: string;
-    try {
-      body = await boundedText(response);
-    } catch (error) {
-      if (
-        error instanceof WalletError &&
-        (error.code === 'RESPONSE_TOO_LARGE' || error.code === 'INVALID_RESPONSE')
-      )
-        throw error;
-      throw indexerUnavailable(error);
-    }
-    if (!response.ok)
-      throw new WalletError(
-        'INDEXER_UNAVAILABLE',
-        `Balance service returned HTTP ${response.status}.`,
-        502
-      );
-    let parsed;
-    try {
-      parsed = gatewaySchema.safeParse(JSON.parse(body));
-    } catch {
-      throw new WalletError('INVALID_RESPONSE', 'Balance service returned invalid JSON.', 502);
-    }
-    if (!parsed.success)
-      throw new WalletError(
-        'INVALID_RESPONSE',
-        'Balance service returned an invalid response.',
-        502
-      );
+    const data = await readIndexerBody(response, gatewaySchema);
     const invalid = (message: string) => new WalletError('INVALID_RESPONSE', message, 502);
     const items: ChainBalance[] = [];
-    for (const row of parsed.data.balances) {
+    for (const row of data.balances) {
       if (!requested.includes(row.network) || row.accountAddress !== address)
         throw invalid('Indexer returned balances for a different wallet or network.');
       if (row.assetType === 'native') {
@@ -271,7 +273,7 @@ export class IndexerClient {
       });
     }
     // Only the gateway's own errors: a missing row is not evidence of a failure.
-    const errors = parsed.data.errors
+    const errors = data.errors
       .filter((error) => requested.includes(error.network))
       .map((error) => ({ network: error.network, message: error.reason }));
     return { items, errors, fetchedAt: new Date().toISOString() };
@@ -304,37 +306,7 @@ export class IndexerClient {
         page: { page, pageSize: 40 }
       })
     );
-    let body: string;
-    try {
-      body = await boundedText(response);
-    } catch (error) {
-      if (
-        error instanceof WalletError &&
-        (error.code === 'RESPONSE_TOO_LARGE' || error.code === 'INVALID_RESPONSE')
-      )
-        throw error;
-      throw indexerUnavailable(error);
-    }
-    if (!response.ok)
-      throw new WalletError(
-        'INDEXER_UNAVAILABLE',
-        `Balance service returned HTTP ${response.status}.`,
-        502
-      );
-    let json: unknown;
-    try {
-      json = JSON.parse(body);
-    } catch {
-      throw new WalletError('INVALID_RESPONSE', 'Balance service returned invalid JSON.', 502);
-    }
-    const parsed = responseSchema.safeParse(json);
-    if (!parsed.success)
-      throw new WalletError(
-        'INVALID_RESPONSE',
-        'Balance service returned an invalid response.',
-        502
-      );
-    const result = parsed.data;
+    const result = await readIndexerBody(response, responseSchema);
     const items: EvmBalance[] = [];
     const errors: { chainId: number; message: string }[] = [];
     for (const [native, groups] of [

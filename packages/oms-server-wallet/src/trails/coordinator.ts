@@ -1574,14 +1574,13 @@ export class TrailsCoordinator {
       recovery.signed!.signature!,
       record.owner
     );
-    const permit = validateRecoveryTransaction(
+    validateRecoveryTransaction(
       recovery.built,
       recovery.prepared,
       record.quote.intent,
       record.owner,
       recovery.assets
     );
-    void permit;
     record.action = 'submit-recovery';
   }
 
