@@ -110,12 +110,9 @@ describe('typed-data signing is opt-in', () => {
     expect(Object.isFrozen(request)).toBe(true);
     expect(Object.isFrozen(request.typedData.message)).toBe(true);
     // WaaS signs exactly what the policy saw.
-    expect(signTypedDataCalls(h.remote)[0].body.typedData).toMatchObject({
-      message: { value: '1000' }
-    });
-    expect(
-      (signTypedDataCalls(h.remote)[0].body.typedData as { message: object }).message
-    ).not.toHaveProperty('amount');
+    const sent = JSON.parse(signTypedDataCalls(h.remote)[0].body.typedData as string);
+    expect(sent).toMatchObject({ message: { value: '1000' } });
+    expect(sent.message).not.toHaveProperty('amount');
   });
 
   it.each([['a truthy non-boolean', 1]])(
@@ -166,6 +163,10 @@ describe('typed-data signing is opt-in', () => {
       walletAddress: TRON_ADDRESS
     });
     expect(seen[0].typedData.message).toEqual({ spender: tronToHex(TRON_RECIPIENT) });
+    const sent = h.remote.calls
+      .filter((call) => call.method.includes('TypedData'))
+      .map((call) => call.body.typedData);
+    expect(sent).toEqual([expect.any(String), sent[0]]);
     await expect(
       h.client.tron.signTypedData({
         idempotencyKey: 'policy-tron-2',
