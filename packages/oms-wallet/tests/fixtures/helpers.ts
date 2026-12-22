@@ -134,6 +134,7 @@ export function createWalletWithSession(
     projectId: 'project-id',
     environment: testEnvironment(),
     storage: options.storage ?? new MemoryStorageManager(),
+    redirectAuthStorage: new MemoryStorageManager(),
     credentialSigner: options.signer ?? new MockSigner(),
     trustedPcr0s: null
   });

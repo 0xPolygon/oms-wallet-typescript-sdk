@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { WalletClientImpl } from '../src/clients/walletClient';
 import { Networks, SolanaNetworks, TronNetworks } from '../src/networks';
+import { OmsRelayOidcProviders } from '../src/oidc';
 import { TransactionMode } from '../src/types/waas';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import { createWalletWithSession, jsonResponse } from './fixtures/helpers.js';
@@ -278,6 +279,34 @@ describe('the wallet and arguments of a wallet call', () => {
 
     await expect(pending).rejects.toMatchObject({
       operation: c.operation,
+      message: 'Active wallet session changed'
+    });
+    expect(waas.requests).toHaveLength(0);
+  });
+
+  it.each<[string, (wallet: WalletClientImpl) => Promise<unknown>]>([
+    ['wallet.startEmailLink', (wallet) => wallet.startEmailLink({ email: 'user@example.com' })],
+    [
+      'wallet.linkOidcIdToken',
+      (wallet) =>
+        wallet.linkOidcIdToken({ idToken: 'a.b.c', issuer: 'https://issuer', audience: 'app' })
+    ],
+    [
+      'wallet.startOidcRedirectLink',
+      (wallet) =>
+        wallet.startOidcRedirectLink({
+          provider: OmsRelayOidcProviders.google,
+          omsRelayReturnUri: 'https://app.example/callback'
+        })
+    ]
+  ])('%s does not link to a wallet switched to while it waited', async (operation, link) => {
+    const { waas, wallet, switchWallet } = setup('ethereum');
+
+    const pending = link(wallet);
+    switchWallet();
+
+    await expect(pending).rejects.toMatchObject({
+      operation,
       message: 'Active wallet session changed'
     });
     expect(waas.requests).toHaveLength(0);

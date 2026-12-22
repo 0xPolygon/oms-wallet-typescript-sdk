@@ -1562,9 +1562,10 @@ export class WalletClientImpl implements WalletClient {
    */
   async startEmailLink(params: StartEmailLinkParams): Promise<void> {
     return this.runOperation(WalletOperation.startEmailLink, async () => {
+      const walletId = this.walletId;
       await this.requireActiveSession(WalletOperation.startEmailLink);
       this.activeEmailLinkAttempt = undefined;
-      const walletIds = await this.linkWalletIds(WalletOperation.startEmailLink);
+      const walletIds = await this.linkWalletIds(walletId, WalletOperation.startEmailLink);
       const revision = this.sessionRevision;
       const response = await this.authClient.commitVerifier({
         identityType: IdentityType.Email,
@@ -1625,8 +1626,9 @@ export class WalletClientImpl implements WalletClient {
   /** Links the identity of an app-provided OIDC ID token to the active wallet. */
   async linkOidcIdToken(params: LinkOidcIdTokenParams): Promise<void> {
     return this.runOperation(WalletOperation.linkOidcIdToken, async () => {
+      const walletId = this.walletId;
       await this.requireActiveSession(WalletOperation.linkOidcIdToken);
-      const walletIds = await this.linkWalletIds(WalletOperation.linkOidcIdToken);
+      const walletIds = await this.linkWalletIds(walletId, WalletOperation.linkOidcIdToken);
       const revision = this.sessionRevision;
       const commitment = await this.authClient.commitVerifier({
         identityType: IdentityType.OIDC,
@@ -1662,9 +1664,13 @@ export class WalletClientImpl implements WalletClient {
     params: StartOidcRedirectLinkParams
   ): Promise<StartOidcRedirectAuthResult> {
     return this.runOperation(WalletOperation.startOidcRedirectLink, async () => {
+      const walletId = this.walletId;
       const redirect = this.resolveOidcRedirect(params, 'startOidcRedirectLink');
       await this.requireActiveSession(WalletOperation.startOidcRedirectLink);
-      const linkWalletIds = await this.linkWalletIds(WalletOperation.startOidcRedirectLink);
+      const linkWalletIds = await this.linkWalletIds(
+        walletId,
+        WalletOperation.startOidcRedirectLink
+      );
       return this.beginOidcRedirect(redirect, WalletOperation.startOidcRedirectLink, {
         walletType: this.activeWalletAccount!.type,
         loginHint: params.loginHint,
@@ -2747,16 +2753,17 @@ export class WalletClientImpl implements WalletClient {
   }
 
   /**
-   * The wallets a link adds the account to: the active wallet, or for a guest every guest wallet,
-   * after signing in again so the link passes the step-up check.
+   * The wallets a link adds the account to: `walletId`, the wallet the link was called for, or for a
+   * guest every guest wallet, after signing in again so the link passes the step-up check.
    */
-  private async linkWalletIds(operation: WalletOperation): Promise<string[]> {
-    if (this.sessionAuth?.type !== 'guest') return [this.walletId];
+  private async linkWalletIds(walletId: string, operation: WalletOperation): Promise<string[]> {
+    this.requireCallWallet(walletId, operation);
+    if (this.sessionAuth?.type !== 'guest') return [walletId];
     const revision = this.sessionRevision;
     return this.withGuestKey(async () => {
       this.requireCurrentSessionRevision(revision, operation);
       if (this.unsettledGuestUpgrade) await this.settleGuestUpgrade(operation);
-      if (this.sessionAuth?.type !== 'guest') return [this.walletId];
+      if (this.sessionAuth?.type !== 'guest') return [this.requireCallWallet(walletId, operation)];
       return this.refreshGuestSession(operation, true);
     });
   }
