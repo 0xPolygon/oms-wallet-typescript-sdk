@@ -51,7 +51,6 @@ export function createDepositGuard(policy: DepositPolicy): {
   authorize(call: WalletCall): PrivacyTransactionStep;
   record(step: PrivacyTransactionStep): void;
 } {
-  const sent = new Set<PrivacyTransactionStep>();
   let last = -1;
   const native = isAddressEqual(policy.token, zeroAddress);
 
@@ -94,12 +93,11 @@ export function createDepositGuard(policy: DepositPolicy): {
   return {
     authorize(call) {
       const step = classify(call);
-      if (sent.has(step)) throw new PolicyViolation(`The ${step} step was already sent.`);
+      if (ORDER[step] === last) throw new PolicyViolation(`The ${step} step was already sent.`);
       if (ORDER[step] < last) throw new PolicyViolation(`The ${step} step is out of order.`);
       return step;
     },
     record(step) {
-      sent.add(step);
       last = Math.max(last, ORDER[step]);
     }
   };

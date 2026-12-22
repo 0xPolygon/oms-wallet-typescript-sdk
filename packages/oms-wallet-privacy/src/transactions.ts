@@ -23,6 +23,7 @@ import type {
 
 import { OMSWalletPrivacyError } from './errors.js';
 import { PolicyViolation } from './guard.js';
+import { isActive } from './session.js';
 
 type DepositGuard = ReturnType<typeof createDepositGuard>;
 
@@ -66,21 +67,6 @@ export class DepositRun {
       // Ignored by design.
     }
   }
-
-  /**
-   * Reports a `prepared` step and waits for the callback, so an app can store the transaction ID
-   * before anything is submitted. A rejection stops the transaction before it executes.
-   */
-  private async emitPrepared(event: PrivacyProgressEvent): Promise<void> {
-    try {
-      await this.params.options.onProgress?.(event);
-    } catch (error) {
-      this.progressFailed = true;
-      throw error;
-    }
-  }
-
-  private progressFailed = false;
 
   error(
     params: Omit<ConstructorParameters<typeof OMSWalletPrivacyError>[0], 'operation' | 'txnIds'>
@@ -180,6 +166,7 @@ export class DepositRun {
     );
 
     let response: SendTransactionResponse;
+    let progressFailed = false;
     try {
       this.params.requireCurrent();
     } catch {
@@ -197,10 +184,17 @@ export class DepositRun {
         value: call.value,
         selectFeeOption,
         waitForStatus: true,
+        // Waits for the callback, so an app can store the transaction ID before anything is
+        // submitted. A rejection stops the transaction before it executes.
         onPrepared: async (id) => {
           txnId = id;
           this.txnIds.push(id);
-          await this.emitPrepared({ step, state: 'prepared', txnId: id });
+          try {
+            await this.params.options.onProgress?.({ step, state: 'prepared', txnId: id });
+          } catch (error) {
+            progressFailed = true;
+            throw error;
+          }
         }
       });
     } catch (error) {
@@ -208,7 +202,7 @@ export class DepositRun {
         throw this.error({ code: feeFailure.code, stage: step, message: feeFailure.message });
       }
       if (txnId === undefined) {
-        const changed = !isAddressEqual(this.activeAddress() ?? zeroAddress, wallet);
+        const changed = !isActive(this.oms, wallet);
         throw this.error({
           code: changed ? 'OMS_PRIVACY_WALLET_CHANGED' : 'OMS_PRIVACY_WALLET_ERROR',
           stage: step,
@@ -218,7 +212,7 @@ export class DepositRun {
           cause: error
         });
       }
-      if (this.progressFailed) {
+      if (progressFailed) {
         throw this.error({
           code: 'OMS_PRIVACY_TRANSACTION_FAILED',
           stage: step,
@@ -255,11 +249,6 @@ export class DepositRun {
       ...(networkFee ? { networkFee } : {})
     });
     return txnHash as Hex;
-  }
-
-  private activeAddress(): Address | undefined {
-    const active = this.oms.wallet.activeWallet;
-    return active?.type === 'ethereum' && isAddress(active.address) ? active.address : undefined;
   }
 
   /**

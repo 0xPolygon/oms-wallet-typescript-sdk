@@ -65,32 +65,32 @@ export function timeLimited<T>(promise: Promise<T>): Promise<T> {
 const fingerprintKey = (address: Address) =>
   `oms-wallet-privacy/key-fingerprint/v3/${address.toLowerCase()}`;
 
-interface Entry {
+/** The open backend of one wallet address. */
+interface Live {
   readonly address: Address;
-  /** Set up by the entry's first operation, in the queue, so it never overlaps an earlier one. */
+  /** Set up by the first operation, in the queue, so it never overlaps an earlier one. */
   backend: Promise<PrivacyBackend> | undefined;
-  /** The last of this entry's operations, settled; the backend is destroyed after it. */
-  tail: Promise<unknown>;
-  pending: number;
   idleTimer: ReturnType<typeof setTimeout> | undefined;
-  closed: boolean;
-  /** Set when the active wallet changed; a failed setup closes an entry without it. */
+  /** Set when the active wallet changed; a failed setup closes the backend without it. */
   walletChanged: boolean;
   unsubscribe: () => void;
 }
 
-/**
- * Per-wallet privacy backends, keyed by wallet client: `OMSWallet` instances on one stored session
- * share a wallet client, and so share one backend and one queue of operations.
- */
-const entries = new WeakMap<WalletClient, Entry>();
+interface PerWallet {
+  /**
+   * The last queued operation, settled. Operations run one at a time, so one started for a wallet
+   * before it was switched away and back cannot overlap one started after.
+   */
+  queue: Promise<unknown>;
+  /** Replaced or cleared to close it. */
+  live: Live | undefined;
+}
 
 /**
- * The last queued operation per wallet client, settled. Operations run one at a time across
- * entries, so one started for a wallet before it was switched away and back cannot overlap one
- * started after.
+ * Keyed by wallet client: `OMSWallet` instances on one stored session share a wallet client, and so
+ * share one backend and one queue of operations.
  */
-const queues = new WeakMap<WalletClient, Promise<unknown>>();
+const wallets = new WeakMap<WalletClient, PerWallet>();
 
 /**
  * Runs privacy operations for the active wallet. Backends are created on first use and torn down
@@ -146,53 +146,55 @@ export class PrivacySessions {
     options: { read?: boolean } = {}
   ): Promise<T> {
     const address = this.activeAddress(operation);
-    const wallet = this.oms.wallet;
-    const entry = this.entryFor(address);
-    entry.pending += 1;
-    if (entry.idleTimer !== undefined) clearTimeout(entry.idleTimer);
-    entry.idleTimer = undefined;
+    const state = this.perWallet();
+    const live = this.liveFor(state, address);
+    clearTimeout(live.idleTimer);
 
     const requireCurrent: RequireCurrent = (txnIds) => {
-      if (entry.walletChanged) throw walletChanged(operation, txnIds);
+      if (live.walletChanged) throw walletChanged(operation, txnIds);
       requireActive(this.oms, address, operation, txnIds);
     };
-    const result = (queues.get(wallet) ?? Promise.resolve()).then(async () => {
+    const result = state.queue.then(async () => {
       requireCurrent();
       // After a failed setup this throws that failure, for every operation queued behind it.
-      const backend = await this.awaitBackend(entry, operation);
-      const value = await action(withReadTimeLimit(backend), address, requireCurrent);
+      const backend = await this.awaitBackend(state, live, operation);
+      const value = await action(backend, address, requireCurrent);
       // A read returns nothing for a wallet that is no longer the one it started for.
       if (options.read) requireCurrent();
       return value;
     });
     const settled = result.catch(() => undefined);
-    queues.set(wallet, settled);
-    entry.tail = settled;
+    state.queue = settled;
     try {
       return await result;
     } finally {
-      entry.pending -= 1;
-      if (entry.pending === 0 && !entry.closed) this.scheduleIdle(entry);
+      // Idle only once nothing is queued behind this operation.
+      if (state.queue === settled && state.live === live) this.scheduleIdle(state, live);
     }
   }
 
-  private entryFor(address: Address): Entry {
+  private perWallet(): PerWallet {
     const wallet = this.oms.wallet;
-    const existing = entries.get(wallet);
-    if (existing && !existing.closed && existing.address === address) return existing;
-    if (existing) this.close(existing);
+    let state = wallets.get(wallet);
+    if (!state) {
+      state = { queue: Promise.resolve(), live: undefined };
+      wallets.set(wallet, state);
+    }
+    return state;
+  }
 
-    const entry: Entry = {
+  private liveFor(state: PerWallet, address: Address): Live {
+    if (state.live?.address === address) return state.live;
+    if (state.live) this.close(state, state.live);
+
+    const live: Live = {
       address,
       backend: undefined,
-      tail: Promise.resolve(),
-      pending: 0,
       idleTimer: undefined,
-      closed: false,
       walletChanged: false,
       unsubscribe: () => {}
     };
-    entry.unsubscribe = wallet.onSessionChange((event) => {
+    live.unsubscribe = this.oms.wallet.onSessionChange((event) => {
       if (event.reason === 'expiryUpdated') return;
       if (
         event.activeWallet?.address.toLowerCase() === address.toLowerCase() &&
@@ -200,11 +202,11 @@ export class PrivacySessions {
       ) {
         return;
       }
-      entry.walletChanged = true;
-      this.close(entry);
+      live.walletChanged = true;
+      this.close(state, live);
     });
-    entries.set(wallet, entry);
-    return entry;
+    state.live = live;
+    return live;
   }
 
   private async setup(address: Address): Promise<PrivacyBackend> {
@@ -279,22 +281,25 @@ export class PrivacySessions {
     return extracted;
   }
 
-  private async awaitBackend(entry: Entry, operation: string): Promise<PrivacyBackend> {
-    if (!entry.backend) {
-      const wallet = this.oms.wallet;
-      const setup = this.setup(entry.address);
-      entry.backend = timeLimited(setup);
+  private async awaitBackend(
+    state: PerWallet,
+    live: Live,
+    operation: string
+  ): Promise<PrivacyBackend> {
+    if (!live.backend) {
+      const setup = this.setup(live.address);
+      live.backend = timeLimited(setup);
       // A failed or timed-out setup is reported by the operation that awaits it; the next call
       // starts over. A backend that arrives after the time limit is destroyed, never used.
-      entry.backend.catch((error: unknown) => {
-        if (entries.get(wallet) === entry) this.close(entry);
+      live.backend.catch((error: unknown) => {
+        this.close(state, live);
         if (error instanceof ServiceTimeoutError) {
           setup.then((late) => late.destroy()).catch(() => {});
         }
       });
     }
     try {
-      return await entry.backend;
+      return await live.backend;
     } catch (error) {
       if (error instanceof OMSWalletPrivacyError) throw error;
       throw new OMSWalletPrivacyError({
@@ -311,21 +316,20 @@ export class PrivacySessions {
     }
   }
 
-  private scheduleIdle(entry: Entry): void {
-    entry.idleTimer = setTimeout(() => this.close(entry), IDLE_TIMEOUT_MS);
+  private scheduleIdle(state: PerWallet, live: Live): void {
+    live.idleTimer = setTimeout(() => this.close(state, live), IDLE_TIMEOUT_MS);
     // Lets a Node process exit while the backend is idle.
-    (entry.idleTimer as { unref?: () => void }).unref?.();
+    (live.idleTimer as { unref?: () => void }).unref?.();
   }
 
-  /** Stops new operations on `entry` and destroys its backend once running ones finish. */
-  private close(entry: Entry): void {
-    if (entry.closed) return;
-    entry.closed = true;
-    if (entry.idleTimer !== undefined) clearTimeout(entry.idleTimer);
-    entry.unsubscribe();
-    if (entries.get(this.oms.wallet) === entry) entries.delete(this.oms.wallet);
-    void entry.tail
-      .then(() => entry.backend)
+  /** Stops new operations on `live` and destroys its backend once queued ones finish. */
+  private close(state: PerWallet, live: Live): void {
+    if (state.live !== live) return;
+    state.live = undefined;
+    clearTimeout(live.idleTimer);
+    live.unsubscribe();
+    void state.queue
+      .then(() => live.backend)
       .then((backend) => backend?.destroy())
       .catch(() => {});
   }
@@ -333,26 +337,6 @@ export class PrivacySessions {
 
 /** Throws `OMS_PRIVACY_WALLET_CHANGED`, with `txnIds` if given, unless the operation's wallet is still current. */
 export type RequireCurrent = (txnIds?: ReadonlyArray<string>) => void;
-
-/** `backend` with every read limited to `SERVICE_TIMEOUT_MS`. */
-function withReadTimeLimit(backend: PrivacyBackend): PrivacyBackend {
-  return {
-    get address() {
-      return backend.address;
-    },
-    get keyFingerprint() {
-      return backend.keyFingerprint;
-    },
-    checkContracts: (chainId, contracts) => backend.checkContracts(chainId, contracts),
-    readAllowance: (chainId, token, owner, spender) =>
-      timeLimited(backend.readAllowance(chainId, token, owner, spender)),
-    quoteFee: (params) => timeLimited(backend.quoteFee(params)),
-    privateSend: (params, send) => backend.privateSend(params, send),
-    recover: (params) => backend.recover(params),
-    recoverableBalances: (chainIds) => timeLimited(backend.recoverableBalances(chainIds)),
-    destroy: () => backend.destroy()
-  };
-}
 
 export function walletChanged(
   operation: string,
@@ -366,6 +350,11 @@ export function walletChanged(
   });
 }
 
+export function isActive(oms: OMSWallet, address: Address): boolean {
+  const active = oms.wallet.activeWallet;
+  return active?.type === 'ethereum' && active.address.toLowerCase() === address.toLowerCase();
+}
+
 /**
  * Throws `OMS_PRIVACY_WALLET_CHANGED` unless `address` is the active wallet. Call it in the same
  * synchronous step as the wallet call it guards: the wallet binds each call to the wallet active
@@ -377,8 +366,5 @@ export function requireActive(
   operation: string,
   txnIds?: ReadonlyArray<string>
 ): void {
-  const active = oms.wallet.activeWallet;
-  if (active?.type !== 'ethereum' || active.address.toLowerCase() !== address.toLowerCase()) {
-    throw walletChanged(operation, txnIds);
-  }
+  if (!isActive(oms, address)) throw walletChanged(operation, txnIds);
 }

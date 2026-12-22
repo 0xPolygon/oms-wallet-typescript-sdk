@@ -9,7 +9,7 @@ import { createDefaultStorage } from '@polygonlabs/oms-wallet';
 import type { PrivacyBackend, PrivacyProvider } from './backend.js';
 import type { OMSWalletPrivacyStage } from './errors.js';
 import type { PrivacyContracts } from './networks.js';
-import type { PrivacyQuote, PrivacyQuoteKind } from './quote.js';
+import type { PrivacyQuote } from './quote.js';
 import type {
   DeliveryPollingOptions,
   DeliveryStatus,
@@ -80,7 +80,7 @@ function createPrivacyActions(
       return sessions.run(
         operation,
         async (backend) => {
-          const recoverable = await backendCall(operation, 'quote', [], () =>
+          const recoverable = await backendRead(operation, 'quote', [], () =>
             backend.recoverableBalances(networks.map((network) => network.id))
           );
           const byKey = new Map<string, { network: Network; token: Address; amount: bigint }>();
@@ -113,7 +113,7 @@ function createPrivacyActions(
       return sessions.run(
         operation,
         async (backend, wallet) => {
-          const { fee, data } = await backendCall(operation, 'quote', [], () =>
+          const { fee, data } = await backendRead(operation, 'quote', [], () =>
             backend.quoteFee({ chainId: network.id, token, amount })
           );
           return createQuote(
@@ -129,7 +129,7 @@ function createPrivacyActions(
       const operation = 'privacy.privateSend';
       if (options.waitForDelivery) validatePolling(options.deliveryPolling, operation);
       const sent = await sessions.run(operation, async (backend, wallet, requireCurrent) => {
-        const internals = useQuote(quote, 'privateSend', wallet, operation);
+        const internals = useQuote(quote, wallet, operation);
         const contracts = await checkedContracts(backend, quote.network, operation);
         const chainId = quote.network.id;
         const run = new DepositRun(oms, {
@@ -153,7 +153,7 @@ function createPrivacyActions(
         if (!isNative(quote.token)) {
           // The backend approves exactly `total` when the allowance is lower and skips approving
           // when it is enough, so only a larger allowance must be reset first.
-          const allowance = await backendCall(operation, 'approve', run.txnIds, () =>
+          const allowance = await backendRead(operation, 'approve', run.txnIds, () =>
             backend.readAllowance(chainId, quote.token, wallet, contracts.sendSpender)
           );
           if (allowance > quote.total)
@@ -222,9 +222,7 @@ function createPrivacyActions(
       if (typeof deliveryId !== 'string' || deliveryId.trim() === '') {
         throw invalidParams(operation, 'deliveryId is required.');
       }
-      return backendCall(operation, 'delivery', [], () =>
-        timeLimited(provider.deliveryStatus(deliveryId))
-      );
+      return backendRead(operation, 'delivery', [], () => provider.deliveryStatus(deliveryId));
     },
 
     async recover(params) {
@@ -233,7 +231,7 @@ function createPrivacyActions(
       const token = requireAddress(params.token, 'token', operation);
       return sessions.run(operation, async (backend, wallet, requireCurrent) => {
         const chainId = network.id;
-        const recoverable = await backendCall(operation, 'withdraw', [], () =>
+        const recoverable = await backendRead(operation, 'withdraw', [], () =>
           backend.recoverableBalances([chainId])
         );
         if (sumFor(recoverable, chainId, token) === 0n) {
@@ -431,19 +429,9 @@ function requireAmount(amount: bigint, operation: string): bigint {
 }
 
 /** Checks a quote can run now for `wallet` and marks it used. */
-function useQuote<K extends PrivacyQuoteKind>(
-  quote: PrivacyQuote<K>,
-  kind: K,
-  wallet: Address,
-  operation: string
-) {
+function useQuote(quote: PrivacyQuote<'privateSend'>, wallet: Address, operation: string) {
   const internals = quoteInternals(quote);
-  if (!internals || quote.kind !== kind) {
-    throw invalidParams(
-      operation,
-      `Pass a quote from quote${kind[0]!.toUpperCase()}${kind.slice(1)}.`
-    );
-  }
+  if (!internals) throw invalidParams(operation, 'Pass a quote from quotePrivateSend.');
   const invalid = (message: string) =>
     new OMSWalletPrivacyError({
       code: 'OMS_PRIVACY_QUOTE_INVALID',
@@ -492,6 +480,16 @@ async function backendCall<T>(
       message: error instanceof ServiceTimeoutError ? error.message : message()
     });
   }
+}
+
+/** `backendCall` for a read, which gives up after `SERVICE_TIMEOUT_MS`. */
+function backendRead<T>(
+  operation: string,
+  stage: OMSWalletPrivacyStage,
+  txnIds: ReadonlyArray<string>,
+  read: () => Promise<T>
+): Promise<T> {
+  return backendCall(operation, stage, txnIds, () => timeLimited(read()));
 }
 
 /** For a withdrawal the privacy service submits: whether a failure means it may have been sent. */
