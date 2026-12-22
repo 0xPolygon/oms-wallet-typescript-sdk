@@ -18,6 +18,7 @@ import type {
   NamespacedSwapStore,
   PrepareRecoveryInput,
   QuoteSwapInput,
+  RecoveryAsset,
   RecoveryRecord,
   ResolveSwapReconciliationInput,
   StoredSwapEntry,
@@ -1695,6 +1696,26 @@ export class TrailsCoordinator {
     record.action = 'observe-recovery';
   }
 
+  /**
+   * The intent address's balance around the recovery's block, so that what arrives afterwards is
+   * not taken for the recovery not happening. An RPC that no longer has that state gives the
+   * current balance against the amount re-checked just before submission.
+   */
+  private async intentBalances(recovery: RecoveryRecord, asset: RecoveryAsset, block: string) {
+    const read = async (at?: string) =>
+      BigInt(
+        await this.config.chains.balance(recovery.chainId, recovery.intentAddress, asset.asset, at)
+      );
+    const reviewed = BigInt(asset.amount);
+    try {
+      const before =
+        asset.asset === 'native' ? await read((BigInt(block) - 1n).toString()) : reviewed;
+      return { before, remaining: await read(block) };
+    } catch {
+      return { before: reviewed, remaining: await read() };
+    }
+  }
+
   private async observeRecoveryLocked(record: SwapRecord) {
     const recovery = this.currentRecovery(record, true);
     if (!(await this.config.primitives.inspectLocked()).disabled)
@@ -1737,11 +1758,7 @@ export class TrailsCoordinator {
     const recovered: RecoveryRecord['assets'] = [];
     let partial = false;
     for (const asset of recovery.assets) {
-      const remaining = await this.config.chains.balance(
-        recovery.chainId,
-        recovery.intentAddress,
-        asset.asset
-      );
+      const { before, remaining } = await this.intentBalances(recovery, asset, receipt.blockNumber);
       const logged = receipt.transfers
         .filter(
           (t) =>
@@ -1750,10 +1767,9 @@ export class TrailsCoordinator {
             t.from === recovery.intentAddress
         )
         .reduce((sum, t) => sum + BigInt(t.amount), 0n);
-      // Native transfers emit no logs: the evidence is the intent address's balance going down
-      // from the amount re-checked just before submission. Debits of the owner wallet elsewhere
-      // cannot touch it.
-      const drained = BigInt(asset.amount) - BigInt(remaining);
+      // Native transfers emit no logs: the evidence is the intent address's balance going down in
+      // the recovery's block. Debits of the owner wallet elsewhere cannot touch it.
+      const drained = before - remaining;
       const actual = asset.asset === 'native' ? (drained > 0n ? drained : 0n) : logged;
       if (asset.asset === 'native' && actual === 0n && BigInt(asset.amount) > 0n)
         throw new WalletError(
@@ -1762,7 +1778,7 @@ export class TrailsCoordinator {
           409
         );
       if (actual > 0n) recovered.push({ ...asset, amount: actual.toString() });
-      if (actual < BigInt(asset.amount) || BigInt(remaining) > 0n) partial = true;
+      if (actual < BigInt(asset.amount) || remaining > 0n) partial = true;
     }
     recovery.received = recovered;
     recovery.status = partial ? 'partial' : 'recovered';

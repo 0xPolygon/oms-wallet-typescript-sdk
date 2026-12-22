@@ -466,6 +466,59 @@ it('keeps actual partial recovery amounts and permits a fresh review for residua
   expect(result.canRecover).toBe(true);
 });
 
+it.each([
+  [
+    'an RPC with the state of its block',
+    // 1000 before the recovery's block, 0 in it, and refilled with 1000 afterwards.
+    async (block?: string) => (block === '99' ? '1000' : block === '100' ? '0' : '1000')
+  ],
+  [
+    'an RPC without that state',
+    async (block?: string) => {
+      if (block) throw new WalletError('CHAIN_READ_FAILED', 'State is pruned.', 502);
+      return '0';
+    }
+  ]
+])('verifies a native recovery with %s', async (_, intentBalance) => {
+  const h = await swapHarness(true);
+  await funded(h);
+  h.intent.status = 'FAILED';
+  h.receipt.status = 'FAILED';
+  h.flags.intentBalance = '1000';
+  h.recovery = {
+    ...recoveryFixture([recoveryCall({ to: owner, value: '1000', data: '0x' })]),
+    recoveryTokens: [
+      {
+        contractAddress: `0x${'00'.repeat(20)}`,
+        balance: '1000',
+        chainId: 137 as const,
+        decimals: 18,
+        symbol: 'POL'
+      }
+    ]
+  } as typeof h.recovery;
+  const view = await h.swaps.prepareRecovery({
+    swapId: 'swap-test-0001',
+    idempotencyKey: 'recovery-native',
+    source: 'origin'
+  });
+  await h.swaps.confirmRecovery({
+    swapId: view.id,
+    recoveryId: 'recovery-native',
+    reviewId: view.recoveries[0].reviewId
+  });
+  await h.tick(3);
+  h.waas.remote.txnStatus = 'executed';
+  h.flags.recovered = true;
+  h.chains.balance = (_chain, address, _asset, block) =>
+    address.toLowerCase() === owner ? Promise.resolve('0') : intentBalance(block);
+  await h.tick();
+  expect((await h.record()).recoveries[0]).toMatchObject({
+    status: 'recovered',
+    received: [{ asset: 'native', amount: '1000' }]
+  });
+});
+
 it('recovers a destination-side intermediate token without assuming the quoted output token', async () => {
   const h = await swapHarness();
   await funded(h);

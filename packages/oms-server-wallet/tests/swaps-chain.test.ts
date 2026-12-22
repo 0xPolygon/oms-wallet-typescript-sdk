@@ -36,6 +36,15 @@ it('reads balances losslessly and verifies chain identity on every RPC', async (
     code: 'CHAIN_READ_FAILED'
   });
 });
+it('reads a balance as of a given block', async () => {
+  const r = rpc('0x1');
+  await r.client.balance(137, owner, 'native', '291');
+  await r.client.balance(137, owner, token, '291');
+  for (const request of r.requests) {
+    const body = (await request.json()) as { params: unknown[] }[];
+    expect(body[1].params[1]).toBe('0x123');
+  }
+});
 it('reads deployment code, pending receipts and ERC20 transfer evidence', async () => {
   expect(await rpc('0x6000').client.code(137, owner)).toBe('0x6000');
   expect(await rpc(null).client.receipt(137, intentId)).toBeNull();
