@@ -546,12 +546,6 @@ export class WalletClientImpl implements WalletClient {
     activeWallet: undefined,
     session: undefined
   };
-  /** Changes not yet delivered, each with the listeners registered when it happened. */
-  private pendingSessionChanges: Array<{
-    event: OMSWalletSessionChangeEvent;
-    listeners: OMSWalletSessionChangeListener[];
-  }> = [];
-  private sessionChangeDrainScheduled = false;
   /** The last `expired` change, replayed to listeners added before the next sign-in or sign-out. */
   private latestExpiredChange: OMSWalletSessionChangeEvent | undefined;
   /** Whether a reconcile with the stored session is running, and whether another pass is due. */
@@ -1039,33 +1033,22 @@ export class WalletClientImpl implements WalletClient {
     this.queueSessionChange(Object.freeze(event), Array.from(this.sessionChangeListeners));
   }
 
+  /** Delivers one change in its own microtask: changes arrive in the order they were published. */
   private queueSessionChange(
     event: OMSWalletSessionChangeEvent,
     listeners: OMSWalletSessionChangeListener[]
   ): void {
-    if (listeners.length === 0) return;
-    this.pendingSessionChanges.push({ event, listeners });
-    if (this.sessionChangeDrainScheduled) return;
-    this.sessionChangeDrainScheduled = true;
-    queueMicrotask(() => this.deliverSessionChanges());
-  }
-
-  /** Delivers queued changes in order; a change published by a listener is delivered after. */
-  private deliverSessionChanges(): void {
-    let next = this.pendingSessionChanges.shift();
-    while (next) {
-      for (const listener of next.listeners) {
+    queueMicrotask(() => {
+      for (const listener of listeners) {
         if (!this.sessionChangeListeners.has(listener)) continue;
         try {
-          const result = listener(next.event);
+          const result = listener(event);
           if (isPromiseLike(result)) void result.catch(() => {});
         } catch {
           // Listener errors must not affect the SDK or other listeners.
         }
       }
-      next = this.pendingSessionChanges.shift();
-    }
-    this.sessionChangeDrainScheduled = false;
+    });
   }
 
   /**
