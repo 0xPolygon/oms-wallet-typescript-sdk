@@ -46,8 +46,13 @@ Repo-local agent skills live under `.agents/skills/` (agent-neutral); `.claude/s
 - `packages/oms-wallet/`: The publishable `@polygonlabs/oms-wallet` SDK package (source, tests, type tests, docs, API baseline, and SDK build scripts).
 - `packages/oms-wallet/src/index.ts`: Public SDK export surface. Keep public API changes intentional and reflected in docs and type tests when applicable.
 - `packages/oms-wallet/src/omsWallet.ts`: Top-level `OMSWallet` composition for wallet and indexer clients.
-- `packages/oms-wallet/src/clients/walletClient.ts`: Main wallet/auth/signing/transaction/access implementation.
-- `packages/oms-wallet/src/wallet/`: Parts of the wallet client: the stored session and guest records, the pending OIDC redirect, and fee options with their balances.
+- `packages/oms-wallet/src/clients/walletClient.ts`: The `WalletClient` class: builds the modules of `src/wallet/`
+  and delegates each public method to one of them.
+- `packages/oms-wallet/src/wallet/`: One module per responsibility. `sessions.ts` owns the current sign-in
+  (`state.ts`): only it installs or ends one. `auth.ts`, `redirect.ts`, `guest.ts` and `proofs.ts` are the sign-in
+  and link flows; `wallets.ts`, `signing.ts`, `transactions.ts` and `access.ts` are the calls on wallets, run
+  through `calls.ts`; `api.ts` builds the WaaS clients; `sessionStore.ts` and `redirectStore.ts` are the stored
+  records; `events.ts` delivers session changes; `fees.ts` picks the fee option.
 - `packages/oms-wallet/src/clients/indexerClient.ts`: Indexer balance client and HTTP error wrapping.
 - `packages/oms-wallet/src/generated/waas.gen.ts`: Generated WaaS client and types.
 - `packages/oms-wallet/src/credentialSigner.ts`, `packages/oms-wallet/src/signedFetch.ts`, `packages/oms-wallet/src/storageManager.ts`: Credential, request-signing, and persistence boundaries.
