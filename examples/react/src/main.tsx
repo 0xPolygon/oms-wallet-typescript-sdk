@@ -11,13 +11,18 @@ import {
   type FeeOptionWithBalance,
   type AccessGrant,
   type LinkedAccount,
-  type Network,
   type OMSWalletExpiredSession,
   type WalletAccount,
   type PendingWalletSelection,
   type WalletActivationResult,
   isOMSWalletError
 } from '@polygonlabs/oms-wallet';
+import {
+  OMSWalletProvider,
+  useEmailSignIn,
+  useOMSWallet,
+  useSendTransaction
+} from '@polygonlabs/oms-wallet-react';
 import './styles.css';
 import {
   EmailCodeForm,
@@ -39,7 +44,6 @@ import {
   sameAddress,
   type OidcRedirectProvider
 } from '../../shared/example-utils';
-import { useOMSWalletSession } from '../../shared/use-oms-wallet-session';
 import { useSessionPreferences } from '../../shared/use-session-preferences';
 import {
   DEMO_ENVIRONMENTS,
@@ -52,8 +56,8 @@ import { omsWallet } from './omsWallet';
 import { WalletKitDollarExample } from './WalletKitDollarExample';
 import { SolanaExample } from './SolanaExample';
 import { TronExample } from './TronExample';
+import { TransactionResult } from './TransactionResult';
 
-type Step = 'email' | 'code' | 'wallet-selection' | 'wallet';
 type WalletTab = 'ethereum' | 'solana' | 'tron';
 type FeeSelectionController = {
   resolve: (selection: FeeOptionSelection) => void;
@@ -107,7 +111,20 @@ function oidcProviderParams(provider: OidcRedirectProvider) {
 }
 
 function App() {
-  const [step, setStep] = useState<Step>('email');
+  // The provider completes a redirect sign-in; `status` is `loading` until it has.
+  const {
+    status,
+    wallet: activeWallet,
+    session,
+    redirectError,
+    pendingWalletSelection: redirectSelection,
+    dismissRedirect
+  } = useOMSWallet();
+  const emailSignIn = useEmailSignIn();
+  const transaction = useSendTransaction();
+  const [signingInByRedirect, setSigningInByRedirect] = useState(
+    () => hasOidcCallbackParams() && !omsWallet.wallet.activeWallet
+  );
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [message, setMessage] = useState(DEFAULT_MESSAGE);
@@ -117,8 +134,6 @@ function App() {
   const [walletTab, setWalletTab] = useState<WalletTab>('ethereum');
   const [lastSignature, setLastSignature] = useState('');
   const [lastIdToken, setLastIdToken] = useState('');
-  const [lastTransactionHash, setLastTransactionHash] = useState('');
-  const [lastTransactionExplorerUrl, setLastTransactionExplorerUrl] = useState('');
   const [feeOptions, setFeeOptions] = useState<FeeOptionWithBalance[]>([]);
   const [managedWallets, setManagedWallets] = useState<WalletAccount[]>([]);
   const [walletInventoryLoaded, setWalletInventoryLoaded] = useState(false);
@@ -151,14 +166,18 @@ function App() {
   const [sessionExpiredPrompt, setSessionExpiredPrompt] = useState<OMSWalletExpiredSession | null>(
     null
   );
-  const [isBusy, setIsBusy] = useState(false);
+  const [isRunning, setIsRunning] = useState(false);
+  const isBusy = isRunning || status === 'loading';
   const oidcCallbackStarted = useRef(false);
   const feeSelection = useRef<FeeSelectionController | null>(null);
 
   const selectedNetwork =
     supportedNetworks.find((network) => network.id === selectedNetworkId) ?? Networks.amoy;
-  // Subscribe, then read: the hook keeps both current, including changes made in other tabs.
-  const { activeWallet, session } = useOMSWalletSession(omsWallet.wallet);
+  const step = activeWallet
+    ? 'wallet'
+    : pendingWalletSelection
+      ? 'wallet-selection'
+      : emailSignIn.step;
   const walletAddress = activeWallet?.address ?? '';
   const activeWalletType = activeWallet?.type ?? WalletType.Ethereum;
   const hasEvmWallet = managedWallets.some((wallet) => wallet.type === WalletType.Ethereum);
@@ -193,12 +212,7 @@ function App() {
       setAccessStatus('');
     }
     previousActiveWallet.current = activeWallet;
-    if (activeWallet) {
-      setWalletTab(activeWallet.type);
-      setStep('wallet');
-    } else {
-      setStep((current) => (current === 'wallet' ? 'email' : current));
-    }
+    if (activeWallet) setWalletTab(activeWallet.type);
   }, [activeWallet]);
 
   useEffect(() => {
@@ -218,21 +232,20 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (omsWallet.wallet.activeWallet) {
-      setWalletStatus('Wallet session restored.');
-      if (hasOidcCallbackParams() && !oidcCallbackStarted.current) {
-        oidcCallbackStarted.current = true;
-        void completeOidcRedirectLink();
-      }
-      return;
-    }
-
-    if (hasOidcCallbackParams()) {
-      if (oidcCallbackStarted.current) return;
+    if (!omsWallet.wallet.activeWallet) return;
+    setWalletStatus('Wallet session restored.');
+    // Returning signed in with callback parameters completes an account link.
+    if (hasOidcCallbackParams() && !oidcCallbackStarted.current) {
       oidcCallbackStarted.current = true;
-      void completeOidcRedirect();
+      void completeOidcRedirectLink();
     }
-  }, [omsWallet]);
+  }, []);
+
+  useEffect(() => {
+    if (redirectError) setRedirectStatus(redirectError.message);
+    if (redirectSelection) handleAuthCompletion(redirectSelection, '');
+    if (redirectError || redirectSelection) dismissRedirect();
+  }, [redirectError, redirectSelection]);
 
   useEffect(() => {
     if (step !== 'wallet' || !walletAddress) {
@@ -269,26 +282,31 @@ function App() {
     setFeeOptions([]);
     setLastSignature('');
     setLastIdToken('');
-    setLastTransactionHash('');
-    setLastTransactionExplorerUrl('');
+    transaction.reset();
     if (step === 'wallet') {
       setWalletStatus('');
     }
   }, [selectedNetworkId, step]);
+
+  useEffect(() => {
+    if (!signingInByRedirect || status === 'loading') return;
+    setSigningInByRedirect(false);
+    if (status === 'signedIn') setWalletStatus('Redirect login complete.');
+  }, [status]);
 
   async function run(
     label: string,
     setActiveStatus: (message: string) => void,
     action: () => Promise<void>
   ) {
-    setIsBusy(true);
+    setIsRunning(true);
     setActiveStatus(label);
     try {
       await action();
     } catch (error) {
       setActiveStatus(error instanceof Error ? error.message : String(error));
     } finally {
-      setIsBusy(false);
+      setIsRunning(false);
     }
   }
 
@@ -296,11 +314,7 @@ function App() {
     if (!email.trim()) return;
     await run('Sending code...', setEmailAuthStatus, async () => {
       setPendingWalletSelection(null);
-      await omsWallet.wallet.startEmailAuth({
-        email: email.trim(),
-        sessionLifetimeSeconds
-      });
-      setStep('code');
+      await emailSignIn.start({ email: email.trim(), sessionLifetimeSeconds });
       setEmailAuthStatus('Code sent. Check your email.');
     });
   }
@@ -308,7 +322,7 @@ function App() {
   async function completeEmailAuth() {
     if (!code.trim()) return;
     await run('Completing sign-in...', setEmailAuthStatus, async () => {
-      const result = await omsWallet.wallet.completeEmailAuth({
+      const result = await emailSignIn.complete({
         code: code.trim(),
         walletSelection
       });
@@ -337,25 +351,12 @@ function App() {
     });
   }
 
-  async function completeOidcRedirect() {
-    await run('Completing redirect sign-in...', setRedirectStatus, async () => {
-      const result = await omsWallet.wallet.completeOidcRedirectAuth();
-      if (result) {
-        handleAuthCompletion(result, 'Redirect login complete.');
-        return;
-      }
-
-      setWalletStatus(omsWallet.wallet.activeWallet ? 'Wallet ready.' : '');
-    });
-  }
-
   function handleAuthCompletion(
     result: PendingWalletSelection | WalletActivationResult,
     status: string
   ) {
     if (isPendingWalletSelection(result)) {
       setPendingWalletSelection(result);
-      setStep('wallet-selection');
       setEmailAuthStatus('');
       setRedirectStatus('');
       return;
@@ -374,11 +375,9 @@ function App() {
     setPendingWalletSelection(null);
     setLastSignature('');
     setLastIdToken('');
-    setLastTransactionHash('');
-    setLastTransactionExplorerUrl('');
     clearManagementState();
     setCode('');
-    setStep('email');
+    emailSignIn.reset();
     setEmailAuthStatus(
       event.session.auth?.email
         ? `Session expired for ${event.session.auth.email}.`
@@ -431,21 +430,14 @@ function App() {
         setSessionExpiredPrompt(null);
         setPendingWalletSelection(null);
         setEmail(email);
-        await omsWallet.wallet.startEmailAuth({ email });
-        setStep('code');
+        await emailSignIn.start({ email });
         setEmailAuthStatus('Code sent. Check your email.');
       });
       return;
     }
 
     setSessionExpiredPrompt(null);
-    setStep('email');
     setEmailAuthStatus('Enter an email to start.');
-  }
-
-  function dismissSessionExpiredPrompt() {
-    setSessionExpiredPrompt(null);
-    setStep('email');
   }
 
   function changeDemoEnvironment(id: DemoEnvironmentId) {
@@ -475,7 +467,6 @@ function App() {
       await omsWallet.wallet.signOut();
       setPendingWalletSelection(null);
       setCode('');
-      setStep('email');
       setEmailAuthStatus('Enter an email to start.');
     });
   }
@@ -494,19 +485,14 @@ function App() {
   async function sendTransaction() {
     await run('Sending transaction...', setWalletStatus, async () => {
       setFeeOptions([]);
-      setLastTransactionExplorerUrl('');
       try {
-        const tx = await omsWallet.wallet.sendTransaction({
+        const tx = await transaction.send({
           network: selectedNetwork,
           to: transactionTo as `0x${string}`,
           value: BigInt(transactionValue || '0'),
           selectFeeOption: waitForFeeOptionSelection
         });
-        setLastTransactionHash(tx.txnHash ?? tx.txnId);
-        setLastTransactionExplorerUrl(
-          tx.txnHash ? transactionExplorerUrl(selectedNetwork, tx.txnHash) : ''
-        );
-        setWalletStatus('Transaction sent.');
+        setWalletStatus(tx.status === 'executed' ? 'Transaction sent.' : '');
       } finally {
         feeSelection.current = null;
         setFeeOptions([]);
@@ -835,11 +821,9 @@ function App() {
       setPendingWalletSelection(null);
       setLastSignature('');
       setLastIdToken('');
-      setLastTransactionHash('');
-      setLastTransactionExplorerUrl('');
       setFeeOptions([]);
       clearManagementState();
-      setStep('email');
+      emailSignIn.reset();
       setEmailAuthStatus('Enter an email to start.');
       setRedirectStatus('');
       setWalletStatus('');
@@ -852,8 +836,6 @@ function App() {
     setFeeOptions([]);
     setLastSignature('');
     setLastIdToken('');
-    setLastTransactionHash('');
-    setLastTransactionExplorerUrl('');
     setWalletStatus('');
   }
 
@@ -918,7 +900,7 @@ function App() {
             <OidcButtons
               providers={oidcProviders}
               disabled={isBusy}
-              status={redirectStatus}
+              status={signingInByRedirect ? 'Completing redirect sign-in...' : redirectStatus}
               onStart={(provider) => void startOidcRedirect(provider)}
             />
             <div className="divider">or</div>
@@ -948,7 +930,7 @@ function App() {
             status={emailAuthStatus}
             onCodeChange={setCode}
             onSubmit={() => void completeEmailAuth()}
-            onBack={() => setStep('email')}
+            onBack={emailSignIn.reset}
           />
         )}
 
@@ -1094,25 +1076,13 @@ function App() {
                   <button
                     type="button"
                     onClick={sendTransaction}
-                    disabled={isBusy || !transactionTo.trim()}
+                    disabled={
+                      isBusy || !transactionTo.trim() || transaction.state.status === 'unknown'
+                    }
                   >
                     Send transaction
                   </button>
-                  {lastTransactionHash && (
-                    <div className="result-block">
-                      <p className="result labeled-result">
-                        <span className="result-label">
-                          {lastTransactionExplorerUrl ? 'Transaction hash' : 'Transaction ID'}
-                        </span>
-                        <code className="result-value">{lastTransactionHash}</code>
-                      </p>
-                      {lastTransactionExplorerUrl && (
-                        <a href={lastTransactionExplorerUrl} target="_blank" rel="noreferrer">
-                          View on explorer
-                        </a>
-                      )}
-                    </div>
-                  )}
+                  <TransactionResult state={transaction.state} network={selectedNetwork} />
                 </section>
 
                 {selectedNetwork.id === Networks.amoy.id && (
@@ -1585,7 +1555,7 @@ function App() {
           event={sessionExpiredPrompt}
           disabled={isBusy}
           onReauthenticate={() => void reauthenticateExpiredSession()}
-          onDismiss={dismissSessionExpiredPrompt}
+          onDismiss={() => setSessionExpiredPrompt(null)}
         />
       )}
     </main>
@@ -1743,10 +1713,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    <OMSWalletProvider client={omsWallet}>
+      <App />
+    </OMSWalletProvider>
   </React.StrictMode>
 );
-
-function transactionExplorerUrl(network: Network, txnHash: string): string {
-  return `${network.explorerUrl.replace(/\/+$/, '')}/tx/${txnHash}`;
-}

@@ -4,7 +4,11 @@ This example consumes the SDK as a workspace package:
 
 ```ts
 import { OMSWallet } from '@polygonlabs/oms-wallet'
+import { OMSWalletProvider, useOMSWallet } from '@polygonlabs/oms-wallet-react'
 ```
+
+Sign-in state, email sign-in, redirect completion and EVM transaction state come from
+`@polygonlabs/oms-wallet-react`; everything else calls the SDK client directly.
 
 Run it from the repository root:
 
