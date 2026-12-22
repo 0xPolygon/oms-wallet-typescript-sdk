@@ -1472,7 +1472,12 @@ export class TrailsCoordinator {
           409
         );
     }
-    validateRecoveryPayload(recovery.prepared, record.quote.intent, record.owner, recovery.assets);
+    return validateRecoveryPayload(
+      recovery.prepared,
+      record.quote.intent,
+      record.owner,
+      recovery.assets
+    );
   }
 
   /** A transaction that needed reconciliation has moved on, so the recovery carries on. */
@@ -1577,7 +1582,7 @@ export class TrailsCoordinator {
     const recovery = this.currentRecovery(record, true);
     await this.enabledLocked(true);
     await this.recoveryAllowedLocked(record);
-    await this.recheckRecovery(record, recovery);
+    const validated = await this.recheckRecovery(record, recovery);
     if (emptyCode(await this.config.chains.code(recovery.chainId, record.owner)))
       throw new WalletError(
         'INVALID_RECOVERY',
@@ -1586,12 +1591,6 @@ export class TrailsCoordinator {
       );
     recovery.status = 'signing';
     await this.saveLocked(record);
-    const validated = validateRecoveryPayload(
-      recovery.prepared,
-      record.quote.intent,
-      record.owner,
-      recovery.assets
-    );
     recovery.signed = await this.config.primitives.signEvmTypedDataLocked(
       recovery.signingId,
       recovery.chainId,
