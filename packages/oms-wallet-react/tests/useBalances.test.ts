@@ -2,9 +2,10 @@ import type { BalancesResult } from '@polygonlabs/oms-wallet';
 
 import { Networks } from '@polygonlabs/oms-wallet';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { useBalances } from '../src/index.js';
+import { OMSWalletProvider, useBalances } from '../src/index.js';
 import { alice, bob, deferred, fakeOMSWallet, solana } from './fake.js';
 
 afterEach(cleanup);
@@ -48,6 +49,23 @@ describe('useBalances', () => {
 
     act(() => activate(undefined));
     expect(result.current).toMatchObject({ isLoading: false, data: undefined });
+  });
+
+  it('never shows the answer of a previous client', async () => {
+    const first = fakeOMSWallet(alice);
+    const second = fakeOMSWallet(alice);
+    first.indexer.getBalances.mockResolvedValue(balances(1));
+    second.indexer.getBalances.mockReturnValue(deferred<BalancesResult>().promise);
+    let client = first.client;
+    const { result, rerender } = renderHook(() => useBalances({ networks: [Networks.amoy] }), {
+      wrapper: ({ children }: { children?: ReactNode }) =>
+        createElement(OMSWalletProvider, { client }, children)
+    });
+    await waitFor(() => expect(result.current.data).toEqual(balances(1)));
+
+    client = second.client;
+    rerender();
+    expect(result.current).toMatchObject({ isLoading: true, data: undefined });
   });
 
   it('keeps the data while refetching, and reports a failed refetch', async () => {

@@ -53,7 +53,10 @@ export function useBalances(params: UseBalancesParams): UseBalancesResult {
     load.current = async () => {
       const mine = ++latest;
       setAnswer((previous) => ({
-        data: previous?.request === request ? previous.data : undefined,
+        data:
+          previous?.omsWallet === omsWallet && previous.request === request
+            ? previous.data
+            : undefined,
         omsWallet,
         request,
         isLoading: true
