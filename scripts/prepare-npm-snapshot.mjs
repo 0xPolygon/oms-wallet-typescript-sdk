@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
 import semver from 'semver';
 
-const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { repositoryRoot, runChecked } from './release-common.mjs';
+
 const changesetDirectory = path.join(repositoryRoot, '.changeset');
 
 export function validateSnapshotTag(tag) {
@@ -77,38 +77,11 @@ export function snapshotPackages(before, after) {
     .map(({ name, version }) => ({ name, version }));
 }
 
-function runChecked(command, args, options = {}) {
-  const result = spawnSync(command, args, {
-    cwd: repositoryRoot,
-    encoding: 'utf8',
-    stdio: 'inherit',
-    ...options
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(`${command} ${args.join(' ')} failed with exit code ${result.status}.`);
-  }
-}
-
-async function readReleasePackages() {
-  const result = spawnSync('pnpm', ['--recursive', 'list', '--depth', '-1', '--json'], {
-    cwd: repositoryRoot,
-    encoding: 'utf8'
-  });
-  if (result.error) throw result.error;
-  assert.equal(result.status, 0, `pnpm list failed with exit code ${result.status}.`);
-  // pnpm resolves each package's folder, so a folder may differ from its package name.
-  return Promise.all(
-    JSON.parse(result.stdout)
-      .filter((workspace) => workspace.private !== true)
-      .map(async ({ name, path: packageDirectory }) => {
-        const manifest = JSON.parse(
-          await readFile(path.join(packageDirectory, 'package.json'), 'utf8')
-        );
-        assert.equal(manifest.name, name, `Could not resolve the package manifest for ${name}.`);
-        return { name, version: manifest.version };
-      })
-  );
+function readReleasePackages() {
+  const { stdout } = runChecked('pnpm', ['--recursive', 'list', '--depth', '-1', '--json']);
+  return JSON.parse(stdout)
+    .filter((workspace) => workspace.private !== true)
+    .map(({ name, version }) => ({ name, version }));
 }
 
 async function readFixedGroups() {
@@ -131,7 +104,7 @@ async function main() {
   const snapshotPackagesFile = process.env.SNAPSHOT_PACKAGES_FILE;
   assert(snapshotPackagesFile, 'SNAPSHOT_PACKAGES_FILE is required.');
 
-  const before = await readReleasePackages();
+  const before = readReleasePackages();
   const fixed = await readFixedGroups();
   let temporaryChangeset;
   if (!(await hasVersionedChangeset())) {
@@ -145,7 +118,7 @@ async function main() {
   }
 
   try {
-    runChecked('pnpm', ['exec', 'changeset', 'version', '--snapshot', tag]);
+    runChecked('pnpm', ['exec', 'changeset', 'version', '--snapshot', tag], { stdio: 'inherit' });
   } finally {
     if (temporaryChangeset) {
       await unlink(temporaryChangeset).catch((error) => {
@@ -154,7 +127,7 @@ async function main() {
     }
   }
 
-  const after = await readReleasePackages();
+  const after = readReleasePackages();
   assertSnapshotVersions(before, after, tag, fixed);
   const prepared = snapshotPackages(before, after);
   // The staging step stages exactly this list.
