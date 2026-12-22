@@ -1513,7 +1513,9 @@ export class WalletClientImpl implements WalletClient {
   async deleteGuestAccount(): Promise<void> {
     return this.runOperation(WalletOperation.deleteGuestAccount, async () => {
       const operation = WalletOperation.deleteGuestAccount;
-      if (this.sessionAuth?.type === 'guest' || this.activePendingWalletSelection) {
+      // A guest session, or a guest sign-in still running. An account's sign-in is left alone.
+      const guestSigningIn = this.signerSlot === 'guest' && !this.activeWalletAccount;
+      if (this.sessionAuth?.type === 'guest' || guestSigningIn) {
         await this.clearSession({ operation });
       }
       // An upgraded guest's key signs the linked account's session; it goes when that session ends.

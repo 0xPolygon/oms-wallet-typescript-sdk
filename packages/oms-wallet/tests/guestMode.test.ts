@@ -510,6 +510,46 @@ describe('guest mode', () => {
     expect(storage.get(testStorageKeys.guest)).toBeNull();
   });
 
+  it('keeps a pending account wallet selection when the guest is deleted', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const { wallet, guest } = createWallet({ storage });
+    await wallet.signInAsGuest();
+    await wallet.signOut();
+    await wallet.startEmailAuth({ email: 'user@example.com' });
+    const selection = await wallet.completeEmailAuth({
+      code: waas.sentCodes.get('user@example.com')!,
+      walletSelection: 'manual'
+    });
+
+    await wallet.deleteGuestAccount();
+
+    expect(guest!.cleared).toBe(1);
+    expect(storage.get(testStorageKeys.guest)).toBeNull();
+    await expect(selection.createAndSelectWallet()).resolves.toBeDefined();
+    expect(wallet.session?.auth.type).toBe('email');
+  });
+
+  it('ends a guest sign-in that is still running when the guest is deleted', async () => {
+    const waas = installWaas();
+    const storage = new MemoryStorageManager();
+    const { wallet, guest } = createWallet({ storage });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    waas.on('CompleteAuth', () => held.then(() => undefined));
+
+    const signingIn = wallet.signInAsGuest();
+    const ended = expect(signingIn).rejects.toMatchObject({ code: 'OMS_SESSION_MISSING' });
+    await vi.waitFor(() => expect(waas.requestsOf('CompleteAuth')).toHaveLength(1));
+    await wallet.deleteGuestAccount();
+    release();
+
+    await ended;
+    expect(wallet.session).toBeUndefined();
+    expect(guest!.cleared).toBe(1);
+    expect(storage.get(testStorageKeys.guest)).toBeNull();
+  });
+
   it('refuses to revoke the guest key binding, which would lose the wallet', async () => {
     const waas = installWaas();
     const { wallet } = createWallet();
