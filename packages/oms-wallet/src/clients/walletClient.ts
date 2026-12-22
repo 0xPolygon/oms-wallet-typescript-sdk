@@ -92,9 +92,7 @@ import { Wallets } from '../wallet/wallets.js';
 import { IndexerClientImpl } from './indexerClient.js';
 
 export class WalletClientImpl implements WalletClient {
-  private readonly api: WaasApi;
   private readonly sessions: Sessions;
-  private readonly calls: WalletCalls;
   private readonly wallets: Wallets;
   private readonly guest: Guest;
   private readonly auth: Auth;
@@ -149,7 +147,7 @@ export class WalletClientImpl implements WalletClient {
       },
       acceptsGuestSlot: !!guestSigner
     });
-    this.api = new WaasApi({
+    const api = new WaasApi({
       environment: params.environment,
       projectId: params.projectId,
       publishableKey: () => this.publishableKey,
@@ -175,23 +173,23 @@ export class WalletClientImpl implements WalletClient {
         }
       },
       storageKeys.session,
-      (at) => this.api.credential(at).getCredential()
+      (at) => api.credential(at).getCredential()
     );
-    this.calls = new WalletCalls(this.api, this.sessions);
-    this.wallets = new Wallets(this.api, this.sessions, this.calls);
+    const calls = new WalletCalls(api, this.sessions);
+    this.wallets = new Wallets(api, this.sessions, calls);
     this.guest = new Guest(
-      this.api,
+      api,
       this.sessions,
       this.wallets,
-      this.calls,
+      calls,
       sessionStore,
       guestSigner,
       `oms-wallet-guest-reauth:${storageKeys.scope}`
     );
     this.sessions.renew = (at) => this.guest.renew(at);
-    this.auth = new Auth(this.api, this.sessions, this.wallets, this.guest);
+    this.auth = new Auth(api, this.sessions, this.wallets, this.guest);
     this.redirects = new OidcRedirects(
-      this.api,
+      api,
       this.sessions,
       this.auth,
       this.guest,
@@ -205,9 +203,9 @@ export class WalletClientImpl implements WalletClient {
         publishableKey: params.publishableKey,
         environment: params.environment
       });
-    this.signing = new Signing(this.api, this.sessions, this.calls);
-    this.transactions = new Transactions(this.api, this.sessions, this.calls, this.indexerClient);
-    this.access = new Access(this.api, this.sessions, this.calls, params.projectId);
+    this.signing = new Signing(api, this.sessions, calls);
+    this.transactions = new Transactions(api, this.sessions, calls, this.indexerClient);
+    this.access = new Access(api, this.sessions, calls, params.projectId);
     this.sessions.restore();
   }
 
