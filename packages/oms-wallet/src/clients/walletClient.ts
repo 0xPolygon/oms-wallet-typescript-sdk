@@ -483,14 +483,21 @@ class PendingWalletSelectionImpl implements PendingWalletSelection {
   }
 }
 
-export class WalletClientImpl implements WalletClient {
-  private readonly client: WaasClient;
+/** One key's signer and the WaaS clients that sign with it. */
+interface SignedClients {
+  readonly signer: CredentialSigner;
+  readonly client: WaasClient;
   /** Reads the session credential's expiry: unlike `client`, a read triggers no further one. */
-  private readonly credentialClient: WaasClient;
-  /** Sends wallet import and its recipient-key read, attested; absent without trusted PCR0s. */
-  private readonly walletImportClient?: WaasClient;
+  readonly credentialClient: WaasClient;
   /** Sends `CommitVerifier` and `CompleteAuth`, attested when the environment has trusted PCR0s. */
-  private readonly authClient: WaasClient;
+  readonly authClient: WaasClient;
+  /** Sends wallet import and its recipient-key read, attested; absent without trusted PCR0s. */
+  readonly walletImportClient: WaasClient | undefined;
+}
+
+export class WalletClientImpl implements WalletClient {
+  private readonly mainClients: SignedClients;
+  private readonly guestClients: SignedClients | undefined;
   private readonly publicClient: WaasPublicClient;
   private readonly storage: StorageManager;
   private readonly storageKeys: SessionStorageKeys;
@@ -501,7 +508,7 @@ export class WalletClientImpl implements WalletClient {
   private readonly mainSigner: CredentialSigner;
   /** A key of its own that sign-in and sign-out leave alone. Undefined for a custom signer without one. */
   private readonly guestSigner: CredentialSigner | undefined;
-  /** Which signer the session signs with; requests pick theirs when they start. */
+  /** Which signer the session signs with; a request picks its clients when it is made. */
   private signerSlot: 'main' | 'guest' = 'main';
   /** One silent guest sign-in at a time. */
   private guestReauthentication: Promise<boolean> | undefined;
@@ -568,8 +575,24 @@ export class WalletClientImpl implements WalletClient {
   /** The next delay before retrying an expiry read that could not reach WaaS. */
   private sessionReadRetryDelayMs = CREDENTIAL_REFRESH_RETRY_MIN_MS;
 
+  private get clients(): SignedClients {
+    return this.signerSlot === 'guest' && this.guestClients ? this.guestClients : this.mainClients;
+  }
+
   private get credentialSigner(): CredentialSigner {
-    return this.signerSlot === 'guest' && this.guestSigner ? this.guestSigner : this.mainSigner;
+    return this.clients.signer;
+  }
+
+  private get client(): WaasClient {
+    return this.clients.client;
+  }
+
+  private get credentialClient(): WaasClient {
+    return this.clients.credentialClient;
+  }
+
+  private get authClient(): WaasClient {
+    return this.clients.authClient;
   }
 
   /** The active wallet's ID, or `''` without an active wallet. */
@@ -637,57 +660,46 @@ export class WalletClientImpl implements WalletClient {
 
     this.publishableKey = params.publishableKey;
     const publishableKey = () => this.publishableKey;
-    // Session requests and expiry reads signed with one credential reach WaaS one at a time.
-    // Each request signs with one signer from start to end: the one the session used when it began.
-    const bySigner = (build: (signer: CredentialSigner) => Fetch): Fetch => {
-      const main = build(this.mainSigner);
-      const guest = this.guestSigner && build(this.guestSigner);
-      return (input, init) => (this.signerSlot === 'guest' && guest ? guest : main)(input, init);
-    };
-    const signedFetch = bySigner((signer) =>
-      createSerialFetch(createSignedFetch(publishableKey, signer, this.projectId), signer)
-    );
-    const sessionFetch = this.sessionActivityFetch(signedFetch);
-    this.client = new WaasClient(
-      params.environment.walletApiUrl,
-      this.ofCurrentSession(createDeadlineFetch(sessionFetch))
-    );
-    this.credentialClient = new WaasClient(
-      params.environment.walletApiUrl,
-      this.ofCurrentSession(createDeadlineFetch(signedFetch))
-    );
-    // Attested requests verify each response where the request is sent, after signing, so a
-    // `Sequence/2` attestation is checked against the signature header WaaS received.
-    const attestedClient = (trustedPcr0s: ReadonlyArray<string>): WaasClient =>
-      new WaasClient(
-        params.environment.walletApiUrl,
-        this.ofCurrentSession(
-          createDeadlineFetch(
+    // One set of clients per key, so a request signs with one signer from start to end.
+    const clientsFor = (signer: CredentialSigner): SignedClients => {
+      // Session requests and expiry reads signed with one credential reach WaaS one at a time.
+      const signed = (send?: Fetch) =>
+        createSerialFetch(createSignedFetch(publishableKey, signer, this.projectId, send), signer);
+      const waas = (fetch: Fetch) =>
+        new WaasClient(
+          params.environment.walletApiUrl,
+          this.ofCurrentSession(createDeadlineFetch(fetch))
+        );
+      const unobserved = signed();
+      const client = waas(this.sessionActivityFetch(unobserved));
+      // Attested requests verify each response where the request is sent, after signing, so a
+      // `Sequence/2` attestation is checked against the signature header WaaS received.
+      const attested = params.trustedPcr0s
+        ? waas(
             this.sessionActivityFetch(
-              bySigner((signer) =>
-                createSerialFetch(
-                  createSignedFetch(
-                    publishableKey,
-                    signer,
-                    this.projectId,
-                    createAttestedFetch(
-                      (input, init) => globalThis.fetch(input, init),
-                      trustedPcr0s,
-                      // Only `Sequence/2` binds the signature header, so only it proves the enclave
-                      // answered the credential that signed the request. A relay that re-signs
-                      // with its own credential fails here, before a code, token or key is sent.
-                      { minimumVersion: 2, endorsement: params.endorsement }
-                    )
-                  ),
-                  signer
+              signed(
+                createAttestedFetch(
+                  (input, init) => globalThis.fetch(input, init),
+                  params.trustedPcr0s,
+                  // Only `Sequence/2` binds the signature header, so only it proves the enclave
+                  // answered the credential that signed the request. A relay that re-signs
+                  // with its own credential fails here, before a code, token or key is sent.
+                  { minimumVersion: 2, endorsement: params.endorsement }
                 )
               )
             )
           )
-        )
-      );
-    this.walletImportClient = params.trustedPcr0s ? attestedClient(params.trustedPcr0s) : undefined;
-    this.authClient = this.walletImportClient ?? this.client;
+        : undefined;
+      return {
+        signer,
+        client,
+        credentialClient: waas(unobserved),
+        authClient: attested ?? client,
+        walletImportClient: attested
+      };
+    };
+    this.mainClients = clientsFor(this.mainSigner);
+    this.guestClients = this.guestSigner && clientsFor(this.guestSigner);
     this.publicClient = new WaasPublicClient(
       params.environment.walletApiUrl,
       createApiKeyFetch(publishableKey)
@@ -3032,10 +3044,11 @@ export class WalletClientImpl implements WalletClient {
   }
 
   private requireWalletImportClient(): WaasClient {
-    if (!this.walletImportClient) {
+    const { walletImportClient } = this.clients;
+    if (!walletImportClient) {
       throw new Error('Wallet import is unavailable for this WaaS environment');
     }
-    return this.walletImportClient;
+    return walletImportClient;
   }
 
   /**
