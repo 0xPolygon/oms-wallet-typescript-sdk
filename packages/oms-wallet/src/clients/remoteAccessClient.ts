@@ -29,7 +29,7 @@ import {
   fromGeneratedSmartSessionGrantUsages
 } from '../utils/accessGrant.js';
 import { executeWithResends } from '../utils/executeResend.js';
-import { normalizeJsonBigInts } from '../utils/jsonBigInts.js';
+import { typedDataJson } from '../utils/jsonBigInts.js';
 import {
   fromGeneratedFeeOption,
   fromGeneratedTransactionStatus,
@@ -122,7 +122,7 @@ export class RemoteAccessClient {
         network: params.network.id.toString(),
         walletId: params.walletId,
         sessionId: params.sessionId,
-        typedData: normalizeJsonBigInts(params.typedData)
+        typedData: typedDataJson(params.typedData)
       });
       return response.signature;
     });

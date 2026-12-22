@@ -154,12 +154,22 @@ describe('omsWalletConnector', () => {
       })
     ).resolves.toBe('0xsigned-typed-data');
 
-    expect(omsWallet.wallet.signTypedData).toHaveBeenCalledWith({
+    const [{ typedData }] = vi.mocked(omsWallet.wallet.signTypedData).mock.calls[0]!;
+    expect(JSON.parse(typedData as string)).toMatchObject({
+      domain: { name: 'OMS', chainId: 137 },
+      primaryType: 'Mail'
+    });
+
+    // A dapp's JSON reaches the SDK as written: parsing it here would round this number.
+    const text = '{"primaryType":"Mail","message":{"amount":9007199254740993}}';
+    const provider = await config.connectors[0].getProvider();
+    await (provider as { request(args: unknown): Promise<unknown> }).request({
+      method: 'eth_signTypedData_v4',
+      params: ['0x9999999999999999999999999999999999999999', text]
+    });
+    expect(omsWallet.wallet.signTypedData).toHaveBeenLastCalledWith({
       network: networks[0],
-      typedData: expect.objectContaining({
-        domain: { name: 'OMS', chainId: 137 },
-        primaryType: 'Mail'
-      })
+      typedData: text
     });
   });
 

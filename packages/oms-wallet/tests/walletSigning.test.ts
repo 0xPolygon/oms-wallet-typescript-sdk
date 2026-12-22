@@ -80,14 +80,56 @@ describe('WalletClient signing', () => {
     });
 
     expect(signature).toMatch(/^0x/);
-    expect(waas.requestsOf('SignTypedData')[0].body).toMatchObject({
-      network: '137',
-      walletId: wallet.activeWallet!.id,
-      typedData: {
-        domain: { chainId: '137' },
-        message: { amount: '12345678901234567890', ids: ['1', '2'] }
-      }
+    const body = waas.requestsOf('SignTypedData')[0].body;
+    expect(body).toMatchObject({ network: '137', walletId: wallet.activeWallet!.id });
+    expect(JSON.parse(body.typedData as string)).toMatchObject({
+      domain: { chainId: '137' },
+      message: { amount: '12345678901234567890', ids: ['1', '2'] }
     });
+  });
+
+  it('sends typed data as a JSON string in every method, a given string unchanged', async () => {
+    const waas = new FakeWaas();
+    waas.install();
+    for (const method of ['SignTypedData', 'IsValidTypedDataSignature']) {
+      waas.on(method, () => jsonResponse({ signature: '0xsig', isValid: true }));
+    }
+    const ethereum = createWalletWithSession();
+    const tron = createWalletWithSession('TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL', 'tron');
+    // Unquoted integers above 2^53: parsing this text would round them.
+    const text = '{"primaryType":"Mail","message":{"amount":9007199254740993}}';
+    const object = { primaryType: 'Mail', message: { amount: 9007199254740993n } };
+    const encoded = '{"primaryType":"Mail","message":{"amount":"9007199254740993"}}';
+
+    for (const [typedData, sent] of [
+      [text, text],
+      [object, encoded]
+    ]) {
+      const before = waas.requests.length;
+      await ethereum.signTypedData({ network: Networks.polygon, typedData });
+      await ethereum.isValidTypedDataSignature({ typedData, signature: '0xsig' });
+      await tron.signTronTypedData({ typedData });
+      await tron.isValidTronTypedDataSignature({ typedData, signature: '0xsig' });
+      expect(waas.requests.slice(before).map((request) => request.body.typedData)).toEqual([
+        sent,
+        sent,
+        sent,
+        sent
+      ]);
+    }
+  });
+
+  it('refuses missing typed data without sending a request', async () => {
+    const waas = new FakeWaas();
+    waas.install();
+
+    await expect(
+      createWalletWithSession().signTypedData({
+        network: Networks.polygon,
+        typedData: undefined
+      })
+    ).rejects.toMatchObject({ code: 'OMS_VALIDATION_ERROR' });
+    expect(waas.requests).toHaveLength(0);
   });
 });
 

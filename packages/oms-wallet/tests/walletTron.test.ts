@@ -275,9 +275,10 @@ describe('WalletClient Tron', () => {
       network: '',
       walletId: 'wallet-id'
     });
-    expect(waas.requestsOf('SignTypedData')[0].body).toMatchObject({
-      network: '',
-      typedData: { domain: { chainId: '3448148188' } }
+    const body = waas.requestsOf('SignTypedData')[0].body;
+    expect(body).toMatchObject({ network: '' });
+    expect(JSON.parse(body.typedData as string)).toMatchObject({
+      domain: { chainId: '3448148188' }
     });
   });
 

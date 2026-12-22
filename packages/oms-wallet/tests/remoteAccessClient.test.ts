@@ -221,12 +221,21 @@ describe('RemoteAccessClient', () => {
     ).resolves.toBe(`0x${'44'.repeat(65)}`);
 
     expect(waas.requestsOf('SignTypedData')).toHaveLength(2);
-    expect(waas.requestsOf('SignTypedData')[1].body).toMatchObject({
-      network: '137',
+    const body = waas.requestsOf('SignTypedData')[1].body;
+    expect(body).toMatchObject({ network: '137', walletId: 'wallet-1', sessionId: 'session-1' });
+    expect(JSON.parse(body.typedData as string)).toMatchObject({
+      domain: { chainId: '137' },
+      message: { amount: '5' }
+    });
+
+    const text = '{"primaryType":"Order","message":{"amount":9007199254740993}}';
+    await client.signTypedData({
       walletId: 'wallet-1',
       sessionId: 'session-1',
-      typedData: { domain: { chainId: '137' }, message: { amount: '5' } }
+      network: Networks.polygon,
+      typedData: text
     });
+    expect(waas.requestsOf('SignTypedData')[2].body.typedData).toBe(text);
   });
 
   it('refuses invalid input locally with a validation error', async () => {

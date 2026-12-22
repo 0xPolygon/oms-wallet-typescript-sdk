@@ -190,7 +190,7 @@ import { fromGeneratedAccount, toGeneratedIdentity } from '../utils/accounts.js'
 import { sessionStorageKeys } from '../utils/constants.js';
 import { executeWithResends } from '../utils/executeResend.js';
 import { invalidResponseError } from '../utils/invalidResponse.js';
-import { normalizeJsonBigInts } from '../utils/jsonBigInts.js';
+import { typedDataJson } from '../utils/jsonBigInts.js';
 import { oidcIdTokenExpiresAtEpochSeconds, oidcIdTokenHandleHash } from '../utils/oidcIdToken.js';
 import {
   buildOidcAuthorizationUrl,
@@ -2126,7 +2126,7 @@ export class WalletClientImpl implements WalletClient {
       // arguments it was made with.
       const walletId = this.walletId;
       const network = params.network.id.toString();
-      const typedData = normalizeJsonBigInts(params.typedData);
+      const typedData = typedDataJson(params.typedData);
       await this.requireActiveEthereumSession(WalletOperation.signTypedData);
       const request: SignTypedDataRequest = {
         network,
@@ -2188,7 +2188,7 @@ export class WalletClientImpl implements WalletClient {
           'Ethereum',
           WalletOperation.isValidTypedDataSignature
         ),
-        typedData: normalizeJsonBigInts(params.typedData),
+        typedData: typedDataJson(params.typedData),
         signature: params.signature
       };
       const response = await this.publicClient.isValidTypedDataSignature(request);
@@ -2215,7 +2215,7 @@ export class WalletClientImpl implements WalletClient {
       const request: SignTypedDataRequest = {
         network: '',
         walletId: this.walletId,
-        typedData: normalizeJsonBigInts(params.typedData)
+        typedData: typedDataJson(params.typedData)
       };
       const response = await this.client.signTypedData(request);
       return response.signature;
@@ -2252,7 +2252,7 @@ export class WalletClientImpl implements WalletClient {
           'Tron',
           WalletOperation.isValidTronTypedDataSignature
         ),
-        typedData: normalizeJsonBigInts(params.typedData),
+        typedData: typedDataJson(params.typedData),
         signature: params.signature
       };
       const response = await this.publicClient.isValidTypedDataSignature(request);

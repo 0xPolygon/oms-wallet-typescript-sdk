@@ -139,7 +139,7 @@ export class OMSWalletProvider {
     const omsWallet = await this.#getOmsWallet();
     return omsWallet.wallet.signTypedData({
       network: await this.currentNetwork(),
-      typedData: normalizeTypedData(typedData)
+      typedData: requireJsonTypedData(typedData)
     });
   }
 
@@ -319,15 +319,16 @@ function normalizeMessage(message: unknown): string {
   }
 }
 
-function normalizeTypedData(typedData: unknown): unknown {
-  if (typeof typedData !== 'string') {
-    return typedData;
+/** A string is checked, not parsed: parsing would round integers above 2^53. */
+function requireJsonTypedData(typedData: unknown): unknown {
+  if (typeof typedData === 'string') {
+    try {
+      JSON.parse(typedData);
+    } catch {
+      throw invalidParams('Typed data must be JSON when passed as a string.');
+    }
   }
-  try {
-    return JSON.parse(typedData);
-  } catch {
-    throw invalidParams('Typed data must be JSON when passed as a string.');
-  }
+  return typedData;
 }
 
 function normalizeValue(value: unknown): bigint {
