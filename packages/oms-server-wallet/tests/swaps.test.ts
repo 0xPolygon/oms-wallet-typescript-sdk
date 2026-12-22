@@ -1041,6 +1041,59 @@ describe('a request WaaS refuses before anything is sent', () => {
   });
 });
 
+describe('a recovery transaction that needed reconciliation and then executed', () => {
+  it.each(['deployment', 'recovery'] as const)('clears the attention state (%s)', async (step) => {
+    const h = await swapHarness();
+    await funded(h);
+    h.intent.status = 'FAILED';
+    h.receipt.status = 'FAILED';
+    h.flags.intentBalance = '1000';
+    h.flags.deployed = step === 'recovery';
+    const view = await h.swaps.prepareRecovery({
+      swapId: 'swap-test-0001',
+      idempotencyKey: 'recovery-0001',
+      source: 'origin'
+    });
+    await h.swaps.confirmRecovery({
+      swapId: view.id,
+      recoveryId: 'recovery-0001',
+      reviewId: view.recoveries[0].reviewId
+    });
+    // A quote short enough to pass its grace window within the recovery review.
+    const request = h.waas.remote.request.bind(h.waas.remote);
+    const expiresAt = new Date(Date.parse((await h.record()).updatedAt) + 60_000);
+    h.waas.remote.request = async (method, body, credential) => {
+      const result = await request(method, body, credential);
+      if (method === 'PrepareEthereumTransaction')
+        return { ...(result as object), expiresAt: expiresAt.toISOString() };
+      return result;
+    };
+    // The Execute answer is lost and WaaS goes on showing the transaction as unclaimed.
+    h.waas.remote.failExecute = true;
+    await h.tick(step === 'recovery' ? 3 : 1);
+    h.waas.remote.failExecute = false;
+    h.waas.remote.txnStatus = 'quoted';
+    h.advance(180_000);
+    await h.tick();
+    expect(await h.record()).toMatchObject({
+      phase: 'attention',
+      error: 'RECONCILIATION_REQUIRED'
+    });
+    h.waas.remote.txnStatus = 'executed';
+    h.flags.deployed = true;
+    if (step === 'recovery') {
+      h.flags.recovered = true;
+      h.flags.intentBalance = '0';
+    }
+    h.advance(30_000);
+    await h.tick();
+    const record = await h.record();
+    expect(record.phase).toBe(step === 'recovery' ? 'refunded' : 'recovering');
+    expect(record.error).toBeUndefined();
+    expect(record.recoveries[0].error).toBeUndefined();
+  });
+});
+
 describe('swap store entries that cannot be trusted', () => {
   it('keeps readable swaps advancing and reports an unreadable entry, while debits fail closed', async () => {
     const h = await swapHarness();

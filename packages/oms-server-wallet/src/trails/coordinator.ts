@@ -1471,8 +1471,17 @@ export class TrailsCoordinator {
     validateRecoveryPayload(recovery.prepared, record.quote.intent, record.owner, recovery.assets);
   }
 
+  /** A transaction that needed reconciliation has moved on, so the recovery carries on. */
+  private resumeLocked(record: SwapRecord, recovery: RecoveryRecord, op?: StoredEvmOperation) {
+    if (recovery.error !== 'RECONCILIATION_REQUIRED' || op?.error === 'RECONCILIATION_REQUIRED')
+      return;
+    recovery.error = undefined;
+    record.phase = 'recovering';
+  }
+
   private async deployOwnerLocked(record: SwapRecord) {
     const recovery = this.currentRecovery(record, true);
+    this.resumeLocked(record, recovery, recovery.deployment);
     if (!emptyCode(await this.config.chains.code(recovery.chainId, record.owner))) {
       record.action = 'sign-recovery';
       return;
@@ -1743,6 +1752,7 @@ export class TrailsCoordinator {
       record.error = 'RECONCILIATION_REQUIRED';
       return;
     }
+    this.resumeLocked(record, recovery, recovery.transaction);
     if (recovery.transaction?.status !== 'executed' || !recovery.transaction.txnHash) return;
     const receipt = await this.config.chains.receipt(
       recovery.chainId,
