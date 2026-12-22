@@ -9,6 +9,7 @@ import { FeeOptionSelector } from '../src/types/transactionTypes';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import {
   MockSigner,
+  RotatingSigner,
   createWalletWithSession,
   jsonResponse,
   testCredential,
@@ -384,6 +385,37 @@ describe('WalletClient Ethereum transactions', () => {
       code: 'OMS_VALIDATION_ERROR'
     });
     expect(waas.requestsOf('Execute')).toHaveLength(0);
+  });
+
+  it('stops polling once another sign-in replaces the session, keeping the txnId', async () => {
+    const waas = new FakeWaas();
+    waas.install();
+    const signer = new RotatingSigner();
+    const wallet = await createWalletWithSession(ETH_ADDRESS, undefined, { signer });
+    stubTransaction(waas, 'PrepareEthereumTransaction');
+    let answerFirstPoll!: () => void;
+    const firstPoll = new Promise<void>((resolve) => (answerFirstPoll = resolve));
+    waas.on('TransactionStatus', async () => {
+      if (waas.requestsOf('TransactionStatus').length > 1) {
+        return jsonResponse({ status: 'executed', txnHash: '0xtx' });
+      }
+      await firstPoll;
+      return jsonResponse({ status: 'pending' });
+    });
+    const sent = send(wallet, { statusPolling: { fastIntervalMs: 1 } });
+    await vi.waitFor(() => expect(waas.requestsOf('TransactionStatus')).toHaveLength(1));
+
+    await wallet.signOut();
+    await wallet.startEmailAuth({ email: 'next@example.com' });
+    await wallet.completeEmailAuth({ code: waas.sentCodes.get('next@example.com')! });
+    answerFirstPoll();
+
+    await expect(sent).rejects.toMatchObject({
+      message: 'Transaction was submitted, but status polling failed',
+      txnId: 'txn-1',
+      cause: { code: 'OMS_SESSION_MISSING' }
+    });
+    expect(waas.requestsOf('TransactionStatus')).toHaveLength(1);
   });
 
   it('looks up a transaction status by id without a session', async () => {

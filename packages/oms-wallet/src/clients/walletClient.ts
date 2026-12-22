@@ -3732,7 +3732,8 @@ export class WalletClientImpl implements WalletClient {
       polledStatus = await this.waitForTransactionStatus(
         params.prepared.txnId,
         executed.status,
-        params.statusPolling
+        params.statusPolling,
+        revision
       );
     } catch (error) {
       const sdkError = toOMSWalletError(error, WalletOperation.transactionStatus);
@@ -3758,7 +3759,9 @@ export class WalletClientImpl implements WalletClient {
   private async waitForTransactionStatus(
     txnId: string,
     fallbackStatus: ExecuteResponse['status'],
-    options: TransactionStatusPollingOptions = {}
+    options: TransactionStatusPollingOptions = {},
+    /** The session the transaction was sent in; no other one looks it up. */
+    revision: number
   ): Promise<PolledTransactionStatus> {
     const timeoutMs = options.timeoutMs ?? this.transactionStatusPollTimeoutMs;
     const deadline = Date.now() + timeoutMs;
@@ -3770,6 +3773,12 @@ export class WalletClientImpl implements WalletClient {
     do {
       if (completedPolls > 0 && Date.now() >= deadline) {
         return { response: lastStatus, resolution: 'timed-out' };
+      }
+      if (this.sessionRevision !== revision) {
+        throw new OMSWalletSessionError({
+          operation: WalletOperation.transactionStatus,
+          message: 'Active wallet session changed'
+        });
       }
       lastStatus = fromGeneratedTransactionStatusResponse(
         await this.client.transactionStatus({ txnId } as TransactionStatusRequest)
