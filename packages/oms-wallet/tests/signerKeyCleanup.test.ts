@@ -8,6 +8,7 @@ import {
 import { Networks } from '../src/networks';
 import { MemoryStorageManager } from '../src/storageManager';
 import { sessionStorageKeys } from '../src/utils/storageKeys';
+import { FakeWaas } from './fixtures/fakeWaas.js';
 import { testWalletAccount } from './fixtures/walletAccount.js';
 import {
   jsonResponse,
@@ -346,6 +347,19 @@ describe('a session that ends on its own', () => {
 
     await expect(signing).resolves.toMatchObject({ code: 'OMS_SESSION_EXPIRED' });
     expect(records.has(scope.webCryptoGuestCredential)).toBe(false);
+  });
+
+  it('signs in as a new guest right after an upgraded guest signed out', async () => {
+    const records = stubSerializedIndexedDb();
+    const tabA = await upgradedGuestTab(new MemoryStorageManager(), new MemoryStorageManager());
+    new FakeWaas().install();
+
+    await tabA.wallet.signOut();
+    expect(records.has(scope.webCryptoGuestCredential)).toBe(false);
+
+    await tabA.wallet.signInAsGuest();
+    expect(tabA.wallet.session?.auth.type).toBe('guest');
+    expect(records.get(scope.webCryptoGuestCredential)?.credentialId).not.toBe(tabA.credentialId);
   });
 
   it('still deletes its own key when nothing replaced it', async () => {

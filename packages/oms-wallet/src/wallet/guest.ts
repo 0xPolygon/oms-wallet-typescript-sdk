@@ -53,7 +53,8 @@ export class Guest {
   signIn(params: SignInAsGuestParams): Promise<WalletActivationResult> {
     const operation = WalletOperation.signInAsGuest;
     return this.sessions.run(operation, async () => {
-      if (!this.signer) {
+      const { signer } = this;
+      if (!signer) {
         throw new OMSWalletValidationError({
           operation,
           message: 'Guest sign-in with a custom credentialSigner requires guestCredentialSigner'
@@ -62,6 +63,9 @@ export class Guest {
       const walletType = params.walletType ?? WalletType.Ethereum;
       const at = await this.sessions.begin(operation, 'guest');
       try {
+        // Its stored key may be gone since this page loaded it: an upgraded guest signed out, here or
+        // in another tab. The signer then fails once, and creates the next key when asked again.
+        await signer.credentialId().catch(() => signer.credentialId());
         const record = this.store.loadGuest();
         const { response, sent, auth } = await this.authenticate(at, operation);
         this.sessions.requireCurrent(at, operation);
@@ -83,7 +87,6 @@ export class Guest {
         }
         this.sessions.requireCurrent(at, operation);
         this.store.saveGuest({ ...record?.walletIds, [walletType]: wallet.id }, operation);
-        const signer = this.sessions.signer(at.slot);
         const signIn = await signInOf(signer, at.slot, response, sent, auth);
         this.sessions.install(at, signIn, { kind: 'wallet', wallet }, sent.sentAt, operation);
         return { wallet: { ...wallet } };

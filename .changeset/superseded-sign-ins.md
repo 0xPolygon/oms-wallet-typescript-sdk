@@ -12,3 +12,4 @@ Fixes for sign-ins and session operations that overlap.
 - A session still ends at its expiry after following a wallet switch made in another tab.
 - `signInWithOidcIdToken` with an invalid token or lifetime keeps the current session.
 - A session whose signing key is gone no longer deletes the stored record of another sign-in.
+- `signInAsGuest` works the first time after an upgraded guest signed out or its session ended, here or in another tab.
