@@ -10,13 +10,17 @@ This note documents the wallet session expiry flow for maintainers. Public API b
 - A session active in memory can expire from the timer or from a protected wallet operation checking the session before use. Past the lifetime cap both end the session without a request; otherwise both check the expiry with WaaS first and only expire the session when WaaS reports the credential gone or revoked, or the refresh returns an expiry that has already passed.
 - WaaS ends a session about 10 days after its last use, and never later than its lifetime cap. Every session-signed request moves the server expiry toward 10 days after it, capped at the lifetime cap, and so does `GetCredential` itself. See [Expiry check timing](#expiry-check-timing).
 - A request signed with the active session's credential that fails with `KeyNotFound` (7202) or `KeyExpired` (7203) ends the session like a local expiry and fails with `OMS_SESSION_EXPIRED`, shaped like a local expiry (the WaaS error is only its `cause`, no `upstreamError`). This includes `Execute`, which the credential middleware rejects before it runs; a status lookup after submission keeps `OMS_TRANSACTION_STATUS_LOOKUP_FAILED` and its `txnId`. Only session-signed requests count (the session client's fetch records the rejection): public requests such as `inspectRemoteCredential` or signature verification can return 7202 for another credential and leave the session alone. `Unauthorized` (7207) from a session request is a request error and keeps the session; from `GetCredential`, which involves no wallet, it means the credential was revoked and ends the session. WaaS errors are matched by code: the API gateway also returns errors named `Unauthorized` (code 1000). Sign-in requests made without an active session are not affected.
-- A guest session is the exception: wherever a session would end as expired (the timer, a protected operation, a restore read, a 7202 or 7203 on a session request, or a 7207 from `GetCredential`), the SDK first signs in again with the guest key, as long as the signer still holds it. The re-sign-in runs once at a time across tabs (a Web Lock; a tab that finds a newer stored guest session adopts it), keeps the session and its wallet, and notifies listeners with `expiryUpdated`; an operation whose request was rejected still fails with its request error. If that sign-in fails, the session ends as expired.
+- A guest session is the exception: wherever a session would end as expired (the timer, a protected operation, a restore read, a 7202 or 7203 on a session request, or a 7207 from `GetCredential`), the SDK first signs in again with the guest key, as long as the signer still holds it. Guest sign-ins, guest links and upgrades take turns across tabs (the queue and Web Lock that signed requests use); a tab that finds a newer stored guest session, or the account another tab upgraded the guest to, follows it instead of signing in again. The re-sign-in keeps the session and its wallet and notifies listeners with `expiryUpdated`; an operation whose request was rejected still fails with its request error. If that sign-in fails, the session ends as expired.
 - A successful session request refreshes the expiry in the background when the last read (sign-in or refresh) is at least 6 hours old.
 - Pending manual wallet selection uses the same auth metadata and expiry timer before a wallet is activated. It expires locally without a refresh.
 - `signOut()` or a new auth flow clears or replaces stored session metadata, which cancels stale expired-session replay.
 - Sessions saved by SDK 0.3.x are under unscoped keys that 0.4.0 does not read, so they are not restored. Records under this project's key that are not version 2, are malformed, lack a valid lifetime cap (pre-release 0.4.0 builds), or have a different scope are deleted on load and never replayed; the user signs in again.
 
 Activating another wallet of the active session (`useWallet`, `claimWallet`, `createWallet`, an import) keeps the session's current expiry, lifetime cap, and last read: a read applied while the activation was in flight is not overwritten by the expiry captured before it.
+
+## How a session ends
+
+`Sessions.end(at, reason)` is the only way out of a session or a sign-in in progress; the `ENDINGS` table beside it says what each reason does to the stored record, the pending redirect and the signing key. A guest key that signs a guest session is never cleared here.
 
 ## Expiry Check Timing
 
@@ -32,7 +36,7 @@ The read extends a live session like any signed request. That is intended: the p
 
 ## Expiry Refresh
 
-One internal primitive reads the expiry with `GetCredential`. Concurrent callers share one in-flight request, and a result is applied only if the same session (session revision and signer credential) is still current. Applying one never creates the stored record: a record another tab removed stays removed, and the same holds for a wallet activation or a guest re-sign-in that finishes late. Before reading, it checks that the signer still holds the session's key (the same check protected operations make); if the key was removed or replaced, for example by a sign-in in another tab, the session is ended without a request. When the stored record is still this session's and the signer holds no key, the session ended on its own (expiry, or WaaS rejecting it) here or in another tab: it ends as expired and keeps its record. When the stored session now belongs to the signer's key, that newer session (such as another tab's) keeps its stored record, key, and pending OIDC redirect state; only this client's session state is dropped, as `signedOut` (or `expired` when its local expiry had passed). Protected operations handle a missing or replaced key the same way.
+One internal primitive reads the expiry with `GetCredential` (`Sessions.refresh`). Concurrent callers share one in-flight request, and a result is applied only if the same `Session` object is still current: each sign-in makes a new one, also for the same wallet and key. Applying one never creates the stored record: a record another tab removed stays removed, and the same holds for a wallet activation or a guest re-sign-in that finishes late. Before reading, it checks that the signer still holds the session's key (the same check protected operations make); if the key was removed or replaced, for example by a sign-in in another tab, the session is ended without a request. When the stored record is still this session's and the signer holds no key, the session ended on its own (expiry, or WaaS rejecting it) here or in another tab: it ends as expired and keeps its record. When the stored session now belongs to the signer's key, that newer session (such as another tab's) keeps its stored record, key, and pending OIDC redirect state; only this client's session state is dropped, as `signedOut` (or `expired` when its local expiry had passed). Protected operations handle a missing or replaced key the same way.
 
 WaaS requires each signed request's nonce to be higher than the credential's last one, so requests signed with one credential, expiry reads included, are signed and sent one at a time, in the order they were made. A signed request that WaaS still rejects for its nonce (`PreconditionFailed`, 7206, HTTP 412) is signed again with a fresh nonce and resent, at most twice; WaaS rejects it before running any method, so this is safe for writes such as `Execute`. A request not yet sent when its session ends is never sent, and one already sent is not resent.
 
@@ -47,16 +51,16 @@ WaaS requires each signed request's nonce to be higher than the credential's las
 | Trigger | Where | On `unavailable` |
 |---|---|---|
 | Session restored from storage | End of the `WalletClient` constructor, fire-and-forget; a hidden or prerendering page waits until it is shown | Keep the session and read again after 1 minute, doubling up to 15 minutes, once the page is shown |
-| Expiry timer fires at the local expiry, before the lifetime cap | `expireSessionFromTimer`, then the same read as a restore | Same as a restore |
-| Operation finds the session locally expired | `requireActiveSession` | Throw the request error; the session is kept |
+| Expiry timer fires at the local expiry, before the lifetime cap | `Sessions.ring`, then the same read as a restore | Same as a restore |
+| Operation finds the session locally expired | `Sessions.require` | Throw the request error; the session is kept |
 | Successful session request, last read at least 6 hours old | The session client's fetch wrapper | Nothing |
 | Session request fails with `Unauthorized` (7207): an access error or a revoked credential | The session client's fetch wrapper, unless a read is in flight | Nothing; a 7207 from the read itself ends the session |
 
 ## Session changes and tabs
 
-Every change of `activeWallet` or `session` is published once through `publishSessionChange`, which compares the getters' values with the last published ones (an `expired` change is published even when they did not change, as for a pending wallet selection). Listeners run in a microtask, never during the call that made the change, each with the listeners registered when it happened. `clearSession` publishes once its cleanup has finished, and only if no newer change happened meanwhile. The last `expired` change is replayed to listeners added while signed out; `signOut()` and sign-in starts clear it.
+Every change of `activeWallet` or `session` is published once through `SessionEvents.publish`, which compares the getters' values with the last published ones (an `expired` change is published even when they did not change, as for a pending wallet selection). Listeners run in a microtask, never during the call that made the change, each with the listeners registered when it happened. `Sessions.end` publishes once its cleanup has finished, and only if no newer change happened meanwhile. The last `expired` change is replayed to listeners added while signed out; `signOut()` and sign-in starts clear it.
 
-Tabs of one origin share the stored record and the default signer's key. A `storage` event for the session key, or the page becoming visible, runs `reconcileWithStoredSession`, which reads storage and the signer and never writes them:
+Tabs of one origin share the stored record and the default signer's key. A `storage` event for the session key, or the page becoming visible, runs `Sessions.reconcileOnce`, which reads storage and the signer and never writes them:
 
 - No stored record: another tab signed out or started a sign-in; this client's session ends as `signedOut`.
 - The same sign-in: a key that is gone ends the session as above; otherwise the stored wallet and a later stored expiry are adopted (`walletChanged` or `expiryUpdated`).
@@ -69,13 +73,13 @@ flowchart TD
   A["WalletClient constructor"] --> B{"Valid version 2 record with wallet and matching scope?"}
   B -- "No" --> C["Start signed out"]
 
-  B -- "Yes" --> D["Build restored session snapshot"]
-  D --> E{"Snapshot past its lifetime cap?"}
+  B -- "Yes" --> D["Build restored session"]
+  D --> E{"Session past its lifetime cap?"}
 
   E -- "No" --> F["Restore active in-memory session"]
   F --> G["Schedule active session expiry timer"]
 
-  X["Manual auth completion"] --> Y["Create pending wallet selection snapshot"]
+  X["Manual auth completion"] --> Y["Create pending wallet selection"]
   Y --> Z["Schedule pending selection expiry timer"]
   Z --> P
 
@@ -86,7 +90,7 @@ flowchart TD
 
   F --> FR["Read expiry once the page is shown"]
   G --> P["Timer fires"]
-  P --> Q{"Session or pending-selection snapshot still current?"}
+  P --> Q{"Same sign-in still current?"}
   Q -- "No" --> R["Ignore stale timer"]
   Q -- "Yes" --> S{"Session expired now?"}
   S -- "No" --> G
