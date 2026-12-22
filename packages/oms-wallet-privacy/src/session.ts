@@ -255,12 +255,11 @@ export class PrivacySessions {
         stage: 'setup',
         message
       });
-    let extracted: { signature: Hex; signer: Address };
+    let extracted: Hex;
     try {
       extracted = await innerKeySignature({
         signature: fullSignature,
         wallet: address,
-        chainId: KEY_NETWORK.id,
         message: KEY_MESSAGE
       });
     } catch {
@@ -277,7 +276,7 @@ export class PrivacySessions {
       signature: fullSignature
     });
     if (!valid) throw fail('The wallet signature could not be verified. Nothing was sent.');
-    return extracted.signature;
+    return extracted;
   }
 
   private async awaitBackend(entry: Entry, operation: string): Promise<PrivacyBackend> {

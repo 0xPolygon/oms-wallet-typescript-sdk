@@ -1,20 +1,21 @@
 import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
-import { Signature as SequenceSignature } from '@0xsequence/wallet-primitives';
+import { Payload, Signature as SequenceSignature } from '@0xsequence/wallet-primitives';
 import {
   bytesToHex,
   decodeAbiParameters,
   encodeAbiParameters,
   hexToBytes,
   recoverAddress,
+  recoverMessageAddress,
+  toPrefixedMessage,
   type Address,
   type Hex
 } from 'viem';
 
-import { KeySignatureError, innerKeySignature, sequenceDigestHash } from '../src/keySignature.js';
+import { KeySignatureError, innerKeySignature } from '../src/keySignature.js';
 import { KEY_MESSAGE } from '../src/session.js';
-import { hashMessage } from 'viem';
 
 // Real signatures over the key message from WaaS's local stack (throwaway wallets), exported by a
 // WaaS integration test: an undeployed (ERC-6492) and deployed smart-contract wallet, then after a
@@ -34,6 +35,10 @@ const fixture = JSON.parse(
   }>;
 };
 
+/** What a smart-contract wallet's key signs for `message`: the Sequence payload hash. */
+const walletHash = (wallet: Address, chainId: number, message: string) =>
+  Payload.hash(wallet, chainId, Payload.fromMessage(toPrefixedMessage(message)));
+
 describe('innerKeySignature', () => {
   it('uses the current key message', () => {
     expect(fixture.message).toBe(KEY_MESSAGE);
@@ -42,14 +47,20 @@ describe('innerKeySignature', () => {
   it.each(fixture.vectors.map((vector) => [`${vector.mode} ${vector.label}`, vector] as const))(
     'extracts the wallet key signature: %s',
     async (_label, vector) => {
-      const result = await innerKeySignature({
+      const signature = await innerKeySignature({
         signature: vector.signature,
         wallet: vector.wallet,
-        chainId: vector.chainId,
         message: fixture.message
       });
-      expect(result.signature).toBe(vector.inner);
-      expect(result.signer).toBe(vector.signer);
+      expect(signature).toBe(vector.inner);
+      const signer =
+        vector.mode === 'EOA'
+          ? await recoverMessageAddress({ message: fixture.message, signature })
+          : await recoverAddress({
+              hash: walletHash(vector.wallet, vector.chainId, fixture.message),
+              signature
+            });
+      expect(signer).toBe(vector.signer);
     }
   );
 
@@ -59,16 +70,12 @@ describe('innerKeySignature', () => {
       const fullSignatures = new Set(vectors.map((vector) => vector.signature));
       const inner = new Set(
         await Promise.all(
-          vectors.map(
-            async (vector) =>
-              (
-                await innerKeySignature({
-                  signature: vector.signature,
-                  wallet: vector.wallet,
-                  chainId: vector.chainId,
-                  message: fixture.message
-                })
-              ).signature
+          vectors.map((vector) =>
+            innerKeySignature({
+              signature: vector.signature,
+              wallet: vector.wallet,
+              message: fixture.message
+            })
           )
         )
       );
@@ -83,7 +90,6 @@ describe('innerKeySignature', () => {
       innerKeySignature({
         signature: eoa.signature,
         wallet: '0x1111111111111111111111111111111111111111',
-        chainId: eoa.chainId,
         message: fixture.message
       })
     ).rejects.toThrow(KeySignatureError);
@@ -100,7 +106,6 @@ describe('innerKeySignature', () => {
       innerKeySignature({
         signature: bytesToHex(bytes),
         wallet: eoa.wallet,
-        chainId: eoa.chainId,
         message: fixture.message
       })
     ).rejects.toThrow('Non-canonical');
@@ -120,7 +125,6 @@ describe('innerKeySignature', () => {
         innerKeySignature({
           signature,
           wallet: chained.wallet,
-          chainId: chained.chainId,
           message: fixture.message
         })
       ).rejects.toThrow('Malformed chained signature.');
@@ -136,7 +140,6 @@ describe('innerKeySignature', () => {
         innerKeySignature({
           signature: signature as Hex,
           wallet: scw.wallet,
-          chainId: scw.chainId,
           message: fixture.message
         })
       ).rejects.toThrow(KeySignatureError);
@@ -153,7 +156,6 @@ describe('innerKeySignature', () => {
       innerKeySignature({
         signature,
         wallet: guarded.wallet,
-        chainId: guarded.chainId,
         message: KEY_MESSAGE
       });
     const unwrap = (signature: Hex) => {
@@ -170,14 +172,14 @@ describe('innerKeySignature', () => {
       expect(first).not.toBe(second);
       const a = await extract(first);
       const b = await extract(second);
-      expect(a).toEqual(b);
+      expect(a).toBe(b);
 
       const decoded = SequenceSignature.decodeSignature(hexToBytes(unwrap(first).inner));
       const [keyLeaf, guardLeaf] = decoded.configuration.topology as unknown as [
         { signature: { r: bigint; s: bigint; yParity: number } },
         { tree: [{ signature: { r: bigint; s: bigint; yParity: number } }] }
       ];
-      const hash = sequenceDigestHash(guarded.wallet, guarded.chainId, hashMessage(KEY_MESSAGE));
+      const hash = walletHash(guarded.wallet, guarded.chainId, KEY_MESSAGE);
       const signer = (leaf: { r: bigint; s: bigint; yParity: number }) =>
         recoverAddress({
           hash,
@@ -187,8 +189,9 @@ describe('innerKeySignature', () => {
             yParity: leaf.yParity
           }
         });
-      expect(a.signer).toBe(await signer(keyLeaf.signature));
-      expect(a.signer).not.toBe(await signer(guardLeaf.tree[0].signature));
+      const extracted = await recoverAddress({ hash, signature: a });
+      expect(extracted).toBe(await signer(keyLeaf.signature));
+      expect(extracted).not.toBe(await signer(guardLeaf.tree[0].signature));
     });
 
     it('rejects a signature the guard leaf can meet the threshold without the wallet key', async () => {

@@ -2,14 +2,9 @@ import type { Address, Hex } from 'viem';
 
 import {
   bytesToHex,
-  concat,
   decodeAbiParameters,
-  encodeAbiParameters,
-  hashMessage,
   hexToBytes,
   isAddressEqual,
-  keccak256,
-  recoverAddress,
   recoverMessageAddress,
   serializeSignature,
   toBytes
@@ -39,14 +34,14 @@ export class KeySignatureError extends Error {
  * never the wallet key's.
  *
  * Fails closed: anything other than exactly one ECDSA signer outside nested leaves, without which
- * the signature cannot meet the configuration's threshold, is rejected.
+ * the signature cannot meet the configuration's threshold, is rejected. Who signed is not checked
+ * for a smart-contract wallet: the caller has WaaS verify the full signature.
  */
 export async function innerKeySignature(params: {
   signature: Hex;
   wallet: Address;
-  chainId: number;
   message: string;
-}): Promise<{ signature: Hex; signer: Address }> {
+}): Promise<Hex> {
   let bytes = hexToBytes(params.signature);
 
   // ERC-6492 wrapper (undeployed wallet): abi.encode(factory, deployData, innerSignature) ++ magic.
@@ -65,7 +60,7 @@ export async function innerKeySignature(params: {
     if (!isAddressEqual(signer, params.wallet)) {
       throw new KeySignatureError('The signature is not from the wallet.');
     }
-    return { signature, signer };
+    return signature;
   }
 
   // Chained signature: flag 0x01, then uint24-length-prefixed links. The first link signs the
@@ -111,7 +106,7 @@ export async function innerKeySignature(params: {
     throw new KeySignatureError('The signature meets the threshold without the wallet key.');
   }
 
-  const signature = canonical(
+  return canonical(
     hexToBytes(
       serializeSignature({
         r: bytesToHex(toBytes(leaf.r, { size: 32 })),
@@ -120,47 +115,6 @@ export async function innerKeySignature(params: {
       })
     )
   );
-  const hash = sequenceDigestHash(params.wallet, params.chainId, hashMessage(params.message));
-  const signer = await recoverAddress({ hash, signature });
-  return { signature, signer };
-}
-
-/** Sequence v3 `DigestPayload` hash: what the wallet key signs for a message. */
-export function sequenceDigestHash(wallet: Address, chainId: number, messageDigest: Hex): Hex {
-  const domain = keccak256(
-    encodeAbiParameters(
-      [
-        { type: 'bytes32' },
-        { type: 'bytes32' },
-        { type: 'bytes32' },
-        { type: 'uint256' },
-        { type: 'address' }
-      ],
-      [
-        keccak256(
-          toBytes(
-            'EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)'
-          )
-        ),
-        keccak256(toBytes('Sequence Wallet')),
-        keccak256(toBytes('3')),
-        BigInt(chainId),
-        wallet
-      ]
-    )
-  );
-  const message = keccak256(
-    encodeAbiParameters(
-      [{ type: 'bytes32' }, { type: 'bytes32' }, { type: 'bytes32' }],
-      // No parent wallets: the hash of an empty list.
-      [
-        keccak256(toBytes('Message(bytes message,address[] wallets)')),
-        messageDigest,
-        keccak256('0x')
-      ]
-    )
-  );
-  return keccak256(concat(['0x1901', domain, message]));
 }
 
 interface EcdsaLeaf {
