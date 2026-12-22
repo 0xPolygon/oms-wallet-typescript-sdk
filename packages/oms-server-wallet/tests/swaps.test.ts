@@ -73,6 +73,13 @@ describe('durable swap execution', () => {
     expect(executes(h)).toHaveLength(1);
   });
 
+  it('refuses a tick limit that is not an integer', async () => {
+    const h = await swapHarness();
+    for (const limit of [Number.NaN, 2.5]) {
+      await expect(h.swaps.tick({ limit })).rejects.toMatchObject({ code: 'INVALID_PAGE' });
+    }
+  });
+
   it('reconciles a lost activation response before funding', async () => {
     const h = await swapHarness();
     h.flags.loseActivation = true;

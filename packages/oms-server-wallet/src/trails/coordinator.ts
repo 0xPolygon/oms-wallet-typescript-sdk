@@ -630,6 +630,8 @@ export class TrailsCoordinator {
 
   private tick(limit = 3): Promise<TickSwapsResult> {
     return this.config.primitives.runLocked(async () => {
+      if (!Number.isInteger(limit))
+        throw new WalletError('INVALID_PAGE', 'limit must be an integer.');
       const { records: active } = await this.activeRecordsLocked();
       const due = active
         .filter((r) => r.action && (r.nextAt ?? 0) <= this.now())
