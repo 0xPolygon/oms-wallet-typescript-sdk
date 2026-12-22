@@ -52,75 +52,44 @@ const productionPcr0s: ReadonlyArray<string> = [
 const stagingEndorsement: EndorsementConfig = { ttps: [], threshold: 1, releaseSuffix: '+next' };
 const productionEndorsement: EndorsementConfig = { ttps: [], threshold: 2, releaseSuffix: '' };
 
-const routes: ReadonlyArray<{
-  prefix: string;
-  apiUrl: string;
-  stage: WaasStage;
-  mode: WaasMode;
-  trustedPcr0s: ReadonlyArray<string>;
-  endorsement?: EndorsementConfig;
-}> = [
-  {
-    prefix: 'pk_local_sdbx_',
-    apiUrl: 'https://sandbox-api.local.polygon-dev.technology',
-    stage: 'local',
-    mode: 'sdbx',
-    trustedPcr0s: debugPcr0s
-  },
-  {
-    prefix: 'pk_local_live_',
-    apiUrl: 'https://api.local.polygon-dev.technology',
-    stage: 'local',
-    mode: 'live',
-    trustedPcr0s: debugPcr0s
-  },
-  {
-    prefix: 'pk_dev_sdbx_',
-    apiUrl: 'https://sandbox-api.dev.polygon-dev.technology',
-    stage: 'dev',
-    mode: 'sdbx',
-    trustedPcr0s: debugPcr0s
-  },
-  {
-    prefix: 'pk_dev_live_',
-    apiUrl: 'https://api.dev.polygon-dev.technology',
-    stage: 'dev',
-    mode: 'live',
-    trustedPcr0s: debugPcr0s
-  },
-  {
-    prefix: 'pk_stg_sdbx_',
-    apiUrl: 'https://sandbox-api.stg.polygon-dev.technology',
-    stage: 'stg',
-    mode: 'sdbx',
+const stages: Readonly<
+  Record<
+    WaasStage,
+    { domain: string; trustedPcr0s: ReadonlyArray<string>; endorsement?: EndorsementConfig }
+  >
+> = {
+  local: { domain: 'local.polygon-dev.technology', trustedPcr0s: debugPcr0s },
+  dev: { domain: 'dev.polygon-dev.technology', trustedPcr0s: debugPcr0s },
+  stg: {
+    domain: 'stg.polygon-dev.technology',
     trustedPcr0s: stagingPcr0s,
     endorsement: stagingEndorsement
   },
-  {
-    prefix: 'pk_stg_live_',
-    apiUrl: 'https://api.stg.polygon-dev.technology',
-    stage: 'stg',
-    mode: 'live',
-    trustedPcr0s: stagingPcr0s,
-    endorsement: stagingEndorsement
-  },
-  {
-    prefix: 'pk_sdbx_',
-    apiUrl: 'https://sandbox-api.polygon.technology',
-    stage: 'production',
-    mode: 'sdbx',
-    trustedPcr0s: productionPcr0s,
-    endorsement: productionEndorsement
-  },
-  {
-    prefix: 'pk_live_',
-    apiUrl: 'https://api.polygon.technology',
-    stage: 'production',
-    mode: 'live',
+  production: {
+    domain: 'polygon.technology',
     trustedPcr0s: productionPcr0s,
     endorsement: productionEndorsement
   }
-];
+};
+
+export type SecretKeyRoute = Omit<PublishableKeyRoute, 'projectId'>;
+
+/** `<pk|sk>_[<local|dev|stg>_]<sdbx|live>_<rest>`; a key that names no stage is for production. */
+const keyShape = /^(pk|sk)_(?:(local|dev|stg)_)?(sdbx|live)_(.*)$/;
+
+/** The environment of a key of `kind`, and what follows its prefix. */
+function routeKey(
+  key: string,
+  kind: 'pk' | 'sk'
+): { route: SecretKeyRoute; rest: string } | undefined {
+  const match = keyShape.exec(key);
+  if (!match || match[1] !== kind) return undefined;
+  const stage = (match[2] ?? 'production') as WaasStage;
+  const mode = match[3] as WaasMode;
+  const { domain, trustedPcr0s, endorsement } = stages[stage];
+  const apiUrl = `https://${mode === 'sdbx' ? 'sandbox-' : ''}api.${domain}`;
+  return { route: { apiUrl, stage, mode, trustedPcr0s, endorsement }, rest: match[4]! };
+}
 
 /**
  * Reads the environment a publishable key belongs to, or `undefined` for a malformed key. A key is
@@ -128,21 +97,11 @@ const routes: ReadonlyArray<{
  * digits and `-`. The project ID goes into the signature header, so nothing else may reach it.
  */
 export function routePublishableKey(publishableKey: string): PublishableKeyRoute | undefined {
-  const route = routes.find(({ prefix }) => publishableKey.startsWith(prefix));
-  if (!route) return undefined;
-  const parts = /^([A-Za-z0-9]+)_([A-Za-z0-9-]+)$/.exec(publishableKey.slice(route.prefix.length));
+  const key = routeKey(publishableKey, 'pk');
+  const parts = key && /^([A-Za-z0-9]+)_([A-Za-z0-9-]+)$/.exec(key.rest);
   if (!parts) return undefined;
-  return {
-    projectId: `prj_${parts[1]}`,
-    apiUrl: route.apiUrl,
-    stage: route.stage,
-    mode: route.mode,
-    trustedPcr0s: route.trustedPcr0s,
-    endorsement: route.endorsement
-  };
+  return { projectId: `prj_${parts[1]}`, ...key.route };
 }
-
-export type SecretKeyRoute = Omit<PublishableKeyRoute, 'projectId'>;
 
 /**
  * Reads the environment a secret API key belongs to, or `undefined` for a malformed key. A key is
@@ -150,17 +109,6 @@ export type SecretKeyRoute = Omit<PublishableKeyRoute, 'projectId'>;
  * project: the project comes from the `POST /v0.13/auth/token` exchange.
  */
 export function routeSecretKey(secretKey: string): SecretKeyRoute | undefined {
-  const route = routes.find(({ prefix }) =>
-    secretKey.startsWith(`sk_${prefix.slice('pk_'.length)}`)
-  );
-  if (!route) return undefined;
-  const prefix = `sk_${route.prefix.slice('pk_'.length)}`;
-  if (!/^[A-Za-z0-9]+$/.test(secretKey.slice(prefix.length))) return undefined;
-  return {
-    apiUrl: route.apiUrl,
-    stage: route.stage,
-    mode: route.mode,
-    trustedPcr0s: route.trustedPcr0s,
-    endorsement: route.endorsement
-  };
+  const key = routeKey(secretKey, 'sk');
+  return key && /^[A-Za-z0-9]+$/.test(key.rest) ? key.route : undefined;
 }
