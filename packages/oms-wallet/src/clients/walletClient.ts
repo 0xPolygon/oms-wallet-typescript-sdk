@@ -3,13 +3,7 @@ import type { ContractFunctionName, Abi, Address, EncodeFunctionDataParameters }
 import { encodeFunctionData } from 'viem';
 
 import type { CredentialSigner } from '../credentialSigner.js';
-import type { OMSWalletError } from '../errors.js';
 import type {
-  Account,
-  CommitVerifierRequest,
-  CompleteAuthRequest,
-  LinkAndSwitchAccountRequest,
-  CompleteAuthResponse,
   ListAccessRequest,
   RevokeAccessRequest,
   AuthorizeRemoteAccessRequest,
@@ -29,7 +23,6 @@ import type {
   PrepareResponse
 } from '../generated/waas.gen.js';
 import type { Network, SolanaNetwork, TronNetwork } from '../networks.js';
-import type { OidcProviderConfig, ResolvedOidcProviderConfig } from '../oidc.js';
 import type { OMSWalletEnvironment } from '../publishableKey.js';
 import type { StorageManager } from '../storageManager.js';
 import type {
@@ -65,12 +58,7 @@ import type {
   TransactionStatusPollingOptions,
   FeeOptionSelector
 } from '../types/transactionTypes.js';
-import type {
-  AbiArg,
-  OidcAuthMode,
-  TransactionStatusResponse,
-  WalletImportCipherSuite
-} from '../types/waas.js';
+import type { AbiArg, TransactionStatusResponse, WalletImportCipherSuite } from '../types/waas.js';
 import type {
   AutomaticWalletSelectionParams,
   CompleteEmailAuthParams,
@@ -78,7 +66,6 @@ import type {
   CompleteOidcIdTokenAuthResult,
   CompleteOidcRedirectAuthParams,
   CompleteOidcRedirectAuthResult,
-  CompleteWalletAuthResult,
   GetIdTokenParams,
   IsValidMessageSignatureParams,
   IsValidSolanaMessageSignatureParams,
@@ -89,10 +76,6 @@ import type {
   ImportWalletParams,
   ManualWalletSelectionParams,
   WalletClient,
-  OMSWalletEmailSessionAuth,
-  OMSWalletOAuth2SessionAuth,
-  OMSWalletOidcSessionAuth,
-  OMSWalletSessionAuth,
   OMSWalletSessionChangeListener,
   OMSWalletSession,
   PendingWalletSelection,
@@ -109,49 +92,21 @@ import type {
   StartOidcRedirectAuthResult,
   WalletAccount,
   WalletActivationResult,
-  WalletImportRecipientKey,
-  WalletSelectionBehavior
+  WalletImportRecipientKey
 } from '../wallet.js';
-import type { PendingOidcRedirectAuth } from '../wallet/redirectStore.js';
-import type {
-  CompleteAuthSent,
-  EmailAttempt,
-  EmailAuthCompletionParams,
-  KeySlot,
-  LinkedSignIn,
-  SignIn,
-  State
-} from '../wallet/state.js';
-import type { Offer } from '../wallet/wallets.js';
+import type { Session } from '../wallet/state.js';
 
 import { WebCryptoP256CredentialSigner } from '../credentialSigner.js';
 import {
   isCredentialEndedError,
-  isOMSWalletError,
-  isUnauthorizedError,
-  OMSWalletSessionError,
   OMSWalletValidationError,
-  OMSWalletStorageError,
-  OMSWalletTransactionError,
-  toOMSWalletError
+  OMSWalletTransactionError
 } from '../errors.js';
-import {
-  IdentityType,
-  AuthMode as GeneratedAuthMode,
-  AuthPurpose as GeneratedAuthPurpose,
-  CredentialType
-} from '../generated/waas.gen.js';
-import { isWalletNotFoundCode } from '../internal/protocol/waasErrors.js';
-import {
-  isOmsRelayOidcProvider,
-  OmsRelayOidcProviders,
-  resolveOidcProviderConfig
-} from '../oidc.js';
+import { CredentialType } from '../generated/waas.gen.js';
 import { WalletOperation } from '../operations.js';
 import { RESERVED_MESSAGE_PREFIX, isReservedMessage } from '../reservedMessages.js';
-import { wasRequestSent, withWebLock } from '../signedFetch.js';
 import { createDefaultStorage } from '../storageManager.js';
-import { AuthMode, TransactionMode, TransactionStatus, WalletType } from '../types/waas.js';
+import { TransactionMode, TransactionStatus, WalletType } from '../types/waas.js';
 import {
   fromGeneratedRemoteAccessSession,
   fromGeneratedSmartSessionGrantUsages,
@@ -163,18 +118,6 @@ import { requireAddressChecksum, requireArgAddressChecksums } from '../utils/evm
 import { executeWithResends } from '../utils/executeResend.js';
 import { invalidResponseError } from '../utils/invalidResponse.js';
 import { typedDataJson } from '../utils/jsonBigInts.js';
-import { oidcIdTokenExpiresAtEpochSeconds, oidcIdTokenHandleHash } from '../utils/oidcIdToken.js';
-import {
-  buildOidcAuthorizationUrl,
-  cleanOidcCallbackUrl,
-  decodeOidcState,
-  encodeOidcState,
-  generateOidcNonce,
-  matchesRedirectUri,
-  parseOidcCallbackUrl,
-  redirectUriFromCurrentUrl
-} from '../utils/oidcRedirect.js';
-import { hashEmailAuthAnswer } from '../utils/requestUtils.js';
 import {
   requireEvmWalletAddress,
   requireNetworkId,
@@ -183,34 +126,25 @@ import {
 import {
   fromGeneratedTransactionStatus,
   fromGeneratedTransactionStatusResponse,
-  toGeneratedAuthMode,
   toGeneratedFeeOptionSelection,
   toGeneratedNetworkFamily,
   toGeneratedTransactionMode
 } from '../utils/waasTypes.js';
 import {
   fromGeneratedAccessGrant,
-  fromGeneratedRemoteCredentialMetadata,
-  fromGeneratedWallet
+  fromGeneratedRemoteCredentialMetadata
 } from '../utils/walletResponse.js';
-import { DEFAULT_SESSION_LIFETIME_SECONDS, MAX_SESSION_LIFETIME_SECONDS } from '../wallet.js';
 import { WaasApi } from '../wallet/api.js';
+import { Auth } from '../wallet/auth.js';
 import { WalletCalls } from '../wallet/calls.js';
 import { selectFeeOption } from '../wallet/fees.js';
+import { Guest } from '../wallet/guest.js';
+import { OidcRedirects } from '../wallet/redirect.js';
 import { RedirectStore, defaultRedirectAuthStorage } from '../wallet/redirectStore.js';
 import { Sessions } from '../wallet/sessions.js';
 import { SessionStore } from '../wallet/sessionStore.js';
-import { Idle, Session, keyState, lifetimeCap, sameCredential } from '../wallet/state.js';
 import { Wallets } from '../wallet/wallets.js';
 import { IndexerClientImpl } from './indexerClient.js';
-
-interface ResolvedOidcRedirect {
-  provider: ResolvedOidcProviderConfig;
-  authMode: OidcAuthMode;
-  providerRedirectUri: string;
-  omsRelayReturnUri: string | undefined;
-  authorizeParams: Readonly<Record<string, string>> | undefined;
-}
 
 interface PolledTransactionStatus {
   response: TransactionStatusResponse;
@@ -222,15 +156,10 @@ export class WalletClientImpl implements WalletClient {
   private readonly sessions: Sessions;
   private readonly calls: WalletCalls;
   private readonly wallets: Wallets;
-  private readonly sessionStore: SessionStore;
-  private readonly redirectStore: RedirectStore;
-  /** A key of its own that sign-in and sign-out leave alone. Undefined for a custom signer without one. */
-  private readonly guestSigner: CredentialSigner | undefined;
-  private readonly guestLockName: string;
-  /** Settles when the last queued guest sign-in or guest link is done; they never overlap. */
-  private guestKeyQueue: Promise<unknown> = Promise.resolve();
+  private readonly guest: Guest;
+  private readonly auth: Auth;
+  private readonly redirects: OidcRedirects;
   private readonly indexerClient: IndexerClientImpl;
-  private readonly environment: OMSWalletEnvironment;
   private readonly projectId: string;
   /** The key sent with each request; a rotated key of the same project replaces it. */
   private publishableKey: string;
@@ -256,24 +185,22 @@ export class WalletClientImpl implements WalletClient {
     /** What trusts the enclave's PCR0 on sign-in and wallet import; `pinned` when omitted. */
     endorsement?: ConstructorParameters<typeof WaasApi>[0]['endorsement'];
   }) {
-    this.environment = params.environment;
     this.projectId = params.projectId;
     this.publishableKey = params.publishableKey;
     const storageKeys = sessionStorageKeys(params.projectId, params.environment.walletApiUrl);
-    this.guestLockName = `oms-wallet-guest-reauth:${storageKeys.scope}`;
-    this.redirectStore = new RedirectStore(
+    const redirectStore = new RedirectStore(
       params.redirectAuthStorage ?? defaultRedirectAuthStorage(),
       storageKeys.redirectAuth
     );
     const usesDefaultSigner = params.credentialSigner === undefined;
     const mainSigner =
       params.credentialSigner ?? new WebCryptoP256CredentialSigner(storageKeys.webCryptoCredential);
-    this.guestSigner =
+    const guestSigner =
       params.guestCredentialSigner ??
       (usesDefaultSigner
         ? new WebCryptoP256CredentialSigner(storageKeys.webCryptoGuestCredential)
         : undefined);
-    this.sessionStore = new SessionStore({
+    const sessionStore = new SessionStore({
       storage: params.storage ?? createDefaultStorage(),
       keys: storageKeys,
       scope: {
@@ -281,27 +208,27 @@ export class WalletClientImpl implements WalletClient {
         walletApiUrl: params.environment.walletApiUrl,
         indexerGatewayUrl: params.environment.indexerGatewayUrl
       },
-      acceptsGuestSlot: !!this.guestSigner
+      acceptsGuestSlot: !!guestSigner
     });
     this.api = new WaasApi({
       environment: params.environment,
       projectId: params.projectId,
       publishableKey: () => this.publishableKey,
-      signers: { main: mainSigner, guest: this.guestSigner },
+      signers: { main: mainSigner, guest: guestSigner },
       trustedPcr0s: params.trustedPcr0s,
       endorsement: params.endorsement,
       observe: (at, send) => this.sessions.observe(at, send)
     });
     this.sessions = new Sessions(
-      this.sessionStore,
-      this.redirectStore,
+      sessionStore,
+      redirectStore,
       {
         main: {
           signer: mainSigner,
           defaultRecordId: usesDefaultSigner ? storageKeys.webCryptoCredential : undefined
         },
-        guest: this.guestSigner && {
-          signer: this.guestSigner,
+        guest: guestSigner && {
+          signer: guestSigner,
           defaultRecordId:
             usesDefaultSigner && params.guestCredentialSigner === undefined
               ? storageKeys.webCryptoGuestCredential
@@ -311,9 +238,28 @@ export class WalletClientImpl implements WalletClient {
       storageKeys.session,
       (at) => this.api.credential(at).getCredential()
     );
-    this.sessions.renew = (at) => this.renewGuest(at);
     this.calls = new WalletCalls(this.sessions);
     this.wallets = new Wallets(this.api, this.sessions, this.calls);
+    this.guest = new Guest(
+      this.api,
+      this.sessions,
+      this.wallets,
+      this.calls,
+      sessionStore,
+      guestSigner,
+      `oms-wallet-guest-reauth:${storageKeys.scope}`
+    );
+    this.sessions.renew = (at) => this.guest.renew(at);
+    this.auth = new Auth(this.api, this.sessions, this.wallets, this.guest);
+    this.redirects = new OidcRedirects(
+      this.api,
+      this.sessions,
+      this.auth,
+      this.guest,
+      redirectStore,
+      params.environment,
+      params.projectId
+    );
     this.indexerClient = new IndexerClientImpl({
       publishableKey: params.publishableKey,
       environment: params.environment
@@ -357,27 +303,7 @@ export class WalletClientImpl implements WalletClient {
    * After this resolves, show your OTP entry UI and pass the code to `completeEmailAuth`.
    */
   async startEmailAuth(params: StartEmailAuthParams): Promise<void> {
-    return this.sessions.run(WalletOperation.startEmailAuth, async () => {
-      const sessionLifetimeSeconds = this.sessionLifetimeSeconds(
-        params.sessionLifetimeSeconds,
-        WalletOperation.startEmailAuth
-      );
-      const at = await this.sessions.begin(WalletOperation.startEmailAuth);
-      const request: CommitVerifierRequest = {
-        identityType: IdentityType.Email,
-        authMode: GeneratedAuthMode.OTP,
-        metadata: {},
-        handle: params.email
-      };
-      const response = await this.api.auth(at).commitVerifier(request);
-      this.sessions.requireCurrent(at, WalletOperation.startEmailAuth);
-      at.emailCode = {
-        email: params.email,
-        verifier: response.verifier,
-        challenge: response.challenge,
-        sessionLifetimeSeconds
-      };
-    });
+    return this.auth.startEmail(params);
   }
 
   /**
@@ -399,51 +325,7 @@ export class WalletClientImpl implements WalletClient {
   async completeEmailAuth(
     params: CompleteEmailAuthParams
   ): Promise<CompleteEmailAuthResult | PendingWalletSelection> {
-    return this.sessions.run(WalletOperation.completeEmailAuth, async () => {
-      const completionParams: EmailAuthCompletionParams = {
-        code: params.code,
-        walletType: params.walletType ?? WalletType.Ethereum,
-        walletSelection: params.walletSelection ?? 'automatic'
-      };
-      const at = this.sessions.current;
-      const attempt = at instanceof Idle ? at.emailCode : undefined;
-      if (!(at instanceof Idle) || !attempt) {
-        throw new OMSWalletSessionError({
-          operation: WalletOperation.completeEmailAuth,
-          message: 'No email sign-in in progress. Call startEmailAuth first.'
-        });
-      }
-      const completion = attempt.completion;
-      if (completion) {
-        if (!sameEmailAuthCompletionParams(completion.params, completionParams)) {
-          throw new OMSWalletSessionError({
-            operation: WalletOperation.completeEmailAuth,
-            message: 'Email auth completion is already in flight'
-          });
-        }
-        return completion.promise;
-      }
-
-      const promise: Promise<CompleteEmailAuthResult | PendingWalletSelection> =
-        this.completeEmailAuthAttempt(at, attempt, completionParams).catch((error) => {
-          const sdkError = toOMSWalletError(error, WalletOperation.completeEmailAuth);
-          if (at.emailCode === attempt && attempt.completion?.promise === promise) {
-            // An unverifiable response may mean the answer was already used, so a retry must
-            // start sign-in again rather than resubmit this verifier.
-            if (
-              sdkError.code === 'OMS_AUTH_COMMITMENT_CONSUMED' ||
-              sdkError.code === 'OMS_ATTESTATION_VERIFICATION_FAILED'
-            ) {
-              at.emailCode = undefined;
-            } else {
-              attempt.completion = undefined;
-            }
-          }
-          throw sdkError;
-        });
-      attempt.completion = { params: completionParams, promise };
-      return promise;
-    });
+    return this.auth.completeEmail(params);
   }
 
   /**
@@ -465,51 +347,7 @@ export class WalletClientImpl implements WalletClient {
   async signInWithOidcIdToken(
     params: SignInWithOidcIdTokenParams
   ): Promise<CompleteOidcIdTokenAuthResult | PendingWalletSelection> {
-    return this.sessions.run(WalletOperation.signInWithOidcIdToken, async () => {
-      // Invalid input leaves the current session alone.
-      const sessionLifetimeSeconds = this.sessionLifetimeSeconds(
-        params.sessionLifetimeSeconds,
-        WalletOperation.signInWithOidcIdToken
-      );
-      const idTokenExpiresAt = oidcIdTokenExpiresAtEpochSeconds(params.idToken);
-      const at = await this.sessions.begin(WalletOperation.signInWithOidcIdToken);
-      const requireCurrentAuth = () =>
-        this.sessions.requireCurrent(at, WalletOperation.signInWithOidcIdToken);
-
-      const handle = await oidcIdTokenHandleHash(params.idToken);
-      requireCurrentAuth();
-      const commitment = await this.api.auth(at).commitVerifier({
-        identityType: IdentityType.OIDC,
-        authMode: GeneratedAuthMode.IDToken,
-        metadata: {
-          iss: params.issuer,
-          aud: params.audience,
-          exp: idTokenExpiresAt.toString()
-        },
-        handle
-      });
-      requireCurrentAuth();
-      const completeRequest: CompleteAuthRequest = {
-        identityType: IdentityType.OIDC,
-        authMode: GeneratedAuthMode.IDToken,
-        verifier: commitment.verifier,
-        answer: params.idToken,
-        lifetime: sessionLifetimeSeconds
-      };
-      const sentAt = Date.now();
-      const response = await this.api.auth(at).completeAuth(completeRequest);
-      requireCurrentAuth();
-      return this.completeWalletAuth(
-        at,
-        response,
-        { sentAt, lifetimeSeconds: sessionLifetimeSeconds },
-        params.walletType ?? WalletType.Ethereum,
-        params.walletSelection ?? 'automatic',
-        this.oidcIdTokenSessionAuthFromParams(params, response),
-        WalletOperation.signInWithOidcIdToken,
-        requireCurrentAuth
-      );
-    });
+    return this.auth.signInWithIdToken(params);
   }
 
   /**
@@ -521,134 +359,7 @@ export class WalletClientImpl implements WalletClient {
   async startOidcRedirectAuth(
     params: StartOidcRedirectAuthParams
   ): Promise<StartOidcRedirectAuthResult> {
-    return this.sessions.run(WalletOperation.startOidcRedirectAuth, async () => {
-      const previousSession = this.session;
-      const redirect = this.resolveOidcRedirect(params, 'startOidcRedirectAuth');
-      const sessionLifetimeSeconds =
-        params.sessionLifetimeSeconds === undefined
-          ? undefined
-          : this.sessionLifetimeSeconds(
-              params.sessionLifetimeSeconds,
-              WalletOperation.startOidcRedirectAuth
-            );
-      const at = await this.sessions.begin(WalletOperation.startOidcRedirectAuth);
-      return this.beginOidcRedirect(redirect, WalletOperation.startOidcRedirectAuth, {
-        at,
-        walletType: params.walletType ?? WalletType.Ethereum,
-        walletSelection: params.walletSelection,
-        sessionLifetimeSeconds,
-        loginHint: params.loginHint ?? previousSession?.auth.email
-      });
-    });
-  }
-
-  private resolveOidcRedirect(
-    params: StartOidcRedirectLinkParams,
-    method: string
-  ): ResolvedOidcRedirect {
-    this.redirectStore.requireStorage();
-    const providerValue = params.provider;
-    const provider = resolveOidcProviderConfig(providerValue);
-    const isOmsRelayProvider = isOmsRelayOidcProvider(providerValue);
-    const providerRedirectUri = isOmsRelayProvider
-      ? this.derivedOmsRelayRedirectUri(providerValue.provider)
-      : providerValue.providerRedirectUri;
-    if (!providerRedirectUri) {
-      throw new Error('OIDC provider requires providerRedirectUri');
-    }
-    requireParamsForOidcProvider(params);
-    const omsRelayReturnUri =
-      params.omsRelayReturnUri ??
-      (isOmsRelayProvider
-        ? redirectUriFromCurrentUrl(this.browserCurrentUrl(method, 'omsRelayReturnUri'))
-        : undefined);
-    return {
-      provider,
-      authMode: this.resolveOidcAuthMode(provider),
-      providerRedirectUri,
-      omsRelayReturnUri,
-      authorizeParams: isOmsRelayProvider
-        ? provider.authorizeParams
-        : { ...provider.authorizeParams, ...params.authorizeParams }
-    };
-  }
-
-  /** Commits the verifier, saves the pending redirect and returns the provider URL. */
-  private async beginOidcRedirect(
-    redirect: ResolvedOidcRedirect,
-    operation: WalletOperation,
-    options: {
-      /** The state the redirect was asked for in. */
-      at: State;
-      walletType: WalletType;
-      walletSelection?: WalletSelectionBehavior;
-      sessionLifetimeSeconds?: number;
-      loginHint: string | undefined;
-      linkWalletIds?: string[];
-    }
-  ): Promise<StartOidcRedirectAuthResult> {
-    const { provider, authMode, providerRedirectUri, omsRelayReturnUri } = redirect;
-    const { at } = options;
-    const signer = this.sessions.signer(at.slot);
-    const requireCurrentAuth = () => this.sessions.requireCurrent(at, operation);
-    requireCurrentAuth();
-    const isOAuth2 = provider.identityType === 'oauth2';
-    const request: CommitVerifierRequest = {
-      identityType: isOAuth2 ? IdentityType.OAuth2 : IdentityType.OIDC,
-      authMode: toGeneratedAuthMode(authMode),
-      metadata: {
-        iss: provider.issuer,
-        aud: provider.clientId,
-        redirect_uri: providerRedirectUri
-      },
-      ...(options.linkWalletIds ? { purpose: GeneratedAuthPurpose.Link } : {})
-    };
-    const response = await this.api.auth(at).commitVerifier(request);
-    requireCurrentAuth();
-    const signerCredentialId = await signer.credentialId();
-    requireCurrentAuth();
-    const nonce = generateOidcNonce();
-    const state = encodeOidcState({
-      nonce,
-      scope: this.projectId,
-      ...(omsRelayReturnUri ? { redirect_uri: omsRelayReturnUri } : {})
-    });
-
-    const pending: PendingOidcRedirectAuth = {
-      verifier: response.verifier,
-      nonce,
-      authMode,
-      ...(isOAuth2 ? { identityType: 'oauth2' as const } : {}),
-      ...(options.linkWalletIds ? { linkWalletIds: options.linkWalletIds } : {}),
-      provider: this.sessionProviderFromOidcProvider(provider),
-      providerLabel: this.sessionProviderLabelFromOidcProvider(provider),
-      walletType: options.walletType,
-      walletSelection: options.walletSelection,
-      sessionLifetimeSeconds: options.sessionLifetimeSeconds,
-      signerCredentialId,
-      signerKeyType: signer.signingAlgorithm,
-      expectedCallbackUri: omsRelayReturnUri ?? providerRedirectUri,
-      issuer: provider.issuer,
-      projectId: this.projectId
-    };
-    this.redirectStore.save(pending);
-
-    const url = buildOidcAuthorizationUrl({
-      authorizationUrl: provider.authorizationUrl,
-      clientId: provider.clientId,
-      redirectUri: providerRedirectUri,
-      scopes: this.resolveOidcScopes(provider),
-      state,
-      challenge: response.challenge,
-      usePkce: authMode === AuthMode.AuthCodePKCE,
-      authorizeParams: redirect.authorizeParams,
-      loginHint: this.loginHintForProvider(provider, options.loginHint)
-    });
-    requireCurrentAuth();
-
-    return {
-      authorizationUrl: url
-    };
+    return this.redirects.startSignIn(params);
   }
 
   /**
@@ -672,182 +383,15 @@ export class WalletClientImpl implements WalletClient {
   async completeOidcRedirectAuth(
     params: CompleteOidcRedirectAuthParams = {}
   ): Promise<CompleteOidcRedirectAuthResult | PendingWalletSelection | void> {
-    return this.sessions.run(WalletOperation.completeOidcRedirectAuth, async (at) => {
-      let consumed: PendingOidcRedirectAuth | undefined;
-      const requireCurrentAuth = () =>
-        this.sessions.requireCurrent(at, WalletOperation.completeOidcRedirectAuth);
-
-      try {
-        const taken = await this.takeOidcRedirectCallback(
-          params,
-          WalletOperation.completeOidcRedirectAuth,
-          'completeOidcRedirectAuth',
-          false,
-          (pending) => {
-            consumed = pending;
-          }
-        );
-        if (!taken) return undefined;
-        const { pending, code } = taken;
-        const walletSelection = params.walletSelection ?? pending.walletSelection ?? 'automatic';
-        const sessionLifetimeSeconds = this.sessionLifetimeSeconds(
-          params.sessionLifetimeSeconds ?? pending.sessionLifetimeSeconds,
-          WalletOperation.completeOidcRedirectAuth
-        );
-        requireCurrentAuth();
-
-        const request: CompleteAuthRequest = {
-          identityType: pending.identityType === 'oauth2' ? IdentityType.OAuth2 : IdentityType.OIDC,
-          authMode: toGeneratedAuthMode(pending.authMode),
-          verifier: pending.verifier,
-          answer: code,
-          lifetime: sessionLifetimeSeconds
-        };
-        const sentAt = Date.now();
-        const response = await this.api.auth(at).completeAuth(request);
-        requireCurrentAuth();
-        const result = await this.completeWalletAuth(
-          at,
-          response,
-          { sentAt, lifetimeSeconds: sessionLifetimeSeconds },
-          pending.walletType,
-          walletSelection,
-          this.oidcRedirectSessionAuthFromPending(pending, response),
-          WalletOperation.completeOidcRedirectAuth,
-          requireCurrentAuth
-        );
-
-        if (walletSelection === 'automatic' && !this.activeWallet) {
-          throw new Error('OIDC auth completed without an active wallet');
-        }
-
-        return result;
-      } finally {
-        if (consumed) {
-          try {
-            this.redirectStore.clearConsumed(consumed);
-          } catch {
-            // Auth result and primary failure take precedence over best-effort pending-state cleanup.
-          }
-        }
-      }
-    });
-  }
-
-  /**
-   * Reads the provider callback for the pending redirect: undefined when the URL is not its
-   * callback, or the redirect is of the other purpose. Marks the pending redirect consumed
-   * (`onConsumed`) before anything that can fail, so it is never redeemed twice.
-   */
-  private async takeOidcRedirectCallback(
-    params: CompleteOidcRedirectLinkParams,
-    operation: WalletOperation,
-    method: string,
-    link: boolean,
-    onConsumed: (pending: PendingOidcRedirectAuth) => void
-  ): Promise<{ pending: PendingOidcRedirectAuth; code: string } | undefined> {
-    const callbackUrl = params.callbackUrl ?? this.browserCurrentUrl(method, 'callbackUrl');
-    const callback = parseOidcCallbackUrl(callbackUrl);
-    const hasCallbackParams = !!(callback.code || callback.state || callback.error);
-    if (!hasCallbackParams && params.callbackUrl === undefined) return undefined;
-
-    this.redirectStore.requireStorage();
-    if (!callback.state || (!callback.code && !callback.error)) {
-      throw new Error('OIDC callback URL is missing code or state');
-    }
-    const pending = this.redirectStore.load();
-    this.validateOidcState(callback.state, pending);
-    if (!matchesRedirectUri(callbackUrl, pending.expectedCallbackUri)) return undefined;
-    if ((pending.linkWalletIds !== undefined) !== link) return undefined;
-    if (pending.consumed) {
-      throw new Error('No pending OIDC redirect auth found');
-    }
-    this.redirectStore.markConsumed(pending);
-    onConsumed(pending);
-
-    if (params.cleanUrl ?? params.callbackUrl === undefined) {
-      this.replaceOidcCallbackUrl(callbackUrl, params.replaceUrl);
-    }
-    if (callback.error === 'access_denied' || callback.error === 'user_cancelled_authorize') {
-      throw new OMSWalletSessionError({
-        code: 'OMS_SIGN_IN_CANCELLED',
-        operation,
-        retryable: false,
-        message: 'The sign-in was cancelled.'
-      });
-    }
-    if (callback.error) {
-      throw new Error(
-        callback.errorDescription || `OIDC provider returned error: ${callback.error}`
-      );
-    }
-    if (!callback.code) {
-      throw new Error('OIDC callback URL is missing code or state');
-    }
-    await this.validatePendingOidcRedirectSigner(pending, operation);
-    return { pending, code: callback.code };
+    return this.redirects.completeSignIn(params);
   }
 
   async signInAsGuest(params: SignInAsGuestParams = {}): Promise<WalletActivationResult> {
-    return this.sessions.run(WalletOperation.signInAsGuest, async () => {
-      const operation = WalletOperation.signInAsGuest;
-      this.requireGuestSigner(operation);
-      const walletType = params.walletType ?? WalletType.Ethereum;
-      const at = await this.sessions.begin(operation, 'guest');
-      try {
-        const record = this.sessionStore.loadGuest();
-        const { response, sent } = await this.authenticateGuest(at, operation);
-        this.sessions.requireCurrent(at, operation);
-        const storedWalletId = record?.walletIds[walletType];
-        let wallet: WalletAccount;
-        if (storedWalletId) {
-          // Never a new wallet in its place: the guest's funds are in this one.
-          wallet = await this.wallets.use(at, storedWalletId).catch((error: unknown) => {
-            // Any other failure says nothing about the key: the app can retry the sign-in.
-            throw isWalletNotFoundError(error) ? guestWalletUnreachable(error, operation) : error;
-          });
-        } else {
-          const owned = (await this.wallets.listFrom(at, response)).find(
-            (candidate) => candidate.type === walletType
-          );
-          wallet = owned
-            ? await this.wallets.use(at, owned.id)
-            : await this.wallets.create(at, walletType);
-        }
-        this.sessions.requireCurrent(at, operation);
-        this.sessionStore.saveGuest({ ...record?.walletIds, [walletType]: wallet.id }, operation);
-        const signIn = await this.signInOf(at.slot, response, sent, {
-          type: 'guest',
-          email: undefined
-        });
-        this.sessions.install(at, signIn, { kind: 'wallet', wallet }, sent.sentAt, operation);
-        return { wallet: { ...wallet } };
-      } catch (error) {
-        if (this.sessions.current === at) at.slot = 'main';
-        throw error;
-      }
-    });
+    return this.guest.signIn(params);
   }
 
   async deleteGuestAccount(): Promise<void> {
-    return this.sessions.run(WalletOperation.deleteGuestAccount, async (at) => {
-      const operation = WalletOperation.deleteGuestAccount;
-      // A guest session, or a guest sign-in still running. An account's sign-in is left alone.
-      const isGuest =
-        at instanceof Session && at.wallet ? at.signIn.auth.type === 'guest' : at.slot === 'guest';
-      if (isGuest) await this.sessions.end(at, 'signOut', { operation });
-      // An upgraded guest's key signs the linked account's session; it goes when that session ends.
-      if (this.sessions.current.slot !== 'guest') await this.guestSigner?.clear?.();
-      try {
-        this.sessionStore.deleteGuest();
-      } catch (error) {
-        throw new OMSWalletStorageError({
-          operation,
-          message: 'Guest account cleanup failed',
-          cause: error
-        });
-      }
-    });
+    return this.guest.delete();
   }
 
   /** The identities linked to the active wallet. */
@@ -879,98 +423,17 @@ export class WalletClientImpl implements WalletClient {
    * (`OMS_STEP_UP_REQUIRED` otherwise).
    */
   async startEmailLink(params: StartEmailLinkParams): Promise<void> {
-    return this.sessions.run(WalletOperation.startEmailLink, async () => {
-      const callWalletId = this.activeWallet?.id;
-      const at = await this.sessions.require(WalletOperation.startEmailLink);
-      at.emailLink = undefined;
-      const walletIds = await this.linkWalletIds(at, callWalletId, WalletOperation.startEmailLink);
-      const response = await this.api.auth(at).commitVerifier({
-        identityType: IdentityType.Email,
-        authMode: GeneratedAuthMode.OTP,
-        metadata: {},
-        handle: params.email,
-        purpose: GeneratedAuthPurpose.Link
-      });
-      this.sessions.requireCurrent(at, WalletOperation.startEmailLink);
-      at.emailLink = {
-        verifier: response.verifier,
-        challenge: response.challenge,
-        walletIds,
-        email: params.email
-      };
-    });
+    return this.auth.startEmailLink(params);
   }
 
   /** Links the email `startEmailLink` sent the code to. The signed-in identity stays signed in. */
   async completeEmailLink(params: CompleteEmailLinkParams): Promise<void> {
-    return this.sessions.run(WalletOperation.completeEmailLink, async (at) => {
-      const attempt = at instanceof Session ? at.emailLink : undefined;
-      if (!(at instanceof Session) || !attempt) {
-        throw new OMSWalletSessionError({
-          operation: WalletOperation.completeEmailLink,
-          message: 'No email link in progress. Call startEmailLink first.'
-        });
-      }
-      await this.sessions.require(WalletOperation.completeEmailLink);
-      const answer = await hashEmailAuthAnswer(attempt.challenge, params.code);
-      try {
-        await this.linkAccount(
-          at,
-          attempt.walletIds,
-          {
-            identityType: IdentityType.Email,
-            authMode: GeneratedAuthMode.OTP,
-            verifier: attempt.verifier,
-            answer
-          },
-          (response) => this.emailSessionAuthFromResponse(response, attempt.email),
-          WalletOperation.completeEmailLink
-        );
-      } catch (error) {
-        const code = toOMSWalletError(error, WalletOperation.completeEmailLink).code;
-        if (
-          code === 'OMS_AUTH_COMMITMENT_CONSUMED' ||
-          code === 'OMS_ATTESTATION_VERIFICATION_FAILED'
-        ) {
-          at.emailLink = undefined;
-        }
-        throw error;
-      }
-      if (at.emailLink === attempt) at.emailLink = undefined;
-    });
+    return this.auth.completeEmailLink(params);
   }
 
   /** Links the identity of an app-provided OIDC ID token to the active wallet. */
   async linkOidcIdToken(params: LinkOidcIdTokenParams): Promise<void> {
-    return this.sessions.run(WalletOperation.linkOidcIdToken, async () => {
-      const walletId = this.activeWallet?.id;
-      const at = await this.sessions.require(WalletOperation.linkOidcIdToken);
-      const walletIds = await this.linkWalletIds(at, walletId, WalletOperation.linkOidcIdToken);
-      const commitment = await this.api.auth(at).commitVerifier({
-        identityType: IdentityType.OIDC,
-        authMode: GeneratedAuthMode.IDToken,
-        metadata: {
-          iss: params.issuer,
-          aud: params.audience,
-          exp: oidcIdTokenExpiresAtEpochSeconds(params.idToken).toString()
-        },
-        handle: await oidcIdTokenHandleHash(params.idToken),
-        purpose: GeneratedAuthPurpose.Link
-      });
-      this.sessions.requireCurrent(at, WalletOperation.linkOidcIdToken);
-      await this.linkAccount(
-        at,
-        walletIds,
-        {
-          identityType: IdentityType.OIDC,
-          authMode: GeneratedAuthMode.IDToken,
-          verifier: commitment.verifier,
-          answer: params.idToken
-        },
-        (response) => this.oidcIdTokenSessionAuthFromParams(params, response),
-        WalletOperation.linkOidcIdToken
-      );
-    });
+    return this.auth.linkIdToken(params);
   }
 
   /**
@@ -980,22 +443,7 @@ export class WalletClientImpl implements WalletClient {
   async startOidcRedirectLink(
     params: StartOidcRedirectLinkParams
   ): Promise<StartOidcRedirectAuthResult> {
-    return this.sessions.run(WalletOperation.startOidcRedirectLink, async () => {
-      const walletId = this.activeWallet?.id;
-      const redirect = this.resolveOidcRedirect(params, 'startOidcRedirectLink');
-      const at = await this.sessions.require(WalletOperation.startOidcRedirectLink);
-      const linkWalletIds = await this.linkWalletIds(
-        at,
-        walletId,
-        WalletOperation.startOidcRedirectLink
-      );
-      return this.beginOidcRedirect(redirect, WalletOperation.startOidcRedirectLink, {
-        at,
-        walletType: at.wallet!.type,
-        loginHint: params.loginHint,
-        linkWalletIds
-      });
-    });
+    return this.redirects.startLink(params);
   }
 
   /**
@@ -1003,52 +451,7 @@ export class WalletClientImpl implements WalletClient {
    * that redirect's callback.
    */
   async completeOidcRedirectLink(params: CompleteOidcRedirectLinkParams = {}): Promise<boolean> {
-    return this.sessions.run(WalletOperation.completeOidcRedirectLink, async () => {
-      let consumed: PendingOidcRedirectAuth | undefined;
-      try {
-        const taken = await this.takeOidcRedirectCallback(
-          params,
-          WalletOperation.completeOidcRedirectLink,
-          'completeOidcRedirectLink',
-          true,
-          (pending) => {
-            consumed = pending;
-          }
-        );
-        if (!taken) return false;
-        const { pending, code } = taken;
-        const at = await this.sessions.require(WalletOperation.completeOidcRedirectLink);
-        const walletIds = pending.linkWalletIds!;
-        if (!walletIds.includes(at.wallet!.id)) {
-          throw new OMSWalletSessionError({
-            operation: WalletOperation.completeOidcRedirectLink,
-            message: 'The active wallet changed since the link started'
-          });
-        }
-        await this.linkAccount(
-          at,
-          walletIds,
-          {
-            identityType:
-              pending.identityType === 'oauth2' ? IdentityType.OAuth2 : IdentityType.OIDC,
-            authMode: toGeneratedAuthMode(pending.authMode),
-            verifier: pending.verifier,
-            answer: code
-          },
-          (response) => this.oidcRedirectSessionAuthFromPending(pending, response),
-          WalletOperation.completeOidcRedirectLink
-        );
-        return true;
-      } finally {
-        if (consumed) {
-          try {
-            this.redirectStore.clearConsumed(consumed);
-          } catch {
-            // The link result and primary failure take precedence over best-effort cleanup.
-          }
-        }
-      }
-    });
+    return this.redirects.completeLink(params);
   }
 
   /**
@@ -1072,29 +475,7 @@ export class WalletClientImpl implements WalletClient {
    * Browser convenience wrapper that starts an OIDC redirect and navigates to the provider.
    */
   async signInWithOidcRedirect(params: SignInWithOidcRedirectParams): Promise<void> {
-    return this.sessions.run(WalletOperation.signInWithOidcRedirect, async () => {
-      // Checked here as well so that the error names this operation.
-      requireParamsForOidcProvider(params);
-      const providerParams = isOmsRelayOidcProvider(params.provider)
-        ? {
-            provider: params.provider,
-            omsRelayReturnUri:
-              params.omsRelayReturnUri ??
-              redirectUriFromCurrentUrl(
-                params.currentUrl ?? this.browserCurrentUrl('signInWithOidcRedirect', 'currentUrl')
-              )
-          }
-        : { provider: params.provider, authorizeParams: params.authorizeParams };
-      const result = await this.startOidcRedirectAuth({
-        ...providerParams,
-        walletType: params.walletType,
-        walletSelection: params.walletSelection,
-        sessionLifetimeSeconds: params.sessionLifetimeSeconds,
-        loginHint: params.loginHint
-      });
-      const assignUrl = params.assignUrl ?? this.browserAssignUrl();
-      assignUrl(result.authorizationUrl);
-    });
+    return this.redirects.signIn(params);
   }
 
   async signOut(): Promise<void> {
@@ -1679,475 +1060,6 @@ export class WalletClientImpl implements WalletClient {
     });
   }
 
-  private requireGuestSigner(operation: WalletOperation): CredentialSigner {
-    if (!this.guestSigner) {
-      throw new OMSWalletValidationError({
-        operation,
-        message: 'Guest sign-in with a custom credentialSigner requires guestCredentialSigner'
-      });
-    }
-    return this.guestSigner;
-  }
-
-  /**
-   * Signs in with the guest key. The key signs in again whenever the credential ends, so a guest
-   * always gets the default lifetime.
-   */
-  private async authenticateGuest(
-    at: State,
-    operation: WalletOperation
-  ): Promise<{
-    response: CompleteAuthResponse;
-    sent: CompleteAuthSent;
-  }> {
-    const lifetimeSeconds = DEFAULT_SESSION_LIFETIME_SECONDS;
-    const commitment = await this.api.auth(at).commitVerifier({
-      identityType: IdentityType.Device,
-      authMode: GeneratedAuthMode.Device,
-      metadata: {}
-    });
-    this.sessions.requireCurrent(at, operation);
-    const sentAt = Date.now();
-    const response = await this.api.auth(at).completeAuth({
-      identityType: IdentityType.Device,
-      authMode: GeneratedAuthMode.Device,
-      verifier: commitment.verifier,
-      answer: '',
-      lifetime: lifetimeSeconds
-    });
-    if (response.identity?.type !== IdentityType.Device) {
-      throw invalidResponseError('Guest sign-in returned a non-device identity');
-    }
-    return { response, sent: { sentAt, lifetimeSeconds } };
-  }
-
-  /**
-   * Signs the guest in again with its key and binds the active wallet to the new sign-in. With
-   * `bindOwnedWallets`, it first binds every other wallet the guest owns. Returns the IDs bound.
-   * Call it inside `withGuestKey`.
-   */
-  private async refreshGuestSession(
-    at: Session,
-    operation: WalletOperation,
-    bindOwnedWallets: boolean
-  ): Promise<string[]> {
-    const activeWalletId = at.wallet!.id;
-    const { response, sent } = await this.authenticateGuest(at, operation);
-    this.sessions.requireCurrent(at, operation);
-    const bound: string[] = [];
-    if (bindOwnedWallets) {
-      const owned = await this.wallets.listFrom(at, response);
-      this.sessions.requireCurrent(at, operation);
-      for (const walletId of new Set(owned.map((wallet) => wallet.id))) {
-        if (walletId === activeWalletId) continue;
-        try {
-          await this.wallets.use(at, walletId);
-          bound.push(walletId);
-        } catch (error) {
-          // Linked to another account since. Any other failure fails the link: a wallet left out
-          // of it would stay with the guest key alone, which goes when the upgraded session ends.
-          if (!isWalletNotFoundError(error)) throw error;
-        }
-      }
-    }
-    const signIn = await this.signInOf(at.slot, response, sent, {
-      type: 'guest',
-      email: undefined
-    });
-    let walletId: string;
-    let wallet: WalletAccount;
-    do {
-      // The app may switch wallets meanwhile: the one active at the end is bound and kept.
-      walletId = at.wallet!.id;
-      wallet = await this.wallets.use(at, walletId).catch((error: unknown) => {
-        throw isWalletNotFoundError(error) ? guestWalletUnreachable(error, operation) : error;
-      });
-      this.sessions.requireCurrent(at, operation);
-    } while (walletId !== at.wallet!.id);
-    this.sessions.update(at, { signIn, wallet, sentAt: sent.sentAt }, operation, {
-      reason: 'expiryUpdated'
-    });
-    return [...new Set([...bound, activeWalletId, walletId])];
-  }
-
-  /**
-   * Keeps a guest session going past its credential's end by signing in again with the guest key.
-   * Resolves whether the session continues.
-   */
-  private renewGuest(at: Session): Promise<boolean> {
-    if (
-      at.signIn.auth.type !== 'guest' ||
-      at.slot !== 'guest' ||
-      !at.wallet ||
-      this.sessions.current !== at
-    ) {
-      return Promise.resolve(false);
-    }
-    if (!at.renewal) {
-      // Tabs share the guest key: one signs in again, the others adopt its stored session.
-      const signInAgain = () =>
-        withWebLock(this.guestLockName, undefined, async () => {
-          if (this.sessions.current !== at) return false;
-          // An upgrade that finished first leaves a fresh account session.
-          if (at.signIn.auth.type !== 'guest') return true;
-          // A key that is gone would sign in as a new guest, who cannot reach this wallet.
-          if (!(await this.sessions.holdsKey(at))) return false;
-          // Signed out in another tab: follow that instead of signing in again.
-          if (!this.sessionStore.read()) {
-            await this.sessions.reconcileOnce();
-            return false;
-          }
-          if (this.adoptRenewedGuestSession(at)) return true;
-          await this.refreshGuestSession(at, WalletOperation.signInAsGuest, false);
-          return true;
-        });
-      const attempt = this.withGuestKey(signInAgain).catch(() => false);
-      at.renewal = attempt;
-      void attempt.finally(() => {
-        if (at.renewal === attempt) at.renewal = undefined;
-      });
-    }
-    return at.renewal;
-  }
-
-  /** Takes the later expiry of a guest sign-in another tab stored for this key. */
-  private adoptRenewedGuestSession(at: Session): boolean {
-    const stored = this.sessionStore.load()?.record;
-    if (
-      !stored ||
-      this.sessions.current !== at ||
-      stored.auth.type !== 'guest' ||
-      stored.signerSlot !== 'guest' ||
-      stored.wallet.id !== at.wallet?.id ||
-      !sameCredential(stored.signerCredentialId, at.signIn.signerCredentialId) ||
-      !(Date.parse(stored.expiresAt) > Math.max(Date.now(), Date.parse(at.signIn.expiresAt)))
-    ) {
-      return false;
-    }
-    at.readAt = Date.now();
-    this.sessions.follow(at, stored);
-    return true;
-  }
-
-  /**
-   * The wallets a link adds the account to: `walletId`, the wallet the link was called for, or for a
-   * guest every guest wallet, after signing in again so the link passes the step-up check.
-   */
-  private async linkWalletIds(
-    at: Session,
-    walletId: string | undefined,
-    operation: WalletOperation
-  ): Promise<string[]> {
-    const callWalletId = this.calls.requireCurrent(at, walletId, operation);
-    if (at.signIn.auth.type !== 'guest') return [callWalletId];
-    return this.withGuestKey(async () => {
-      this.sessions.requireCurrent(at, operation);
-      if (at.upgrade) await this.settleGuestUpgrade(at, operation);
-      if (at.signIn.auth.type !== 'guest')
-        return [this.calls.requireCurrent(at, walletId, operation)];
-      return this.refreshGuestSession(at, operation, true);
-    });
-  }
-
-  /** Runs `action` once no other guest sign-in or guest link is running. */
-  private withGuestKey<T>(action: () => Promise<T>): Promise<T> {
-    const result = this.guestKeyQueue.then(action);
-    this.guestKeyQueue = result.catch(() => {});
-    return result;
-  }
-
-  /**
-   * Links the verified account to `walletIds`. A guest's session switches to that account, which
-   * replaces the guest on its wallets; the guest key keeps signing the session.
-   */
-  private async linkAccount(
-    at: Session,
-    walletIds: string[],
-    request: Omit<LinkAndSwitchAccountRequest, 'walletIds' | 'lifetime'>,
-    authOf: (response: LinkedSignIn) => OMSWalletSessionAuth,
-    operation: WalletOperation
-  ): Promise<void> {
-    if (at.signIn.auth.type === 'guest') {
-      const upgraded = await this.withGuestKey(async () => {
-        this.sessions.requireCurrent(at, operation);
-        const unsettled = at.upgrade;
-        if (unsettled && (await this.settleGuestUpgrade(at, operation))) {
-          return unsettled.verifier === request.verifier;
-        }
-        if (at.signIn.auth.type !== 'guest') return false;
-        await this.upgradeGuest(at, walletIds, request, authOf, operation);
-        return true;
-      });
-      if (upgraded) return;
-    }
-    await this.api.auth(at).linkAccount({ ...request, walletIds });
-  }
-
-  /** Moves the guest's wallets, session and key to the verified account. */
-  private async upgradeGuest(
-    at: Session,
-    walletIds: string[],
-    request: Omit<LinkAndSwitchAccountRequest, 'walletIds' | 'lifetime'>,
-    authOf: (response: LinkedSignIn) => OMSWalletSessionAuth,
-    operation: WalletOperation
-  ): Promise<void> {
-    const lifetimeSeconds = DEFAULT_SESSION_LIFETIME_SECONDS;
-    const linkAndSwitch = async (ids: string[]): Promise<void> => {
-      const sent = { sentAt: Date.now(), lifetimeSeconds };
-      const signal = new AbortController().signal;
-      at.upgrade = {
-        identityType: request.identityType,
-        verifier: request.verifier,
-        sent,
-        authOf
-      };
-      let response: CompleteAuthResponse;
-      try {
-        response = await this.api
-          .auth(at)
-          .linkAndSwitchAccount(
-            { ...request, walletIds: ids, lifetime: lifetimeSeconds },
-            undefined,
-            signal
-          );
-      } catch (error) {
-        const sdkError = toOMSWalletError(error, operation);
-        if (this.sessions.current !== at) throw error;
-        if (!wasRequestSent(signal) || !isUpgradeOutcomeUnknown(sdkError)) {
-          at.upgrade = undefined;
-          throw error;
-        }
-        // An answer that failed attestation fails the call; the next attempt asks WaaS again.
-        if (sdkError.code === 'OMS_ATTESTATION_VERIFICATION_FAILED') throw error;
-        if (await this.settleGuestUpgrade(at, operation).catch(() => false)) return;
-        throw error;
-      }
-      this.sessions.requireCurrent(at, operation);
-      await this.finishGuestUpgrade(at, response, sent, authOf(response), operation, false);
-    };
-    try {
-      await linkAndSwitch(walletIds);
-    } catch (error) {
-      // A guest sign-in after the upgrade would take the key back from the account.
-      if (this.sessions.current !== at || at.signIn.auth.type !== 'guest') throw error;
-      // A guest sign-in since the link started leaves the other wallets unbound (`Unauthorized`).
-      const needsSignIn =
-        isUnauthorizedError(error) ||
-        toOMSWalletError(error, operation).code === 'OMS_STEP_UP_REQUIRED';
-      if (!needsSignIn) throw error;
-      await linkAndSwitch(await this.refreshGuestSession(at, operation, true));
-    }
-  }
-
-  /**
-   * Asks WaaS whose key signs this session, after an upgrade whose answer was lost, and finishes the
-   * upgrade if it is the account's. Resolves whether it is. The requests are attested like the
-   * upgrade itself: believing a false answer would end with the guest key deleted.
-   */
-  private async settleGuestUpgrade(at: Session, operation: WalletOperation): Promise<boolean> {
-    const unsettled = at.upgrade!;
-    const client = this.api.auth(at);
-    const walletId = at.wallet!.id;
-    await client.useWallet({ walletId });
-    let caller: Account | undefined;
-    let cursor: string | undefined;
-    do {
-      const page = await client.listAccounts({
-        walletId,
-        ...(cursor ? { page: { cursor } } : {})
-      });
-      caller = page.accounts?.find((account) => account.isCaller);
-      cursor = page.page?.cursor || undefined;
-    } while (!caller && cursor);
-    this.sessions.requireCurrent(at, operation);
-    if (caller?.identity?.type === IdentityType.Device) {
-      at.upgrade = undefined;
-      return false;
-    }
-    if (!caller || caller.identity?.type !== unsettled.identityType) {
-      throw invalidResponseError('ListAccounts response does not name the linked account');
-    }
-    const { credential } = await client.getCredential();
-    if (!credential || !Number.isFinite(Date.parse(credential.expiresAt))) {
-      throw invalidResponseError('Credential expiry response is invalid');
-    }
-    this.sessions.requireCurrent(at, operation);
-    const signIn = { identity: caller.identity, email: caller.email, credential };
-    await this.finishGuestUpgrade(
-      at,
-      signIn,
-      unsettled.sent,
-      unsettled.authOf(signIn),
-      operation,
-      at.wallet!.id === walletId
-    );
-    return true;
-  }
-
-  /** Makes the session the account's. WaaS has switched the key, so nothing here undoes that. */
-  private async finishGuestUpgrade(
-    at: Session,
-    response: Pick<CompleteAuthResponse, 'credential'>,
-    sent: CompleteAuthSent,
-    auth: OMSWalletSessionAuth,
-    operation: WalletOperation,
-    walletBound: boolean
-  ): Promise<void> {
-    const signIn = await this.signInOf(at.slot, response, sent, auth);
-    this.sessions.requireCurrent(at, operation);
-    // Stored before the wallet is bound, so a page closed now does not restore a guest.
-    this.sessions.update(at, { signIn, wallet: at.wallet!, sentAt: sent.sentAt }, operation, null);
-    at.upgrade = undefined;
-    try {
-      this.sessionStore.deleteGuest();
-    } catch {
-      // The upgrade stands; a stale guest record only points at wallets the key no longer reaches.
-    }
-    try {
-      // The switch leaves the session's wallet bindings dormant.
-      if (!walletBound) await this.bindWalletAfterUpgrade(at, operation);
-    } finally {
-      if (this.sessions.current === at) this.sessions.events.publish({ reason: 'signedIn' });
-    }
-  }
-
-  private async bindWalletAfterUpgrade(at: Session, operation: WalletOperation): Promise<void> {
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        await this.wallets.use(at, at.wallet!.id);
-        return;
-      } catch (error) {
-        const sdkError = toOMSWalletError(error, operation);
-        const waitMs = UPGRADE_BIND_BACKOFF_MS[attempt];
-        if (!sdkError.retryable || waitMs === undefined) throw error;
-        await this.delay(waitMs);
-        this.sessions.requireCurrent(at, operation);
-      }
-    }
-  }
-
-  /**
-   * Requests a new wallet of the requested type from WaaS for the authenticated user. Does not
-   * activate or persist it.
-   */
-  /** What a sign-in with `response` makes the session. */
-  private async signInOf(
-    slot: KeySlot,
-    response: Pick<CompleteAuthResponse, 'credential'>,
-    sent: CompleteAuthSent,
-    auth: OMSWalletSessionAuth
-  ): Promise<SignIn> {
-    const signer = this.sessions.signer(slot);
-    const { expiresAt } = response.credential;
-    const expiryCeiling = lifetimeCap(expiresAt, sent);
-    return {
-      expiresAt,
-      auth,
-      signerCredentialId: await signer.credentialId(),
-      signerKeyType: signer.signingAlgorithm,
-      ...(expiryCeiling ? { expiryCeiling } : {}),
-      ...(slot === 'guest' ? { signerSlot: 'guest' as const } : {})
-    };
-  }
-
-  private async completeWalletAuth(
-    at: State,
-    response: CompleteAuthResponse,
-    sent: CompleteAuthSent,
-    walletType: WalletType,
-    walletSelection: WalletSelectionBehavior,
-    auth: OMSWalletSessionAuth,
-    operation: WalletOperation,
-    requireCurrentAuth: () => void
-  ): Promise<CompleteWalletAuthResult | PendingWalletSelection> {
-    const signIn = await this.signInOf(at.slot, response, sent, auth);
-    const wallets = await this.wallets.listFrom(at, response);
-    // CompleteAuth is the only place WaaS reports preallocated wallets; ListWallets omits them.
-    const claimableWallets = (response.claimable ?? []).map(fromGeneratedWallet);
-    const credential = fromGeneratedAccessGrant(response.credential);
-    const candidateWallets = wallets.filter((wallet) => wallet.type === walletType);
-    requireCurrentAuth();
-
-    if (walletSelection === 'manual') {
-      const offer: Offer = { kind: 'offer', walletType, busy: false };
-      const session = this.sessions.install(at, signIn, offer, sent.sentAt, operation);
-      return this.wallets.selection(session, offer, {
-        wallets: candidateWallets,
-        claimableWallets: claimableWallets.filter((wallet) => wallet.type === walletType),
-        credential
-      });
-    }
-
-    // An owned wallet wins; otherwise claim a preallocated wallet before creating a new one.
-    const wallet = candidateWallets[0];
-    const claimable = wallet
-      ? undefined
-      : claimableWallets.find((claimableWallet) => claimableWallet.type === walletType);
-    const selectedWallet = wallet
-      ? await this.wallets.use(at, wallet.id)
-      : claimable
-        ? await this.wallets.claim(at, claimable.id)
-        : await this.wallets.create(at, walletType);
-    requireCurrentAuth();
-    this.sessions.install(
-      at,
-      signIn,
-      { kind: 'wallet', wallet: selectedWallet },
-      sent.sentAt,
-      operation
-    );
-    const activated = { ...selectedWallet };
-    const resultWallets = wallet ? wallets : [...wallets, activated];
-
-    return {
-      wallet: activated,
-      wallets: resultWallets,
-      claimableWallets: claimable
-        ? claimableWallets.filter((claimableWallet) => claimableWallet.id !== claimable.id)
-        : claimableWallets,
-      credential
-    };
-  }
-
-  private async completeEmailAuthAttempt(
-    at: Idle,
-    attempt: EmailAttempt,
-    params: EmailAuthCompletionParams
-  ): Promise<CompleteEmailAuthResult | PendingWalletSelection> {
-    const requireAttempt = () => {
-      if (this.sessions.current !== at || at.emailCode !== attempt) {
-        throw new OMSWalletSessionError({
-          operation: WalletOperation.completeEmailAuth,
-          message: 'Email auth attempt is no longer active'
-        });
-      }
-    };
-    requireAttempt();
-    const answer = await hashEmailAuthAnswer(attempt.challenge, params.code);
-    requireAttempt();
-
-    const request: CompleteAuthRequest = {
-      identityType: IdentityType.Email,
-      authMode: GeneratedAuthMode.OTP,
-      verifier: attempt.verifier,
-      answer,
-      lifetime: attempt.sessionLifetimeSeconds
-    };
-    const sentAt = Date.now();
-    const response = await this.api.auth(at).completeAuth(request);
-    requireAttempt();
-    return this.completeWalletAuth(
-      at,
-      response,
-      { sentAt, lifetimeSeconds: attempt.sessionLifetimeSeconds },
-      params.walletType,
-      params.walletSelection,
-      this.emailSessionAuthFromResponse(response, attempt.email),
-      WalletOperation.completeEmailAuth,
-      requireAttempt
-    );
-  }
-
   private async *listAccessPagesUnchecked(
     params: ListAccessParams,
     operation: WalletOperation
@@ -2211,139 +1123,6 @@ export class WalletClientImpl implements WalletClient {
       return undefined;
     }
     return type === 'direct' ? CredentialType.Direct : CredentialType.Remote;
-  }
-
-  private emailSessionAuthFromResponse(
-    response: LinkedSignIn,
-    requestedEmail: string
-  ): OMSWalletEmailSessionAuth {
-    return {
-      type: 'email',
-      email: response.email ?? requestedEmail
-    };
-  }
-
-  private oidcIdTokenSessionAuthFromParams(
-    params: SignInWithOidcIdTokenParams,
-    response: LinkedSignIn
-  ): OMSWalletOidcSessionAuth {
-    const issuer = response.identity.iss || params.issuer;
-    return {
-      type: 'oidc',
-      flow: 'id-token',
-      issuer,
-      provider: params.provider ?? builtInOidcConfigForIssuer(issuer)?.provider,
-      providerLabel: params.providerLabel ?? builtInOidcConfigForIssuer(issuer)?.providerLabel,
-      email: response.email
-    };
-  }
-
-  private oidcRedirectSessionAuthFromPending(
-    pending: PendingOidcRedirectAuth,
-    response: LinkedSignIn
-  ): OMSWalletOidcSessionAuth | OMSWalletOAuth2SessionAuth {
-    const issuer = response.identity.iss || pending.issuer;
-    if (pending.identityType === 'oauth2') {
-      return {
-        type: 'oauth2',
-        issuer,
-        provider: pending.provider,
-        providerLabel: pending.providerLabel,
-        email: response.email
-      };
-    }
-    return {
-      type: 'oidc',
-      flow: 'redirect',
-      issuer,
-      provider: pending.provider ?? builtInOidcConfigForIssuer(issuer)?.provider,
-      providerLabel: pending.providerLabel ?? builtInOidcConfigForIssuer(issuer)?.providerLabel,
-      email: response.email
-    };
-  }
-
-  private resolveOidcScopes(provider: ResolvedOidcProviderConfig): string[] {
-    return provider.scopes ? [...provider.scopes] : [];
-  }
-
-  private resolveOidcAuthMode(provider: ResolvedOidcProviderConfig): OidcAuthMode {
-    return provider.authMode ?? AuthMode.AuthCodePKCE;
-  }
-
-  private sessionProviderFromOidcProvider(
-    provider: ResolvedOidcProviderConfig
-  ): string | undefined {
-    return provider.provider ?? builtInOidcConfigForIssuer(provider.issuer)?.provider;
-  }
-
-  private sessionProviderLabelFromOidcProvider(
-    provider: ResolvedOidcProviderConfig
-  ): string | undefined {
-    return provider.providerLabel ?? builtInOidcConfigForIssuer(provider.issuer)?.providerLabel;
-  }
-
-  private derivedOmsRelayRedirectUri(relayProvider: 'google' | 'apple'): string {
-    return `${this.environment.walletApiUrl.replace(/\/+$/, '')}/auth/waas/callback/${relayProvider}`;
-  }
-
-  private validateOidcState(encodedState: string, pending: PendingOidcRedirectAuth): void {
-    const state = decodeOidcState(encodedState);
-    if (state.nonce !== pending.nonce) {
-      throw new Error('OIDC state nonce mismatch');
-    }
-    if (state.scope !== pending.projectId) {
-      throw new Error('OIDC state scope mismatch');
-    }
-    if (state.redirect_uri !== undefined && state.redirect_uri !== pending.expectedCallbackUri) {
-      throw new Error('OIDC state redirect_uri mismatch');
-    }
-  }
-
-  private async validatePendingOidcRedirectSigner(
-    pending: PendingOidcRedirectAuth,
-    operation: WalletOperation
-  ): Promise<void> {
-    const state = await keyState(this.sessions.signer(this.sessions.current.slot), pending);
-    if (state === 'absent') {
-      throw new OMSWalletSessionError({
-        operation,
-        message: 'No active credential'
-      });
-    }
-    if (state === 'other') {
-      throw new OMSWalletSessionError({
-        operation,
-        message: 'OIDC redirect auth signer mismatch'
-      });
-    }
-  }
-
-  private replaceOidcCallbackUrl(callbackUrl: string, replaceUrl?: (url: string) => void): void {
-    const cleanUrl = cleanOidcCallbackUrl(callbackUrl);
-    if (replaceUrl) {
-      replaceUrl(cleanUrl);
-      return;
-    }
-
-    if (typeof window === 'undefined' || !window.history?.replaceState) {
-      throw new Error('cleanUrl requires replaceUrl or browser history support');
-    }
-
-    window.history.replaceState({}, '', cleanUrl);
-  }
-
-  private browserCurrentUrl(operation: string, requiredParam: string): string {
-    if (typeof window === 'undefined') {
-      throw new Error(`${operation} requires ${requiredParam} outside a browser`);
-    }
-    return window.location.href;
-  }
-
-  private browserAssignUrl(): (url: string) => void {
-    if (typeof window === 'undefined') {
-      throw new Error('signInWithOidcRedirect requires assignUrl outside a browser');
-    }
-    return (url: string) => window.location.assign(url);
   }
 
   /**
@@ -2637,42 +1416,6 @@ export class WalletClientImpl implements WalletClient {
   private delay(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
-
-  private loginHintForProvider(
-    provider: ResolvedOidcProviderConfig,
-    loginHint: string | undefined
-  ): string | undefined {
-    return builtInOidcConfigForIssuer(provider.issuer)?.provider === 'google'
-      ? loginHint
-      : undefined;
-  }
-
-  private sessionLifetimeSeconds(value: number | undefined, operation: WalletOperation): number {
-    const lifetime = value ?? DEFAULT_SESSION_LIFETIME_SECONDS;
-    if (!Number.isInteger(lifetime) || lifetime < 1 || lifetime > MAX_SESSION_LIFETIME_SECONDS) {
-      throw new Error(
-        `${operation} requires sessionLifetimeSeconds to be an integer between 1 and ${MAX_SESSION_LIFETIME_SECONDS}`
-      );
-    }
-    return lifetime;
-  }
-}
-
-/** Refuses parameters that do not apply to the chosen kind of OIDC provider. */
-function requireParamsForOidcProvider(params: {
-  provider: OidcProviderConfig;
-  authorizeParams?: Record<string, string>;
-  omsRelayReturnUri?: string;
-}): void {
-  const isOmsRelayProvider = isOmsRelayOidcProvider(params.provider);
-  if (isOmsRelayProvider && params.authorizeParams !== undefined) {
-    throw new Error('OMS relay OIDC authorization parameters are fixed by the SDK');
-  }
-  if (!isOmsRelayProvider && params.omsRelayReturnUri !== undefined) {
-    throw new Error(
-      'omsRelayReturnUri is only supported for SDK built-in Google and Apple OIDC providers'
-    );
-  }
 }
 
 /** A copy of `value` as it would be sent, so later changes to the caller's objects have no effect. */
@@ -2689,58 +1432,6 @@ function requireContractMethodName(method: string): void {
       `method must be a function name such as 'transfer', not a signature; got '${method}'`
     );
   }
-}
-
-function sameEmailAuthCompletionParams(
-  left: EmailAuthCompletionParams,
-  right: EmailAuthCompletionParams
-): boolean {
-  return (
-    left.code === right.code &&
-    left.walletType === right.walletType &&
-    left.walletSelection === right.walletSelection
-  );
-}
-
-/** Waits before each resend of the `UseWallet` that ends a guest upgrade. */
-const UPGRADE_BIND_BACKOFF_MS = [500, 1500];
-
-/**
- * Whether WaaS may have committed the guest upgrade that failed with `error`: no answer, a 5xx, an
- * answer that is not proven to be WaaS's, or a commitment an earlier attempt already used.
- */
-function isUpgradeOutcomeUnknown(error: OMSWalletError): boolean {
-  if (
-    error.code === 'OMS_AUTH_COMMITMENT_CONSUMED' ||
-    error.code === 'OMS_ATTESTATION_VERIFICATION_FAILED'
-  ) {
-    return true;
-  }
-  const waasCode = error.upstreamError?.service === 'waas' ? Number(error.upstreamError.code) : NaN;
-  return !(waasCode >= 0) || (error.status ?? 0) >= 500;
-}
-
-function guestWalletUnreachable(cause: unknown, operation: WalletOperation): OMSWalletSessionError {
-  return new OMSWalletSessionError({
-    code: 'OMS_GUEST_WALLET_UNREACHABLE',
-    operation,
-    message:
-      'The guest wallet is not reachable with this device key. If the guest was upgraded, sign in with the linked account; deleteGuestAccount starts a new guest.',
-    cause
-  });
-}
-
-/** Whether a raw WaaS error says the caller's identity owns no such wallet: 7300 or 7301. */
-function isWalletNotFoundError(error: unknown): boolean {
-  const code = (error as { code?: unknown } | undefined)?.code;
-  return !isOMSWalletError(error) && typeof code === 'number' && isWalletNotFoundCode(code);
-}
-
-/** The SDK's own Google or Apple configuration, when `issuer` is theirs. */
-function builtInOidcConfigForIssuer(issuer: string): ResolvedOidcProviderConfig | undefined {
-  return Object.values(OmsRelayOidcProviders)
-    .map(resolveOidcProviderConfig)
-    .find((config) => config.issuer === issuer);
 }
 
 function tronMaxBurnRequest(maxBurn: bigint | undefined): string | undefined {

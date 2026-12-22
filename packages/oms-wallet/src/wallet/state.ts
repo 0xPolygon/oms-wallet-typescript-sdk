@@ -5,11 +5,11 @@ import type {
   CompleteEmailAuthResult,
   OMSWalletExpiredSession,
   OMSWalletSession,
-  OMSWalletSessionAuth,
   PendingWalletSelection,
   WalletAccount,
   WalletSelectionBehavior
 } from '../wallet.js';
+import type { Method } from './proofs.js';
 import type { StoredSessionRecord } from './sessionStore.js';
 
 /** Which signing key a sign-in uses. */
@@ -32,11 +32,15 @@ export interface EmailAuthCompletionParams {
   walletSelection: WalletSelectionBehavior;
 }
 
-/** An email sign-in waiting for its code. */
-export interface EmailAttempt {
-  email: string;
+/** A verifier WaaS committed for an emailed code. */
+export interface EmailCode {
+  method: Method;
   verifier: string;
   challenge: string;
+}
+
+/** An email sign-in waiting for its code. */
+export interface EmailAttempt extends EmailCode {
   sessionLifetimeSeconds: number;
   completion?: {
     params: EmailAuthCompletionParams;
@@ -45,10 +49,7 @@ export interface EmailAttempt {
 }
 
 /** An email link waiting for its code. */
-export interface EmailLinkAttempt {
-  email: string;
-  verifier: string;
-  challenge: string;
+export interface EmailLinkAttempt extends EmailCode {
   walletIds: string[];
 }
 
@@ -66,7 +67,7 @@ export interface UnsettledUpgrade {
   identityType: IdentityType;
   verifier: string;
   sent: CompleteAuthSent;
-  authOf: (response: LinkedSignIn) => OMSWalletSessionAuth;
+  describe: Method['describe'];
 }
 
 /** Signed out, or a sign-in in progress; each sign-in start makes a new one. */
