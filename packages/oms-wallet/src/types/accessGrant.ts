@@ -6,7 +6,8 @@ import type { OMSWalletIdentity } from './accounts.js';
 export interface WalletCredential {
   credentialId: string;
   /**
-   * The credential's expiry as reported when the credential was returned. WaaS extends it with use,
+   * The credential's expiry as reported when the credential was returned. The wallet service
+   * extends it with use,
    * up to the lifetime requested at sign-in. Auth results carry the value from sign-in and are not
    * refreshed; the active session's current expiry is `wallet.session.expiresAt`.
    */
@@ -94,7 +95,9 @@ export type SmartSessionGrant =
   | {
       kind: 'contractCall';
       to: Address;
-      /** The pinned method as an ABI signature, for example `transfer(address to,uint256 amount)`. */
+      /**
+       * The pinned method as an ABI signature, for example `transfer(address to,uint256 amount)`.
+       */
       signature: string;
       params?: ReadonlyArray<ContractCallParamConstraint>;
     }
@@ -111,7 +114,8 @@ export type SmartSessionGrant =
     }
   | {
       /**
-       * A grant kind this SDK version does not know, read from WaaS. It cannot be passed to
+       * A grant kind this SDK version does not know, read from the wallet service. It cannot be
+       * passed to
        * `authorizeRemoteAccess`.
        */
       kind: 'unknown';
@@ -143,7 +147,7 @@ export interface ListAccessPageParams extends ListAccessParams {
 
 export interface AccessGrantPage {
   grants: AccessGrant[];
-  /** Paging metadata from WaaS. `cursor` is absent on the last page. */
+  /** Paging metadata from the wallet service. `cursor` is absent on the last page. */
   page?: {
     limit?: number;
     cursor?: string;

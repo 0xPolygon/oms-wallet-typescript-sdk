@@ -118,7 +118,10 @@ export class OMSWalletProvider {
   private async requireAccount(): Promise<Address> {
     const [account] = await this.#accounts();
     if (!account) {
-      throw new OMSWalletProviderRpcError(4100, 'No active OMS Wallet session.');
+      throw new OMSWalletProviderRpcError(
+        4100,
+        'No active OMS Wallet session. Sign in first with wallet.startEmailAuth or wallet.signInAsGuest.'
+      );
     }
     return account;
   }

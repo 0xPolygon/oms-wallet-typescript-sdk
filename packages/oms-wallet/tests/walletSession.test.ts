@@ -554,7 +554,7 @@ describe('WalletClient session storage', () => {
     await expect(staleUse).rejects.toMatchObject({
       code: 'OMS_SESSION_MISSING',
       operation: 'wallet.useWallet',
-      message: 'No active wallet session'
+      message: 'No active wallet session. Sign in first with startEmailAuth or signInAsGuest.'
     });
     expect(wallet.activeWallet).toBeUndefined();
     expect(storage.get(testStorageKeys.session)).toBeNull();
@@ -585,7 +585,7 @@ describe('WalletClient sign-out and session expiry', () => {
     await expect(wallet.completeEmailAuth({ code: '123456' })).rejects.toMatchObject({
       code: 'OMS_SESSION_MISSING',
       operation: 'wallet.completeEmailAuth',
-      message: 'No pending email auth attempt'
+      message: 'No email sign-in in progress. Call startEmailAuth first.'
     });
   });
 
@@ -973,7 +973,7 @@ describe('PendingWalletSelection', () => {
     await expect(wallet.useWallet({ walletId: 'wallet-1' })).rejects.toMatchObject({
       code: 'OMS_SESSION_MISSING',
       operation: 'wallet.useWallet',
-      message: 'No active wallet session'
+      message: 'No active wallet session. Sign in first with startEmailAuth or signInAsGuest.'
     });
     await expect(
       wallet.createWallet({ walletType: WalletType.Ethereum, reference: 'fresh' })

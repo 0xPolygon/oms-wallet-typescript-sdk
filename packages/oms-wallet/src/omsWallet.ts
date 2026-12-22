@@ -96,7 +96,9 @@ export class OMSWallet {
    * same storage, signer and redirect storage, share one wallet client, so they cannot drift apart.
    * That covers the browser defaults (localStorage and the IndexedDB signing key) and the same
    * custom objects. Instances whose session lives only in memory, such as the defaults in Node, stay
-   * separate sessions.
+   * separate sessions. The most recently constructed instance's publishable key is used by every
+   * instance of the same project that shares its session. Next, sign in with `wallet`, for example
+   * `wallet.startEmailAuth` or `wallet.signInAsGuest`. Fails with `OMS_VALIDATION_ERROR`.
    */
   constructor(params: OMSWalletParams) {
     const parsedKey = parsePublishableKey(params.publishableKey);

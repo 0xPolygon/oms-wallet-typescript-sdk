@@ -80,7 +80,8 @@ export type SendTransactionBase = {
   waitForStatus?: boolean;
   statusPolling?: TransactionStatusPollingOptions;
   /**
-   * Called with the transaction ID once WaaS has prepared it and before it is executed, so the ID
+   * Called with the transaction ID once the wallet service has prepared it and before it is
+   * executed, so the ID
    * can be stored before anything is submitted. Throwing or rejecting stops the transaction.
    */
   onPrepared?: (txnId: string) => void | Promise<void>;
@@ -134,7 +135,8 @@ export type SendTronTransactionParams = {
   data?: Hex;
   /**
    * The most TRX, in sun, the transaction may burn: its bandwidth, any account activation and its
-   * whole `fee_limit`. WaaS lowers a call's `fee_limit` to fit, refuses a cap that cannot fit, and
+   * whole `fee_limit`. The wallet service lowers a call's `fee_limit` to fit, refuses a cap that
+   * cannot fit, and
    * refuses Execute if current prices no longer fit it. The SDK sends nothing unless the quote
    * confirms a worst case within the cap.
    */
@@ -160,7 +162,8 @@ export type CallTronContractParams = {
   args?: Array<AbiArg>;
   /**
    * The most TRX, in sun, the transaction may burn: its bandwidth, any account activation and its
-   * whole `fee_limit`. WaaS lowers a call's `fee_limit` to fit, refuses a cap that cannot fit, and
+   * whole `fee_limit`. The wallet service lowers a call's `fee_limit` to fit, refuses a cap that
+   * cannot fit, and
    * refuses Execute if current prices no longer fit it. The SDK sends nothing unless the quote
    * confirms a worst case within the cap.
    */

@@ -311,19 +311,34 @@ describe('WalletClient Ethereum transactions', () => {
     });
   });
 
-  it('firstAvailable refuses to execute without an affordable fee option', async () => {
+  it.each([
+    [
+      'firstAvailable finds no covering balance',
+      FeeOptionSelector.firstAvailable,
+      'No offered fee option is covered by the balance found for this wallet. Nothing was sent. If the wallet has funds, try again.'
+    ],
+    [
+      'an app selector returns none',
+      () => undefined,
+      'No fee option was selected. Nothing was sent.'
+    ]
+  ])('does not execute when %s', async (_title, selectFeeOption, message) => {
     const { waas, wallet } = setup();
     stubTransaction(waas, 'PrepareEthereumTransaction', {
       feeOptions: [evmFee('USDC', '1000', 6, USDC)]
     });
     waas.on('GetTokenBalancesDetails', () => evmBalances({ [USDC]: '100' }));
 
-    await expect(
-      send(wallet, { selectFeeOption: FeeOptionSelector.firstAvailable, waitForStatus: false })
-    ).rejects.toMatchObject({
-      code: 'OMS_VALIDATION_ERROR',
+    const error = await send(wallet, { selectFeeOption, waitForStatus: false }).catch(
+      (thrown: unknown) => thrown
+    );
+
+    expect(error).toMatchObject({
+      code: 'OMS_FEE_OPTION_NOT_SELECTED',
       operation: 'wallet.sendTransaction',
-      message: 'No fee option selected for unsponsored transaction'
+      retryable: false,
+      txnId: undefined,
+      message
     });
     expect(waas.requestsOf('Execute')).toHaveLength(0);
   });

@@ -276,8 +276,14 @@ interface IndexerClientEnvironment {
     tronIndexerGatewayUrl: string;
 }
 export interface IndexerClient {
+    /**
+     * Reads EVM balances; check `errors` for networks that did not answer. Fails with
+     * `OMS_VALIDATION_ERROR`, `OMS_HTTP_ERROR` or `OMS_REQUEST_FAILED`.
+     */
     getBalances(params: GetBalancesParams): Promise<BalancesResult>;
+    /** Reads Solana balances. Fails with `OMS_HTTP_ERROR` or `OMS_REQUEST_FAILED`. */
     getSolanaBalances(params: GetSolanaBalancesParams): Promise<SolanaBalancesResult>;
+    /** Reads Tron balances. Fails with `OMS_HTTP_ERROR` or `OMS_REQUEST_FAILED`. */
     getTronBalances(params: GetTronBalancesParams): Promise<TronBalancesResult>;
     getTransactionHistory(params: GetTransactionHistoryParams): Promise<TransactionHistoryResult>;
 }
@@ -296,7 +302,8 @@ export declare class IndexerClientImpl implements IndexerClient {
     getTronBalances(params: GetTronBalancesParams): Promise<TronBalancesResult>;
     getTransactionHistory(params: GetTransactionHistoryParams): Promise<TransactionHistoryResult>;
     private postJson;
-    private chainScope;
+    /** The chains of an EVM read, after checking its input: nothing is sent for a bad one. */
+    private evmScope;
     private requestPage;
     private decodeResponse;
     private indexerGatewayUrl;
@@ -318,7 +325,7 @@ export interface RemoteAccessClientParams {
 export declare class RemoteAccessClient {
     #private;
     constructor(params: RemoteAccessClientParams);
-    /** Registers the signer as a RAC and returns its WaaS credential ID. */
+    /** Registers the signer as a RAC and returns its credential ID. */
     registerCredential(params: RegisterRemoteCredentialParams): Promise<RegisteredRemoteCredential>;
     /** Prepares an Ethereum transaction against a specific owner-authorized session. */
     prepareTransaction(params: PrepareRemoteTransactionParams): Promise<PreparedRemoteTransaction>;
@@ -329,16 +336,17 @@ export declare class RemoteAccessClient {
     signTypedData(params: SignRemoteTypedDataParams): Promise<string>;
     /**
      * Executes a transaction previously prepared by this remote credential. While the outcome is
-     * unknown it sends `Execute` again with the same `txnId`, which WaaS never executes twice; if it
+     * unknown it sends `Execute` again with the same `txnId`, which the wallet service never executes
+     * twice; if it
      * stays unknown the error is `OMS_TRANSACTION_EXECUTION_UNCONFIRMED` with `txnId`, and
      * `getTransactionStatus` tells whether it was submitted.
      */
     executeTransaction(params: ExecuteRemoteTransactionParams): Promise<ExecutedRemoteTransaction>;
-    /** Reads WaaS transaction status without polling. */
+    /** Reads the wallet service transaction status without polling. */
     getTransactionStatus(params: {
         txnId: string;
     }): Promise<TransactionStatusResponse>;
-    /** Revokes a WaaS credential ID returned by registerCredential. */
+    /** Revokes a credential ID returned by registerCredential. */
     revokeCredential(params: RevokeRemoteCredentialParams): Promise<void>;
     /** Lists every smart session authorized for this remote credential. */
     listSessions(params?: ListRemoteAccessSessionsParams): Promise<RemoteAccessSession[]>;
@@ -409,7 +417,7 @@ export declare function deleteStoredWebCryptoCredential(id: string, credentialId
 ## errors.d.ts
 import type { OMSWalletOperation } from './operations.js';
 export declare const attestationVerificationErrorPrefix = "WaaS attestation verification failed: ";
-export type OMSWalletErrorCode = 'OMS_HTTP_ERROR' | 'OMS_INVALID_RESPONSE' | 'OMS_REQUEST_FAILED' | 'OMS_AUTH_COMMITMENT_CONSUMED' | 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED' | 'OMS_WALLET_OUTCOME_UNCONFIRMED' | 'OMS_STEP_UP_REQUIRED' | 'OMS_GUARD_REJECTED' | 'OMS_GUARD_UNAVAILABLE' | 'OMS_ATTESTATION_VERIFICATION_FAILED' | 'OMS_SESSION_MISSING' | 'OMS_SESSION_EXPIRED' | 'OMS_GUEST_WALLET_UNREACHABLE' | 'OMS_WALLET_SELECTION_STALE' | 'OMS_WALLET_SELECTION_UNAVAILABLE' | 'OMS_WALLET_SELECTION_IN_FLIGHT' | 'OMS_TRANSACTION_EXECUTION_UNCONFIRMED' | 'OMS_TRANSACTION_STATUS_LOOKUP_FAILED' | 'OMS_VALIDATION_ERROR' | 'OMS_STORAGE_ERROR';
+export type OMSWalletErrorCode = 'OMS_HTTP_ERROR' | 'OMS_INVALID_RESPONSE' | 'OMS_REQUEST_FAILED' | 'OMS_AUTH_COMMITMENT_CONSUMED' | 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED' | 'OMS_WALLET_OUTCOME_UNCONFIRMED' | 'OMS_STEP_UP_REQUIRED' | 'OMS_GUARD_REJECTED' | 'OMS_GUARD_UNAVAILABLE' | 'OMS_ATTESTATION_VERIFICATION_FAILED' | 'OMS_SESSION_MISSING' | 'OMS_SESSION_EXPIRED' | 'OMS_GUEST_WALLET_UNREACHABLE' | 'OMS_WALLET_SELECTION_STALE' | 'OMS_WALLET_SELECTION_UNAVAILABLE' | 'OMS_WALLET_SELECTION_IN_FLIGHT' | 'OMS_TRANSACTION_EXECUTION_UNCONFIRMED' | 'OMS_TRANSACTION_STATUS_LOOKUP_FAILED' | 'OMS_CODE_INCORRECT' | 'OMS_CODE_EXPIRED' | 'OMS_SIGN_IN_CANCELLED' | 'OMS_VALIDATION_ERROR' | 'OMS_FEE_OPTION_NOT_SELECTED' | 'OMS_STORAGE_ERROR';
 export interface OMSWalletUpstreamError {
     service: 'waas' | 'indexer';
     name?: string;
@@ -439,12 +447,12 @@ export declare abstract class OMSWalletError extends Error {
     readonly upstreamError?: OMSWalletUpstreamError;
     protected constructor(params: OMSWalletErrorParams);
 }
-type OMSWalletSessionErrorCode = 'OMS_SESSION_MISSING' | 'OMS_SESSION_EXPIRED' | 'OMS_GUEST_WALLET_UNREACHABLE';
-type OMSWalletRequestErrorCode = 'OMS_HTTP_ERROR' | 'OMS_REQUEST_FAILED' | 'OMS_AUTH_COMMITMENT_CONSUMED' | 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED' | 'OMS_WALLET_OUTCOME_UNCONFIRMED' | 'OMS_STEP_UP_REQUIRED' | 'OMS_GUARD_REJECTED' | 'OMS_GUARD_UNAVAILABLE';
+type OMSWalletSessionErrorCode = 'OMS_SESSION_MISSING' | 'OMS_SESSION_EXPIRED' | 'OMS_GUEST_WALLET_UNREACHABLE' | 'OMS_SIGN_IN_CANCELLED';
+type OMSWalletRequestErrorCode = 'OMS_HTTP_ERROR' | 'OMS_REQUEST_FAILED' | 'OMS_AUTH_COMMITMENT_CONSUMED' | 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED' | 'OMS_WALLET_OUTCOME_UNCONFIRMED' | 'OMS_STEP_UP_REQUIRED' | 'OMS_GUARD_REJECTED' | 'OMS_GUARD_UNAVAILABLE' | 'OMS_CODE_INCORRECT' | 'OMS_CODE_EXPIRED';
 type OMSWalletResponseErrorCode = 'OMS_INVALID_RESPONSE' | 'OMS_ATTESTATION_VERIFICATION_FAILED';
 type OMSWalletTransactionErrorCode = 'OMS_TRANSACTION_EXECUTION_UNCONFIRMED' | 'OMS_TRANSACTION_STATUS_LOOKUP_FAILED';
 type OMSWalletSelectionErrorCode = 'OMS_WALLET_SELECTION_STALE' | 'OMS_WALLET_SELECTION_UNAVAILABLE' | 'OMS_WALLET_SELECTION_IN_FLIGHT';
-type OMSWalletValidationErrorCode = 'OMS_VALIDATION_ERROR';
+type OMSWalletValidationErrorCode = 'OMS_VALIDATION_ERROR' | 'OMS_FEE_OPTION_NOT_SELECTED';
 type OMSWalletStorageErrorCode = 'OMS_STORAGE_ERROR';
 export declare class OMSWalletSessionError extends OMSWalletError {
     constructor(params: Omit<OMSWalletErrorParams<OMSWalletSessionErrorCode>, 'code'> & {
@@ -479,6 +487,15 @@ export declare class OMSWalletStorageError extends OMSWalletError {
         code?: OMSWalletStorageErrorCode;
     });
 }
+/** Appended where the publishable key, or the page's origin, may be what was refused. */
+export declare const publishableKeyHint = "Check the publishable key and, for web apps, that this origin is in its allowed origins in the OMS Dashboard.";
+/** The message of an active-session failure. */
+export declare const noSessionMessage = "No active wallet session. Sign in first with startEmailAuth or signInAsGuest.";
+/**
+ * `message` with `publishableKeyHint` when a request was answered 401 for anything but the
+ * credential or session.
+ */
+export declare function withKeyHint(message: string, status?: number, code?: number): string;
 /**
  * Rethrows a `PreconditionFailed` (7206) answer to `CreateWallet`, `ClaimWallet` or `ImportWallet`
  * as an unconfirmed outcome: WaaS stores the wallet before it grants the caller access, and that
@@ -682,12 +699,16 @@ export interface CustomOidcProviderConfig {
     readonly authorizeParams?: Readonly<Record<string, string>>;
     readonly authMode?: OidcAuthMode;
     /**
-     * `oauth2` for a provider that issues no ID token, such as X: WaaS reads the identity from the
+     * `oauth2` for a provider that issues no ID token, such as X: the wallet service reads the
+     * identity from the
      * provider's user endpoint. Defaults to `oidc`.
      */
     readonly identityType?: OAuthIdentityType;
 }
-/** How WaaS verifies a redirect sign-in: an OIDC ID token, or a provider's OAuth 2.0 user endpoint. */
+/**
+ * How the wallet service verifies a redirect sign-in: an OIDC ID token, or a provider's OAuth 2.0
+ * user endpoint.
+ */
 export type OAuthIdentityType = 'oidc' | 'oauth2';
 export type OidcProviderConfig = CustomOidcProviderConfig | OmsRelayOidcProvider;
 export interface ResolvedOidcProviderConfig {
@@ -787,7 +808,9 @@ export declare class OMSWallet {
      * same storage, signer and redirect storage, share one wallet client, so they cannot drift apart.
      * That covers the browser defaults (localStorage and the IndexedDB signing key) and the same
      * custom objects. Instances whose session lives only in memory, such as the defaults in Node, stay
-     * separate sessions.
+     * separate sessions. The most recently constructed instance's publishable key is used by every
+     * instance of the same project that shares its session. Next, sign in with `wallet`, for example
+     * `wallet.startEmailAuth` or `wallet.signInAsGuest`. Fails with `OMS_VALIDATION_ERROR`.
      */
     constructor(params: OMSWalletParams);
     /**
@@ -927,7 +950,8 @@ import type { OMSWalletIdentity } from './accounts.js';
 export interface WalletCredential {
     credentialId: string;
     /**
-     * The credential's expiry as reported when the credential was returned. WaaS extends it with use,
+     * The credential's expiry as reported when the credential was returned. The wallet service
+     * extends it with use,
      * up to the lifetime requested at sign-in. Auth results carry the value from sign-in and are not
      * refreshed; the active session's current expiry is `wallet.session.expiresAt`.
      */
@@ -1005,7 +1029,9 @@ export type SmartSessionGrant = {
 } | {
     kind: 'contractCall';
     to: Address;
-    /** The pinned method as an ABI signature, for example `transfer(address to,uint256 amount)`. */
+    /**
+     * The pinned method as an ABI signature, for example `transfer(address to,uint256 amount)`.
+     */
     signature: string;
     params?: ReadonlyArray<ContractCallParamConstraint>;
 } | {
@@ -1023,7 +1049,8 @@ export type SmartSessionGrant = {
     window?: SmartSessionUsageWindow;
 } | {
     /**
-     * A grant kind this SDK version does not know, read from WaaS. It cannot be passed to
+     * A grant kind this SDK version does not know, read from the wallet service. It cannot be
+     * passed to
      * `authorizeRemoteAccess`.
      */
     kind: 'unknown';
@@ -1049,7 +1076,7 @@ export interface ListAccessPageParams extends ListAccessParams {
 }
 export interface AccessGrantPage {
     grants: AccessGrant[];
-    /** Paging metadata from WaaS. `cursor` is absent on the last page. */
+    /** Paging metadata from the wallet service. `cursor` is absent on the last page. */
     page?: {
         limit?: number;
         cursor?: string;
@@ -1095,9 +1122,12 @@ export interface RevokeAccessParams {
 
 ## types/accounts.d.ts
 import type { CustomOidcProviderConfig, OmsRelayOidcProvider } from '../oidc.js';
-/** An identity WaaS authenticates: an email, an OIDC or OAuth 2.0 subject, or a device key. */
+/**
+ * An identity the wallet service authenticates: an email, an OIDC or OAuth 2.0 subject, or a device
+ * key.
+ */
 export interface OMSWalletIdentity {
-    /** `email`, `oidc`, `oauth2`, `device`, or another type a newer WaaS reports. */
+    /** `email`, `oidc`, `oauth2`, `device`, or another type a newer wallet service reports. */
     readonly type: string;
     /** The issuer of an `oidc` or `oauth2` identity. */
     readonly issuer?: string;
@@ -1108,7 +1138,10 @@ export interface LinkedAccount {
     readonly identity: OMSWalletIdentity;
     readonly walletId: string;
     readonly email?: string;
-    /** When the identity was linked; WaaS reports the zero time for accounts older than the field. */
+    /**
+     * When the identity was linked; the wallet service reports the zero time for accounts older than
+     * the field.
+     */
     readonly linkedAt: string;
     /** Whether this is the signed-in identity. */
     readonly isCaller: boolean;
@@ -1240,7 +1273,8 @@ export type SendTransactionBase = {
     waitForStatus?: boolean;
     statusPolling?: TransactionStatusPollingOptions;
     /**
-     * Called with the transaction ID once WaaS has prepared it and before it is executed, so the ID
+     * Called with the transaction ID once the wallet service has prepared it and before it is
+     * executed, so the ID
      * can be stored before anything is submitted. Throwing or rejecting stops the transaction.
      */
     onPrepared?: (txnId: string) => void | Promise<void>;
@@ -1283,7 +1317,8 @@ export type SendTronTransactionParams = {
     data?: Hex;
     /**
      * The most TRX, in sun, the transaction may burn: its bandwidth, any account activation and its
-     * whole `fee_limit`. WaaS lowers a call's `fee_limit` to fit, refuses a cap that cannot fit, and
+     * whole `fee_limit`. The wallet service lowers a call's `fee_limit` to fit, refuses a cap that
+     * cannot fit, and
      * refuses Execute if current prices no longer fit it. The SDK sends nothing unless the quote
      * confirms a worst case within the cap.
      */
@@ -1308,7 +1343,8 @@ export type CallTronContractParams = {
     args?: Array<AbiArg>;
     /**
      * The most TRX, in sun, the transaction may burn: its bandwidth, any account activation and its
-     * whole `fee_limit`. WaaS lowers a call's `fee_limit` to fit, refuses a cap that cannot fit, and
+     * whole `fee_limit`. The wallet service lowers a call's `fee_limit` to fit, refuses a cap that
+     * cannot fit, and
      * refuses Execute if current prices no longer fit it. The SDK sends nothing unless the quote
      * confirms a worst case within the cap.
      */
@@ -1578,7 +1614,8 @@ export interface SignInAsGuestParams {
 }
 export interface OMSWalletSession {
     /**
-     * The current session expiry. WaaS extends it with use, up to the lifetime requested at sign-in,
+     * The current session expiry. The wallet service extends it with use, up to the lifetime
+     * requested at sign-in,
      * and the SDK refreshes it.
      */
     readonly expiresAt: string;
@@ -1718,19 +1755,44 @@ export interface WalletClient {
      * the page was closed). Returns a function that unsubscribes.
      */
     onSessionChange(listener: OMSWalletSessionChangeListener): () => void;
+    /**
+     * Emails a one-time code; pass it to `completeEmailAuth`. Fails with `OMS_VALIDATION_ERROR`,
+     * `OMS_REQUEST_FAILED` or `OMS_ATTESTATION_VERIFICATION_FAILED`.
+     */
     startEmailAuth(params: StartEmailAuthParams): Promise<void>;
+    /**
+     * Signs in with the emailed code; then use the wallet. Fails with `OMS_CODE_INCORRECT`,
+     * `OMS_CODE_EXPIRED` or `OMS_SESSION_MISSING` (no sign-in started).
+     */
     completeEmailAuth(params: ManualWalletSelectionParams<CompleteEmailAuthParams>): Promise<PendingWalletSelection>;
     completeEmailAuth(params: AutomaticWalletSelectionParams<CompleteEmailAuthParams>): Promise<CompleteEmailAuthResult>;
     completeEmailAuth(params: CompleteEmailAuthParams): Promise<CompleteEmailAuthResult | PendingWalletSelection>;
+    /**
+     * Signs in with an ID token your app obtained; then use the wallet. Fails with
+     * `OMS_VALIDATION_ERROR` or `OMS_REQUEST_FAILED`.
+     */
     signInWithOidcIdToken(params: ManualWalletSelectionParams<SignInWithOidcIdTokenParams>): Promise<PendingWalletSelection>;
     signInWithOidcIdToken(params: AutomaticWalletSelectionParams<SignInWithOidcIdTokenParams>): Promise<CompleteOidcIdTokenAuthResult>;
     signInWithOidcIdToken(params: SignInWithOidcIdTokenParams): Promise<CompleteOidcIdTokenAuthResult | PendingWalletSelection>;
+    /**
+     * Returns the provider URL to open; finish with `completeOidcRedirectAuth` on the callback. Fails
+     * with `OMS_VALIDATION_ERROR` or `OMS_REQUEST_FAILED`.
+     */
     startOidcRedirectAuth(params: StartOidcRedirectAuthParams): Promise<StartOidcRedirectAuthResult>;
+    /**
+     * Completes a redirect sign-in from the callback URL; resolves `undefined` when there is none.
+     * Fails with `OMS_SIGN_IN_CANCELLED` or `OMS_VALIDATION_ERROR`.
+     */
     completeOidcRedirectAuth(): Promise<CompleteOidcRedirectAuthResult | PendingWalletSelection | void>;
     completeOidcRedirectAuth(params: ManualWalletSelectionParams<CompleteOidcRedirectAuthParams>): Promise<PendingWalletSelection | void>;
     completeOidcRedirectAuth(params: AutomaticWalletSelectionParams<CompleteOidcRedirectAuthParams>): Promise<CompleteOidcRedirectAuthResult | void>;
     completeOidcRedirectAuth(params: CompleteOidcRedirectAuthParams): Promise<CompleteOidcRedirectAuthResult | PendingWalletSelection | void>;
+    /**
+     * Sends the browser to the provider; call `completeOidcRedirectAuth` when it returns. Fails with
+     * `OMS_VALIDATION_ERROR` or `OMS_REQUEST_FAILED`.
+     */
     signInWithOidcRedirect(params: SignInWithOidcRedirectParams): Promise<void>;
+    /** Ends the session on this device; sign in again to continue. */
     signOut(): Promise<void>;
     listWallets(): Promise<Array<WalletAccount>>;
     useWallet(params: {
@@ -1774,10 +1836,16 @@ export interface WalletClient {
      * and unlinking need a sign-in less than 10 minutes old (`OMS_STEP_UP_REQUIRED` otherwise).
      */
     startEmailLink(params: StartEmailLinkParams): Promise<void>;
+    /**
+     * Links the email with the code `startEmailLink` sent. Fails with `OMS_CODE_INCORRECT`,
+     * `OMS_CODE_EXPIRED` or `OMS_SESSION_MISSING`.
+     */
     completeEmailLink(params: CompleteEmailLinkParams): Promise<void>;
     linkOidcIdToken(params: LinkOidcIdTokenParams): Promise<void>;
     startOidcRedirectLink(params: StartOidcRedirectLinkParams): Promise<StartOidcRedirectAuthResult>;
-    /** Resolves `false` when the URL is not the callback of a redirect `startOidcRedirectLink` began. */
+    /**
+     * Resolves `false` when the URL is not the callback of a redirect `startOidcRedirectLink` began.
+     */
     completeOidcRedirectLink(params?: CompleteOidcRedirectLinkParams): Promise<boolean>;
     unlinkAccount(params: UnlinkAccountParams): Promise<void>;
     signMessage(params: SignMessageParams): Promise<string>;
@@ -1790,13 +1858,34 @@ export interface WalletClient {
     signTronTypedData(params: SignTronTypedDataParams): Promise<string>;
     isValidTronMessageSignature(params: IsValidTronMessageSignatureParams): Promise<boolean>;
     isValidTronTypedDataSignature(params: IsValidTronTypedDataSignatureParams): Promise<boolean>;
+    /**
+     * Sends an Ethereum transaction; check the returned `status`. A transaction that failed on chain
+     * is returned with status `failed`, not thrown. Fails with `OMS_SESSION_MISSING`,
+     * `OMS_FEE_OPTION_NOT_SELECTED`, `OMS_REQUEST_FAILED` or `OMS_TRANSACTION_EXECUTION_UNCONFIRMED`.
+     */
     sendTransaction(params: SendNativeTransactionParams): Promise<SendTransactionResponse>;
     sendTransaction(params: SendDataTransactionParams): Promise<SendTransactionResponse>;
     sendTransaction<const abi extends Abi | readonly unknown[], functionName extends ContractFunctionName<abi> | undefined = ContractFunctionName<abi>>(params: SendContractTransactionParams<abi, functionName>): Promise<SendTransactionResponse>;
     sendTransaction(params: SendTransactionParams): Promise<SendTransactionResponse>;
+    /**
+     * Sends SOL or an SPL token; check the returned `status`. A transaction that failed on chain is
+     * returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+     */
     sendSolanaTransfer(params: SendSolanaTransferParams): Promise<SendTransactionResponse>;
+    /**
+     * Sends a Tron transaction; check the returned `status`. A transaction that failed on chain is
+     * returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+     */
     sendTronTransaction(params: SendTronTransactionParams): Promise<SendTransactionResponse>;
+    /**
+     * Calls a Tron contract; check the returned `status`. A transaction that failed on chain is
+     * returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+     */
     callTronContract(params: CallTronContractParams): Promise<SendTransactionResponse>;
+    /**
+     * Calls an Ethereum contract method; check the returned `status`. A transaction that failed on
+     * chain is returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+     */
     callContract(params: {
         network: Network;
         contractAddress: Address;

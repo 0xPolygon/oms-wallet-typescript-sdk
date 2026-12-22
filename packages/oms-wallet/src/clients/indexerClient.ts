@@ -3,10 +3,17 @@
 import type { OMSWalletUpstreamError } from '../errors.js';
 import type { Network, SolanaNetwork, TronNetwork } from '../networks.js';
 
-import { errorMessage, OMSWalletRequestError, OMSWalletResponseError } from '../errors.js';
+import {
+  OMSWalletRequestError,
+  OMSWalletResponseError,
+  errorMessage,
+  toOMSWalletError,
+  withKeyHint
+} from '../errors.js';
 import { HttpClient } from '../httpClient.js';
 import { SolanaNetworks, TronNetworks } from '../networks.js';
 import { IndexerOperation } from '../operations.js';
+import { requireEvmWalletAddress, requireNetworkId } from '../utils/requireInput.js';
 
 const IndexerWebrpcHeaderValue = 'webrpc@v0.31.2;gen-typescript@v0.23.1;sequence-indexer@v0.4.0';
 const SolanaIndexerWebrpcHeaderValue =
@@ -580,8 +587,14 @@ interface IndexerClientEnvironment {
 }
 
 export interface IndexerClient {
+  /**
+   * Reads EVM balances; check `errors` for networks that did not answer. Fails with
+   * `OMS_VALIDATION_ERROR`, `OMS_HTTP_ERROR` or `OMS_REQUEST_FAILED`.
+   */
   getBalances(params: GetBalancesParams): Promise<BalancesResult>;
+  /** Reads Solana balances. Fails with `OMS_HTTP_ERROR` or `OMS_REQUEST_FAILED`. */
   getSolanaBalances(params: GetSolanaBalancesParams): Promise<SolanaBalancesResult>;
+  /** Reads Tron balances. Fails with `OMS_HTTP_ERROR` or `OMS_REQUEST_FAILED`. */
   getTronBalances(params: GetTronBalancesParams): Promise<TronBalancesResult>;
   getTransactionHistory(params: GetTransactionHistoryParams): Promise<TransactionHistoryResult>;
 }
@@ -604,7 +617,7 @@ export class IndexerClientImpl implements IndexerClient {
 
   async getBalances(params: GetBalancesParams): Promise<BalancesResult> {
     const request: GetTokenBalancesDetailsRequest = {
-      ...this.chainScope(params),
+      ...this.evmScope(IndexerOperation.getBalances, params),
       filter: {
         accountAddresses: [params.walletAddress],
         contractWhitelist: nonEmpty(params.contractAddresses),
@@ -711,7 +724,7 @@ export class IndexerClientImpl implements IndexerClient {
     params: GetTransactionHistoryParams
   ): Promise<TransactionHistoryResult> {
     const request: GetTransactionHistoryRequest = {
-      ...this.chainScope(params),
+      ...this.evmScope(IndexerOperation.getTransactionHistory, params),
       filter: {
         accountAddresses: [params.walletAddress],
         contractAddresses: nonEmpty(params.contractAddresses),
@@ -773,7 +786,7 @@ export class IndexerClientImpl implements IndexerClient {
         retryable: response.statusCode >= 500,
         upstreamError: indexerResponseError(errorPayload, response.statusCode, message),
         cause: errorPayload,
-        message
+        message: withKeyHint(message, response.statusCode)
       });
     }
 
@@ -797,14 +810,20 @@ export class IndexerClientImpl implements IndexerClient {
     return { statusCode: response.statusCode, payload };
   }
 
-  private chainScope(params: { networks?: Network[]; networkType?: IndexerNetworkType }): {
-    chainIds?: number[];
-    networkType?: IndexerNetworkType;
-  } {
-    if (params.networks && params.networks.length > 0) {
-      return { chainIds: params.networks.map((network) => network.id) };
+  /** The chains of an EVM read, after checking its input: nothing is sent for a bad one. */
+  private evmScope(
+    operation: IndexerOperation,
+    params: { walletAddress: string; networks?: Network[]; networkType?: IndexerNetworkType }
+  ): { chainIds?: number[]; networkType?: IndexerNetworkType } {
+    try {
+      requireEvmWalletAddress(params.walletAddress);
+      if (params.networks && params.networks.length > 0) {
+        return { chainIds: params.networks.map(requireNetworkId) };
+      }
+      return { networkType: params.networkType ?? 'MAINNETS' };
+    } catch (error) {
+      throw toOMSWalletError(error, operation, 'indexer');
     }
-    return { networkType: params.networkType ?? 'MAINNETS' };
   }
 
   private requestPage(page: TokenBalancesPageRequest | undefined): TokenBalancesPageRequest {

@@ -143,13 +143,26 @@ describe('OMSWallet publishable key routing', () => {
     );
   });
 
-  it('rejects unsupported publishable key prefixes', () => {
+  const expected =
+    'Invalid publishableKey: expected pk_sdbx_... or pk_live_... from the OMS Dashboard.';
+  it.each([
+    ['an unsupported prefix', 'pk_test_sdbx_project_key', expected],
+    ['a missing value', undefined, expected],
+    ['a blank value', '  ', expected],
+    ['surrounding whitespace', ' pk_sdbx_project_key\n', expected],
+    ['inner whitespace', 'pk_sdbx_project_k ey', expected],
+    [
+      'a secret key',
+      'sk_live_abc123',
+      'Invalid publishableKey: got a secret key. Secret keys belong on a server only.'
+    ]
+  ])('rejects %s as a publishableKey without repeating it', (_title, publishableKey, message) => {
     expect(
       () =>
         new OMSWallet({
-          publishableKey: 'pk_test_sdbx_project_key',
+          publishableKey: publishableKey as string,
           storage: new MemoryStorageManager()
         })
-    ).toThrow('Invalid publishableKey.');
+    ).toThrow(expect.objectContaining({ code: 'OMS_VALIDATION_ERROR', message }));
   });
 });

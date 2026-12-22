@@ -87,7 +87,7 @@ describe('linked accounts', () => {
     expect(waas.ownersOf(owned.id)).toContainEqual(waas.emailIdentity('second@example.com'));
     expect(wallet.session?.auth).toEqual({ type: 'email', email: 'user@example.com' });
     await expect(wallet.completeEmailLink({ code: '123456' })).rejects.toMatchObject({
-      message: 'No email link in progress',
+      message: 'No email link in progress. Call startEmailLink first.',
       operation: 'wallet.completeEmailLink'
     });
   });
@@ -99,7 +99,11 @@ describe('linked accounts', () => {
     const code = waas.sentCodes.get('second@example.com')!;
     await expect(
       wallet.completeEmailLink({ code: code === '000000' ? '111111' : '000000' })
-    ).rejects.toMatchObject({ operation: 'wallet.completeEmailLink' });
+    ).rejects.toMatchObject({
+      code: 'OMS_CODE_INCORRECT',
+      operation: 'wallet.completeEmailLink',
+      message: 'The code is incorrect. Check it and try again.'
+    });
 
     expect(waas.ownersOf(owned.id)).toHaveLength(1);
   });

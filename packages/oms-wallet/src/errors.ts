@@ -1,6 +1,10 @@
 import type { OMSWalletOperation } from './operations.js';
 
-import { isCredentialGoneCode } from './internal/protocol/waasErrors.js';
+import {
+  isCredentialGoneCode,
+  isCredentialRefusalCode,
+  WaasErrorCode
+} from './internal/protocol/waasErrors.js';
 
 export const attestationVerificationErrorPrefix = 'WaaS attestation verification failed: ';
 
@@ -23,7 +27,11 @@ export type OMSWalletErrorCode =
   | 'OMS_WALLET_SELECTION_IN_FLIGHT'
   | 'OMS_TRANSACTION_EXECUTION_UNCONFIRMED'
   | 'OMS_TRANSACTION_STATUS_LOOKUP_FAILED'
+  | 'OMS_CODE_INCORRECT'
+  | 'OMS_CODE_EXPIRED'
+  | 'OMS_SIGN_IN_CANCELLED'
   | 'OMS_VALIDATION_ERROR'
+  | 'OMS_FEE_OPTION_NOT_SELECTED'
   | 'OMS_STORAGE_ERROR';
 
 export interface OMSWalletUpstreamError {
@@ -73,7 +81,10 @@ export abstract class OMSWalletError extends Error {
 }
 
 type OMSWalletSessionErrorCode =
-  'OMS_SESSION_MISSING' | 'OMS_SESSION_EXPIRED' | 'OMS_GUEST_WALLET_UNREACHABLE';
+  | 'OMS_SESSION_MISSING'
+  | 'OMS_SESSION_EXPIRED'
+  | 'OMS_GUEST_WALLET_UNREACHABLE'
+  | 'OMS_SIGN_IN_CANCELLED';
 type OMSWalletRequestErrorCode =
   | 'OMS_HTTP_ERROR'
   | 'OMS_REQUEST_FAILED'
@@ -82,7 +93,9 @@ type OMSWalletRequestErrorCode =
   | 'OMS_WALLET_OUTCOME_UNCONFIRMED'
   | 'OMS_STEP_UP_REQUIRED'
   | 'OMS_GUARD_REJECTED'
-  | 'OMS_GUARD_UNAVAILABLE';
+  | 'OMS_GUARD_UNAVAILABLE'
+  | 'OMS_CODE_INCORRECT'
+  | 'OMS_CODE_EXPIRED';
 type OMSWalletResponseErrorCode = 'OMS_INVALID_RESPONSE' | 'OMS_ATTESTATION_VERIFICATION_FAILED';
 type OMSWalletTransactionErrorCode =
   'OMS_TRANSACTION_EXECUTION_UNCONFIRMED' | 'OMS_TRANSACTION_STATUS_LOOKUP_FAILED';
@@ -90,7 +103,7 @@ type OMSWalletSelectionErrorCode =
   | 'OMS_WALLET_SELECTION_STALE'
   | 'OMS_WALLET_SELECTION_UNAVAILABLE'
   | 'OMS_WALLET_SELECTION_IN_FLIGHT';
-type OMSWalletValidationErrorCode = 'OMS_VALIDATION_ERROR';
+type OMSWalletValidationErrorCode = 'OMS_VALIDATION_ERROR' | 'OMS_FEE_OPTION_NOT_SELECTED';
 type OMSWalletStorageErrorCode = 'OMS_STORAGE_ERROR';
 
 export class OMSWalletSessionError extends OMSWalletError {
@@ -166,6 +179,40 @@ export class OMSWalletStorageError extends OMSWalletError {
   }
 }
 
+/** Appended where the publishable key, or the page's origin, may be what was refused. */
+export const publishableKeyHint =
+  'Check the publishable key and, for web apps, that this origin is in its allowed origins in the OMS Dashboard.';
+
+/** The message of an active-session failure. */
+export const noSessionMessage =
+  'No active wallet session. Sign in first with startEmailAuth or signInAsGuest.';
+
+/**
+ * `message` with `publishableKeyHint` when a request was answered 401 for anything but the
+ * credential or session.
+ */
+export function withKeyHint(message: string, status?: number, code?: number): string {
+  if (status !== 401 || (code !== undefined && isCredentialRefusalCode(code))) return message;
+  return `${message.replace(/\.$/, '')}. ${publishableKeyHint}`;
+}
+
+/**
+ * The message of a failed request: the service's generic message with its reason, when it gave one,
+ * and what to check.
+ */
+function requestMessage(error: unknown, upstreamError: OMSWalletUpstreamError | undefined): string {
+  const status = statusFromError(error);
+  if (error instanceof Error && error.name === 'WebrpcBadResponse' && (status ?? 0) >= 500) {
+    return `Unreadable response from the wallet service (HTTP ${status}). If this repeats, check the publishable key.`;
+  }
+  const reason = upstreamError?.cause;
+  return withKeyHint(
+    reason ? `${errorMessage(error)}: ${reason}` : errorMessage(error),
+    status,
+    generatedCodeFromError(error)
+  );
+}
+
 const walletOutcomeUnconfirmedErrorName = 'WalletOutcomeUnconfirmed';
 
 /**
@@ -220,6 +267,8 @@ export function toOMSWalletError(
     });
   }
 
+  const message = requestMessage(error, upstreamError);
+
   if (name === 'AddressAlreadyImported' || generatedCode === 7313) {
     return new OMSWalletRequestError({
       code: 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED',
@@ -228,7 +277,7 @@ export function toOMSWalletError(
       retryable: false,
       upstreamError,
       cause: error,
-      message: errorMessage(error)
+      message
     });
   }
 
@@ -245,6 +294,32 @@ export function toOMSWalletError(
     });
   }
 
+  const emailStart =
+    operation === 'wallet.completeEmailAuth'
+      ? 'startEmailAuth'
+      : operation === 'wallet.completeEmailLink'
+        ? 'startEmailLink'
+        : undefined;
+  const incorrect = generatedCode === WaasErrorCode.AnswerIncorrect;
+  if (
+    emailStart &&
+    (incorrect ||
+      generatedCode === WaasErrorCode.ChallengeExpired ||
+      generatedCode === WaasErrorCode.TooManyAttempts)
+  ) {
+    return new OMSWalletRequestError({
+      code: incorrect ? 'OMS_CODE_INCORRECT' : 'OMS_CODE_EXPIRED',
+      operation,
+      status,
+      retryable: false,
+      upstreamError,
+      cause: error,
+      message: incorrect
+        ? 'The code is incorrect. Check it and try again.'
+        : `This code can no longer be used. Call ${emailStart} to send a new one.`
+    });
+  }
+
   if (generatedCode === 7209) {
     return new OMSWalletRequestError({
       code: 'OMS_STEP_UP_REQUIRED',
@@ -253,7 +328,7 @@ export function toOMSWalletError(
       retryable: false,
       upstreamError,
       cause: error,
-      message: errorMessage(error)
+      message
     });
   }
 
@@ -265,7 +340,7 @@ export function toOMSWalletError(
       retryable: generatedCode === 7316,
       upstreamError,
       cause: error,
-      message: errorMessage(error)
+      message
     });
   }
 
@@ -277,7 +352,7 @@ export function toOMSWalletError(
       operation,
       upstreamError,
       cause: error,
-      message: errorMessage(error)
+      message
     });
   }
 
@@ -289,7 +364,7 @@ export function toOMSWalletError(
       retryable: false,
       upstreamError,
       cause: error,
-      message: errorMessage(error)
+      message
     });
   }
 
@@ -302,7 +377,7 @@ export function toOMSWalletError(
         retryable: status >= 500,
         upstreamError,
         cause: error,
-        message: errorMessage(error)
+        message
       });
     }
 
@@ -311,7 +386,7 @@ export function toOMSWalletError(
       status,
       upstreamError,
       cause: error,
-      message: errorMessage(error)
+      message
     });
   }
 
@@ -323,7 +398,7 @@ export function toOMSWalletError(
       retryable: status >= 500,
       upstreamError,
       cause: error,
-      message: errorMessage(error)
+      message
     });
   }
 
@@ -331,7 +406,7 @@ export function toOMSWalletError(
     return new OMSWalletValidationError({
       operation,
       cause: error,
-      message: errorMessage(error)
+      message
     });
   }
 
@@ -346,7 +421,7 @@ export function toOMSWalletError(
       generatedCode === 7206,
     upstreamError,
     cause: error,
-    message: errorMessage(error)
+    message
   });
 }
 

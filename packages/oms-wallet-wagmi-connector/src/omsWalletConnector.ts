@@ -172,7 +172,7 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
         if (!nextAccounts.length) {
           throw new OMSWalletProviderRpcError(
             4100,
-            'No active OMS Wallet session. Authenticate with the OMS Wallet SDK before connecting through wagmi.'
+            'No active OMS Wallet session. Sign in first with wallet.startEmailAuth or wallet.signInAsGuest, then connect through wagmi.'
           );
         }
         connectedAddress = nextAccounts[0];

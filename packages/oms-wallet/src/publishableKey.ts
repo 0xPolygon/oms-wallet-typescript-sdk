@@ -14,9 +14,12 @@ export interface ParsedPublishableKey {
 }
 
 export function parsePublishableKey(publishableKey: string): ParsedPublishableKey {
-  const route = routePublishableKey(publishableKey);
+  // Untyped callers can pass anything, such as an unset environment variable.
+  const key: unknown = publishableKey;
+  if (typeof key !== 'string') throw invalidPublishableKey();
+  const route = routePublishableKey(key);
   if (!route) {
-    throw invalidPublishableKey();
+    throw invalidPublishableKey(key);
   }
 
   return {
@@ -30,8 +33,11 @@ export function parsePublishableKey(publishableKey: string): ParsedPublishableKe
   };
 }
 
-function invalidPublishableKey(): OMSWalletValidationError {
+/** Never repeats the value: it may be a secret key. */
+function invalidPublishableKey(key?: string): OMSWalletValidationError {
   return new OMSWalletValidationError({
-    message: 'Invalid publishableKey.'
+    message: key?.trim().startsWith('sk_')
+      ? 'Invalid publishableKey: got a secret key. Secret keys belong on a server only.'
+      : 'Invalid publishableKey: expected pk_sdbx_... or pk_live_... from the OMS Dashboard.'
   });
 }

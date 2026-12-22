@@ -25,13 +25,17 @@ export interface CustomOidcProviderConfig {
   readonly authorizeParams?: Readonly<Record<string, string>>;
   readonly authMode?: OidcAuthMode;
   /**
-   * `oauth2` for a provider that issues no ID token, such as X: WaaS reads the identity from the
+   * `oauth2` for a provider that issues no ID token, such as X: the wallet service reads the
+   * identity from the
    * provider's user endpoint. Defaults to `oidc`.
    */
   readonly identityType?: OAuthIdentityType;
 }
 
-/** How WaaS verifies a redirect sign-in: an OIDC ID token, or a provider's OAuth 2.0 user endpoint. */
+/**
+ * How the wallet service verifies a redirect sign-in: an OIDC ID token, or a provider's OAuth 2.0
+ * user endpoint.
+ */
 export type OAuthIdentityType = 'oidc' | 'oauth2';
 
 export type OidcProviderConfig = CustomOidcProviderConfig | OmsRelayOidcProvider;

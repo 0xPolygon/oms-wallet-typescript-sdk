@@ -32,6 +32,19 @@ const label =
       : auth.providerLabel
 ```
 
+### Error codes and messages
+
+- `OMSWalletErrorCode` also gains `OMS_CODE_INCORRECT` and `OMS_CODE_EXPIRED` (email sign-in and
+  link codes, before `OMS_REQUEST_FAILED`), `OMS_SIGN_IN_CANCELLED` (the user cancelled at the
+  provider, before `OMS_VALIDATION_ERROR` with the provider's text) and
+  `OMS_FEE_OPTION_NOT_SELECTED` (before `OMS_VALIDATION_ERROR`).
+- Messages changed: a service reason is appended as `<message>: <reason>`, and the messages for a
+  missing session, a missing email sign-in, an invalid publishable key and a 401 say what to do.
+  Match on `code`, not on `message`.
+- A `network` that is not a `Networks` entry, a `value` that is not a `bigint`, and an EVM
+  `walletAddress` that is not `0x` plus 40 hex digits (indexer reads and signature checks) are now
+  refused with `OMS_VALIDATION_ERROR` before any request.
+
 ### Smart session grants
 
 - A `nativeTransfer` grant's `to` is optional and may be a list of recipients that share one native

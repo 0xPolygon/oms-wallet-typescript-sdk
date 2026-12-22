@@ -252,7 +252,8 @@ export interface SignInAsGuestParams {
 
 export interface OMSWalletSession {
   /**
-   * The current session expiry. WaaS extends it with use, up to the lifetime requested at sign-in,
+   * The current session expiry. The wallet service extends it with use, up to the lifetime
+   * requested at sign-in,
    * and the SDK refreshes it.
    */
   readonly expiresAt: string;
@@ -416,7 +417,15 @@ export interface WalletClient {
    * the page was closed). Returns a function that unsubscribes.
    */
   onSessionChange(listener: OMSWalletSessionChangeListener): () => void;
+  /**
+   * Emails a one-time code; pass it to `completeEmailAuth`. Fails with `OMS_VALIDATION_ERROR`,
+   * `OMS_REQUEST_FAILED` or `OMS_ATTESTATION_VERIFICATION_FAILED`.
+   */
   startEmailAuth(params: StartEmailAuthParams): Promise<void>;
+  /**
+   * Signs in with the emailed code; then use the wallet. Fails with `OMS_CODE_INCORRECT`,
+   * `OMS_CODE_EXPIRED` or `OMS_SESSION_MISSING` (no sign-in started).
+   */
   completeEmailAuth(
     params: ManualWalletSelectionParams<CompleteEmailAuthParams>
   ): Promise<PendingWalletSelection>;
@@ -426,6 +435,10 @@ export interface WalletClient {
   completeEmailAuth(
     params: CompleteEmailAuthParams
   ): Promise<CompleteEmailAuthResult | PendingWalletSelection>;
+  /**
+   * Signs in with an ID token your app obtained; then use the wallet. Fails with
+   * `OMS_VALIDATION_ERROR` or `OMS_REQUEST_FAILED`.
+   */
   signInWithOidcIdToken(
     params: ManualWalletSelectionParams<SignInWithOidcIdTokenParams>
   ): Promise<PendingWalletSelection>;
@@ -435,7 +448,15 @@ export interface WalletClient {
   signInWithOidcIdToken(
     params: SignInWithOidcIdTokenParams
   ): Promise<CompleteOidcIdTokenAuthResult | PendingWalletSelection>;
+  /**
+   * Returns the provider URL to open; finish with `completeOidcRedirectAuth` on the callback. Fails
+   * with `OMS_VALIDATION_ERROR` or `OMS_REQUEST_FAILED`.
+   */
   startOidcRedirectAuth(params: StartOidcRedirectAuthParams): Promise<StartOidcRedirectAuthResult>;
+  /**
+   * Completes a redirect sign-in from the callback URL; resolves `undefined` when there is none.
+   * Fails with `OMS_SIGN_IN_CANCELLED` or `OMS_VALIDATION_ERROR`.
+   */
   completeOidcRedirectAuth(): Promise<
     CompleteOidcRedirectAuthResult | PendingWalletSelection | void
   >;
@@ -448,7 +469,12 @@ export interface WalletClient {
   completeOidcRedirectAuth(
     params: CompleteOidcRedirectAuthParams
   ): Promise<CompleteOidcRedirectAuthResult | PendingWalletSelection | void>;
+  /**
+   * Sends the browser to the provider; call `completeOidcRedirectAuth` when it returns. Fails with
+   * `OMS_VALIDATION_ERROR` or `OMS_REQUEST_FAILED`.
+   */
   signInWithOidcRedirect(params: SignInWithOidcRedirectParams): Promise<void>;
+  /** Ends the session on this device; sign in again to continue. */
   signOut(): Promise<void>;
   listWallets(): Promise<Array<WalletAccount>>;
   useWallet(params: { walletId: string }): Promise<WalletActivationResult>;
@@ -488,10 +514,16 @@ export interface WalletClient {
    * and unlinking need a sign-in less than 10 minutes old (`OMS_STEP_UP_REQUIRED` otherwise).
    */
   startEmailLink(params: StartEmailLinkParams): Promise<void>;
+  /**
+   * Links the email with the code `startEmailLink` sent. Fails with `OMS_CODE_INCORRECT`,
+   * `OMS_CODE_EXPIRED` or `OMS_SESSION_MISSING`.
+   */
   completeEmailLink(params: CompleteEmailLinkParams): Promise<void>;
   linkOidcIdToken(params: LinkOidcIdTokenParams): Promise<void>;
   startOidcRedirectLink(params: StartOidcRedirectLinkParams): Promise<StartOidcRedirectAuthResult>;
-  /** Resolves `false` when the URL is not the callback of a redirect `startOidcRedirectLink` began. */
+  /**
+   * Resolves `false` when the URL is not the callback of a redirect `startOidcRedirectLink` began.
+   */
   completeOidcRedirectLink(params?: CompleteOidcRedirectLinkParams): Promise<boolean>;
   unlinkAccount(params: UnlinkAccountParams): Promise<void>;
   signMessage(params: SignMessageParams): Promise<string>;
@@ -504,6 +536,11 @@ export interface WalletClient {
   signTronTypedData(params: SignTronTypedDataParams): Promise<string>;
   isValidTronMessageSignature(params: IsValidTronMessageSignatureParams): Promise<boolean>;
   isValidTronTypedDataSignature(params: IsValidTronTypedDataSignatureParams): Promise<boolean>;
+  /**
+   * Sends an Ethereum transaction; check the returned `status`. A transaction that failed on chain
+   * is returned with status `failed`, not thrown. Fails with `OMS_SESSION_MISSING`,
+   * `OMS_FEE_OPTION_NOT_SELECTED`, `OMS_REQUEST_FAILED` or `OMS_TRANSACTION_EXECUTION_UNCONFIRMED`.
+   */
   sendTransaction(params: SendNativeTransactionParams): Promise<SendTransactionResponse>;
   sendTransaction(params: SendDataTransactionParams): Promise<SendTransactionResponse>;
   sendTransaction<
@@ -513,9 +550,25 @@ export interface WalletClient {
     params: SendContractTransactionParams<abi, functionName>
   ): Promise<SendTransactionResponse>;
   sendTransaction(params: SendTransactionParams): Promise<SendTransactionResponse>;
+  /**
+   * Sends SOL or an SPL token; check the returned `status`. A transaction that failed on chain is
+   * returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+   */
   sendSolanaTransfer(params: SendSolanaTransferParams): Promise<SendTransactionResponse>;
+  /**
+   * Sends a Tron transaction; check the returned `status`. A transaction that failed on chain is
+   * returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+   */
   sendTronTransaction(params: SendTronTransactionParams): Promise<SendTransactionResponse>;
+  /**
+   * Calls a Tron contract; check the returned `status`. A transaction that failed on chain is
+   * returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+   */
   callTronContract(params: CallTronContractParams): Promise<SendTransactionResponse>;
+  /**
+   * Calls an Ethereum contract method; check the returned `status`. A transaction that failed on
+   * chain is returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+   */
   callContract(params: {
     network: Network;
     contractAddress: Address;

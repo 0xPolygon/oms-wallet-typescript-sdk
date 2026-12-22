@@ -54,10 +54,43 @@ describe('WalletClient errors', () => {
     await expect(wallet.completeEmailAuth({ code })).rejects.toMatchObject({
       code: 'OMS_SESSION_MISSING',
       operation: 'wallet.completeEmailAuth',
-      message: 'No pending email auth attempt'
+      message: 'No email sign-in in progress. Call startEmailAuth first.'
     });
     expect(waas.requestsOf('CompleteAuth')).toHaveLength(1);
   });
+
+  const expired = 'This code can no longer be used. Call startEmailAuth to send a new one.';
+  it.each([
+    [
+      7003,
+      'AnswerIncorrect',
+      'OMS_CODE_INCORRECT',
+      'The code is incorrect. Check it and try again.'
+    ],
+    [7004, 'ChallengeExpired', 'OMS_CODE_EXPIRED', expired],
+    [7005, 'TooManyAttempts', 'OMS_CODE_EXPIRED', expired]
+  ])(
+    'maps WaaS %i on an email code, keeping the sign-in',
+    async (waasCode, name, code, message) => {
+      const waas = new FakeWaas();
+      waas.install();
+      waas.on('CompleteAuth', () =>
+        jsonResponse({ code: waasCode, name, message: name, status: 400 }, 400)
+      );
+      const wallet = createWallet();
+      await wallet.startEmailAuth({ email: 'user@example.com' });
+
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        await expect(wallet.completeEmailAuth({ code: '000000' })).rejects.toMatchObject({
+          code,
+          message,
+          retryable: false,
+          upstreamError: { code: String(waasCode) }
+        });
+      }
+      expect(waas.requestsOf('CompleteAuth')).toHaveLength(2);
+    }
+  );
 
   it('validates requested session lifetimes locally and accepts 180 days', async () => {
     const waas = new FakeWaas();

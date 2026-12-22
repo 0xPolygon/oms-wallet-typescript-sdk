@@ -52,7 +52,9 @@ describe('omsWalletConnector', () => {
         connector: config.connectors[0],
         chainId: polygon.id
       })
-    ).rejects.toThrow('Authenticate with the OMS Wallet SDK before connecting through wagmi.');
+    ).rejects.toThrow(
+      'Sign in first with wallet.startEmailAuth or wallet.signInAsGuest, then connect through wagmi.'
+    );
 
     const provider = await config.connectors[0].getProvider();
     await expect(
@@ -63,7 +65,7 @@ describe('omsWalletConnector', () => {
       name: 'OMSWalletProviderRpcError',
       code: 4100,
       message:
-        'No active OMS Wallet session. Authenticate with the OMS Wallet SDK before connecting through wagmi.'
+        'No active OMS Wallet session. Sign in first with wallet.startEmailAuth or wallet.signInAsGuest, then connect through wagmi.'
     });
   });
 

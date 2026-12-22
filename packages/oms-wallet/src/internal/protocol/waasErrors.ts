@@ -3,6 +3,9 @@
 
 /** WebRPC error codes WaaS returns that the SDKs act on. */
 export const WaasErrorCode = Object.freeze({
+  AnswerIncorrect: 7003,
+  ChallengeExpired: 7004,
+  TooManyAttempts: 7005,
   DataIntegrityError: 7103,
   InvalidRequest: 7200,
   InvalidSignature: 7201,
@@ -36,4 +39,15 @@ export function isCredentialGoneCode(code: number): boolean {
 /** Whether WaaS found no wallet, or no account of the caller on it: `WalletNotFound` or `AccountNotFound`. */
 export function isWalletNotFoundCode(code: number): boolean {
   return code === WaasErrorCode.WalletNotFound || code === WaasErrorCode.AccountNotFound;
+}
+
+/**
+ * Whether WaaS refused the credential or session itself (7201-7207, `StepUpRequired`), not the key
+ * that routed the request.
+ */
+export function isCredentialRefusalCode(code: number): boolean {
+  return (
+    (code >= WaasErrorCode.InvalidSignature && code <= WaasErrorCode.Unauthorized) ||
+    code === WaasErrorCode.StepUpRequired
+  );
 }

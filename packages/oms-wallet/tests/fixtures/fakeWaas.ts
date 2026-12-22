@@ -309,7 +309,7 @@ export class FakeWaas {
       const expected = createHash('sha256')
         .update(commitment.challenge + code)
         .digest('base64url');
-      if (body.answer !== expected) return 'InvalidRequest';
+      if (body.answer !== expected) return 'AnswerIncorrect';
       commitment.consumed = true;
       return {
         identity: this.emailIdentity(commitment.email!),

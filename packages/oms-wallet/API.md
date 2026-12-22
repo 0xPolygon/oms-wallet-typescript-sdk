@@ -120,11 +120,17 @@ onSessionChange(listener: OMSWalletSessionChangeListener): () => void;
 
 ### `WalletClient.startEmailAuth`
 
+Emails a one-time code; pass it to `completeEmailAuth`. Fails with `OMS_VALIDATION_ERROR`,
+`OMS_REQUEST_FAILED` or `OMS_ATTESTATION_VERIFICATION_FAILED`.
+
 ```typescript
 startEmailAuth(params: StartEmailAuthParams): Promise<void>;
 ```
 
 ### `WalletClient.completeEmailAuth`
+
+Signs in with the emailed code; then use the wallet. Fails with `OMS_CODE_INCORRECT`,
+`OMS_CODE_EXPIRED` or `OMS_SESSION_MISSING` (no sign-in started).
 
 ```typescript
 completeEmailAuth(params: Omit<CompleteEmailAuthParams, "walletSelection"> & {
@@ -138,6 +144,9 @@ completeEmailAuth(params: CompleteEmailAuthParams): Promise<CompleteEmailAuthRes
 
 ### `WalletClient.signInWithOidcIdToken`
 
+Signs in with an ID token your app obtained; then use the wallet. Fails with
+`OMS_VALIDATION_ERROR` or `OMS_REQUEST_FAILED`.
+
 ```typescript
 signInWithOidcIdToken(params: Omit<SignInWithOidcIdTokenParams, "walletSelection"> & {
     walletSelection: "manual";
@@ -150,11 +159,17 @@ signInWithOidcIdToken(params: SignInWithOidcIdTokenParams): Promise<CompleteOidc
 
 ### `WalletClient.startOidcRedirectAuth`
 
+Returns the provider URL to open; finish with `completeOidcRedirectAuth` on the callback. Fails
+with `OMS_VALIDATION_ERROR` or `OMS_REQUEST_FAILED`.
+
 ```typescript
 startOidcRedirectAuth(params: StartOidcRedirectAuthParams): Promise<StartOidcRedirectAuthResult>;
 ```
 
 ### `WalletClient.completeOidcRedirectAuth`
+
+Completes a redirect sign-in from the callback URL; resolves `undefined` when there is none.
+Fails with `OMS_SIGN_IN_CANCELLED` or `OMS_VALIDATION_ERROR`.
 
 ```typescript
 completeOidcRedirectAuth(): Promise<CompleteOidcRedirectAuthResult | PendingWalletSelection | void>;
@@ -169,11 +184,16 @@ completeOidcRedirectAuth(params: CompleteOidcRedirectAuthParams): Promise<Comple
 
 ### `WalletClient.signInWithOidcRedirect`
 
+Sends the browser to the provider; call `completeOidcRedirectAuth` when it returns. Fails with
+`OMS_VALIDATION_ERROR` or `OMS_REQUEST_FAILED`.
+
 ```typescript
 signInWithOidcRedirect(params: SignInWithOidcRedirectParams): Promise<void>;
 ```
 
 ### `WalletClient.signOut`
+
+Ends the session on this device; sign in again to continue.
 
 ```typescript
 signOut(): Promise<void>;
@@ -279,6 +299,9 @@ startEmailLink(params: StartEmailLinkParams): Promise<void>;
 ```
 
 ### `WalletClient.completeEmailLink`
+
+Links the email with the code `startEmailLink` sent. Fails with `OMS_CODE_INCORRECT`,
+`OMS_CODE_EXPIRED` or `OMS_SESSION_MISSING`.
 
 ```typescript
 completeEmailLink(params: CompleteEmailLinkParams): Promise<void>;
@@ -546,7 +569,8 @@ export interface CustomOidcProviderConfig {
 
 ### `OAuthIdentityType`
 
-How WaaS verifies a redirect sign-in: an OIDC ID token, or a provider's OAuth 2.0 user endpoint.
+How the wallet service verifies a redirect sign-in: an OIDC ID token, or a provider's OAuth 2.0
+user endpoint.
 
 ```typescript
 export type OAuthIdentityType = "oidc" | "oauth2";
@@ -914,7 +938,8 @@ export interface LinkedAccount {
 
 ### `OMSWalletIdentity`
 
-An identity WaaS authenticates: an email, an OIDC or OAuth 2.0 subject, or a device key.
+An identity the wallet service authenticates: an email, an OIDC or OAuth 2.0 subject, or a device
+key.
 
 ```typescript
 export interface OMSWalletIdentity {
@@ -1510,6 +1535,10 @@ isValidTronTypedDataSignature(params: IsValidTronTypedDataSignatureParams): Prom
 
 ### `WalletClient.sendTransaction`
 
+Sends an Ethereum transaction; check the returned `status`. A transaction that failed on chain
+is returned with status `failed`, not thrown. Fails with `OMS_SESSION_MISSING`,
+`OMS_FEE_OPTION_NOT_SELECTED`, `OMS_REQUEST_FAILED` or `OMS_TRANSACTION_EXECUTION_UNCONFIRMED`.
+
 ```typescript
 sendTransaction(params: SendNativeTransactionParams): Promise<SendTransactionResponse>;
 sendTransaction(params: SendDataTransactionParams): Promise<SendTransactionResponse>;
@@ -1519,11 +1548,17 @@ sendTransaction(params: SendTransactionParams): Promise<SendTransactionResponse>
 
 ### `WalletClient.sendSolanaTransfer`
 
+Sends SOL or an SPL token; check the returned `status`. A transaction that failed on chain is
+returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+
 ```typescript
 sendSolanaTransfer(params: SendSolanaTransferParams): Promise<SendTransactionResponse>;
 ```
 
 ### `WalletClient.sendTronTransaction`
+
+Sends a Tron transaction; check the returned `status`. A transaction that failed on chain is
+returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
 
 ```typescript
 sendTronTransaction(params: SendTronTransactionParams): Promise<SendTransactionResponse>;
@@ -1531,11 +1566,17 @@ sendTronTransaction(params: SendTronTransactionParams): Promise<SendTransactionR
 
 ### `WalletClient.callTronContract`
 
+Calls a Tron contract; check the returned `status`. A transaction that failed on chain is
+returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+
 ```typescript
 callTronContract(params: CallTronContractParams): Promise<SendTransactionResponse>;
 ```
 
 ### `WalletClient.callContract`
+
+Calls an Ethereum contract method; check the returned `status`. A transaction that failed on
+chain is returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
 
 ```typescript
 callContract(params: {
@@ -2529,7 +2570,7 @@ export declare function findNetworkByName(name: string): Network | undefined;
 ### `OMSWalletErrorCode`
 
 ```typescript
-export type OMSWalletErrorCode = "OMS_HTTP_ERROR" | "OMS_INVALID_RESPONSE" | "OMS_REQUEST_FAILED" | "OMS_AUTH_COMMITMENT_CONSUMED" | "OMS_WALLET_ADDRESS_ALREADY_IMPORTED" | "OMS_WALLET_OUTCOME_UNCONFIRMED" | "OMS_STEP_UP_REQUIRED" | "OMS_GUARD_REJECTED" | "OMS_GUARD_UNAVAILABLE" | "OMS_ATTESTATION_VERIFICATION_FAILED" | "OMS_SESSION_MISSING" | "OMS_SESSION_EXPIRED" | "OMS_GUEST_WALLET_UNREACHABLE" | "OMS_WALLET_SELECTION_STALE" | "OMS_WALLET_SELECTION_UNAVAILABLE" | "OMS_WALLET_SELECTION_IN_FLIGHT" | "OMS_TRANSACTION_EXECUTION_UNCONFIRMED" | "OMS_TRANSACTION_STATUS_LOOKUP_FAILED" | "OMS_VALIDATION_ERROR" | "OMS_STORAGE_ERROR";
+export type OMSWalletErrorCode = "OMS_HTTP_ERROR" | "OMS_INVALID_RESPONSE" | "OMS_REQUEST_FAILED" | "OMS_AUTH_COMMITMENT_CONSUMED" | "OMS_WALLET_ADDRESS_ALREADY_IMPORTED" | "OMS_WALLET_OUTCOME_UNCONFIRMED" | "OMS_STEP_UP_REQUIRED" | "OMS_GUARD_REJECTED" | "OMS_GUARD_UNAVAILABLE" | "OMS_ATTESTATION_VERIFICATION_FAILED" | "OMS_SESSION_MISSING" | "OMS_SESSION_EXPIRED" | "OMS_GUEST_WALLET_UNREACHABLE" | "OMS_WALLET_SELECTION_STALE" | "OMS_WALLET_SELECTION_UNAVAILABLE" | "OMS_WALLET_SELECTION_IN_FLIGHT" | "OMS_TRANSACTION_EXECUTION_UNCONFIRMED" | "OMS_TRANSACTION_STATUS_LOOKUP_FAILED" | "OMS_CODE_INCORRECT" | "OMS_CODE_EXPIRED" | "OMS_SIGN_IN_CANCELLED" | "OMS_VALIDATION_ERROR" | "OMS_FEE_OPTION_NOT_SELECTED" | "OMS_STORAGE_ERROR";
 ```
 
 ### `OMSWalletUpstreamError`
@@ -2672,7 +2713,7 @@ export declare abstract class OMSWalletError extends Error {
 ```typescript
 export declare class OMSWalletRequestError extends OMSWalletError {
     constructor(params: Omit<{
-        code: "OMS_HTTP_ERROR" | "OMS_REQUEST_FAILED" | "OMS_AUTH_COMMITMENT_CONSUMED" | "OMS_WALLET_ADDRESS_ALREADY_IMPORTED" | "OMS_WALLET_OUTCOME_UNCONFIRMED" | "OMS_STEP_UP_REQUIRED" | "OMS_GUARD_REJECTED" | "OMS_GUARD_UNAVAILABLE";
+        code: "OMS_HTTP_ERROR" | "OMS_REQUEST_FAILED" | "OMS_AUTH_COMMITMENT_CONSUMED" | "OMS_WALLET_ADDRESS_ALREADY_IMPORTED" | "OMS_WALLET_OUTCOME_UNCONFIRMED" | "OMS_STEP_UP_REQUIRED" | "OMS_GUARD_REJECTED" | "OMS_GUARD_UNAVAILABLE" | "OMS_CODE_INCORRECT" | "OMS_CODE_EXPIRED";
         message: string;
         operation?: string;
         status?: number;
@@ -2681,7 +2722,7 @@ export declare class OMSWalletRequestError extends OMSWalletError {
         upstreamError?: OMSWalletUpstreamError;
         cause?: unknown;
     }, "code"> & {
-        code?: "OMS_HTTP_ERROR" | "OMS_REQUEST_FAILED" | "OMS_AUTH_COMMITMENT_CONSUMED" | "OMS_WALLET_ADDRESS_ALREADY_IMPORTED" | "OMS_WALLET_OUTCOME_UNCONFIRMED" | "OMS_STEP_UP_REQUIRED" | "OMS_GUARD_REJECTED" | "OMS_GUARD_UNAVAILABLE";
+        code?: "OMS_HTTP_ERROR" | "OMS_REQUEST_FAILED" | "OMS_AUTH_COMMITMENT_CONSUMED" | "OMS_WALLET_ADDRESS_ALREADY_IMPORTED" | "OMS_WALLET_OUTCOME_UNCONFIRMED" | "OMS_STEP_UP_REQUIRED" | "OMS_GUARD_REJECTED" | "OMS_GUARD_UNAVAILABLE" | "OMS_CODE_INCORRECT" | "OMS_CODE_EXPIRED";
     });
 }
 ```
@@ -2710,7 +2751,7 @@ export declare class OMSWalletResponseError extends OMSWalletError {
 ```typescript
 export declare class OMSWalletSessionError extends OMSWalletError {
     constructor(params: Omit<{
-        code: "OMS_SESSION_MISSING" | "OMS_SESSION_EXPIRED" | "OMS_GUEST_WALLET_UNREACHABLE";
+        code: "OMS_SESSION_MISSING" | "OMS_SESSION_EXPIRED" | "OMS_GUEST_WALLET_UNREACHABLE" | "OMS_SIGN_IN_CANCELLED";
         message: string;
         operation?: string;
         status?: number;
@@ -2719,7 +2760,7 @@ export declare class OMSWalletSessionError extends OMSWalletError {
         upstreamError?: OMSWalletUpstreamError;
         cause?: unknown;
     }, "code"> & {
-        code?: "OMS_SESSION_MISSING" | "OMS_SESSION_EXPIRED" | "OMS_GUEST_WALLET_UNREACHABLE";
+        code?: "OMS_SESSION_MISSING" | "OMS_SESSION_EXPIRED" | "OMS_GUEST_WALLET_UNREACHABLE" | "OMS_SIGN_IN_CANCELLED";
     });
 }
 ```
@@ -2765,7 +2806,7 @@ export declare class OMSWalletSelectionError extends OMSWalletError {
 ```typescript
 export declare class OMSWalletValidationError extends OMSWalletError {
     constructor(params: Omit<{
-        code: "OMS_VALIDATION_ERROR";
+        code: "OMS_VALIDATION_ERROR" | "OMS_FEE_OPTION_NOT_SELECTED";
         message: string;
         operation?: string;
         status?: number;
@@ -2774,7 +2815,7 @@ export declare class OMSWalletValidationError extends OMSWalletError {
         upstreamError?: OMSWalletUpstreamError;
         cause?: unknown;
     }, "code"> & {
-        code?: "OMS_VALIDATION_ERROR";
+        code?: "OMS_VALIDATION_ERROR" | "OMS_FEE_OPTION_NOT_SELECTED";
     });
 }
 ```

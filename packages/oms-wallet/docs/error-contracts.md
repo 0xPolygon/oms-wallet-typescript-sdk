@@ -40,6 +40,40 @@ supports, whether `upstreamError` should be present, and which test owns the con
 - `OMS_TRANSACTION_STATUS_LOOKUP_FAILED` means the transaction was submitted, but post-submit status
   polling failed. Retry by checking transaction status with the returned `txnId`.
 
+## Error Codes
+
+| Code | Meaning | Was anything sent? | What to do |
+|---|---|---|---|
+| `OMS_HTTP_ERROR` | The service answered with an HTTP error | No for reads and preparing | Read `message` and `status`. 401: check the publishable key and the allowed origins. Retry if `retryable` |
+| `OMS_INVALID_RESPONSE` | The response could not be used | Possibly | Do not rely on it. Check state (wallets, access, transaction status) before repeating a write |
+| `OMS_REQUEST_FAILED` | The request was refused or did not complete | Possibly, when no answer came back | Retry if `retryable`; otherwise fix what `message` names |
+| `OMS_AUTH_COMMITMENT_CONSUMED` | This sign-in attempt was already used | Yes | Start the sign-in again |
+| `OMS_CODE_INCORRECT` | The emailed code is wrong | Yes; no sign-in or link happened | Ask for the code again; the attempt stays |
+| `OMS_CODE_EXPIRED` | The emailed code expired or had too many attempts | Yes; no sign-in or link happened | Call `startEmailAuth` or `startEmailLink` to send a new one |
+| `OMS_SIGN_IN_CANCELLED` | The user cancelled at the provider | No | Offer the sign-in again |
+| `OMS_WALLET_ADDRESS_ALREADY_IMPORTED` | The imported address is already managed | Yes; nothing was imported | Select the existing wallet |
+| `OMS_WALLET_OUTCOME_UNCONFIRMED` | A wallet may or may not have been created, claimed or imported | Possibly | Call `listWallets` before trying again |
+| `OMS_STEP_UP_REQUIRED` | Linking and unlinking need a sign-in under 10 minutes old | Yes; nothing changed | Sign in again, then retry |
+| `OMS_GUARD_REJECTED` | The wallet's guard co-signer refused | Nothing was signed or submitted | Resolve the cause, then prepare again |
+| `OMS_GUARD_UNAVAILABLE` | The wallet's guard co-signer cannot be reached | Nothing was signed or submitted | Retry later |
+| `OMS_ATTESTATION_VERIFICATION_FAILED` | The response was not proven to come from a trusted enclave | Possibly | Do not bypass. A status and hint in `message` mean the request was refused before the wallet service; otherwise check the SDK version and environment |
+| `OMS_SESSION_MISSING` | No active session, or no pending sign-in or link | No | Do the step `message` names |
+| `OMS_SESSION_EXPIRED` | The session ended | Nothing was submitted | Sign in again |
+| `OMS_GUEST_WALLET_UNREACHABLE` | The device key no longer owns the guest wallet | No wallet was created | Sign in with the linked account, or call `deleteGuestAccount` |
+| `OMS_WALLET_SELECTION_STALE` | The pending wallet selection is no longer current | No | Sign in again |
+| `OMS_WALLET_SELECTION_UNAVAILABLE` | The chosen wallet or action is not part of this selection | No | Use one of the offered wallets |
+| `OMS_WALLET_SELECTION_IN_FLIGHT` | Another selection action is running | The other action may be | Wait for it |
+| `OMS_TRANSACTION_EXECUTION_UNCONFIRMED` | Execute got no conclusive answer | Possibly | Check `getTransactionStatus` with `txnId`; never send a replacement while it is `pending` |
+| `OMS_TRANSACTION_STATUS_LOOKUP_FAILED` | Submitted, but reading its status failed | Yes | Check `getTransactionStatus` with `txnId` |
+| `OMS_FEE_OPTION_NOT_SELECTED` | The transaction is not sponsored and no fee option was chosen, or none is covered by the balance found | Nothing was sent | Fund the wallet or choose an offered option; if it has funds, try again |
+| `OMS_VALIDATION_ERROR` | A caller argument or local precondition is wrong | No | Fix what `message` names |
+| `OMS_STORAGE_ERROR` | Session or key storage failed | No | Restore storage access and retry |
+
+A transaction that failed on chain is not an error: the send returns it with status `failed`.
+Insufficient funds has no code of its own. It shows up either as `OMS_FEE_OPTION_NOT_SELECTED` (no
+offered fee is covered by the balance found) or as `OMS_REQUEST_FAILED` from a simulation the transaction would revert
+in (`upstreamError.code` `'7314'`) or a refusal whose `upstreamError.cause` names the balance.
+
 ## SDK Matrix
 
 | Public surface | Failure family | User-facing error | Recovery meaning | `upstreamError` | Covering test |
@@ -100,12 +134,12 @@ supports, whether `upstreamError` should be present, and which test owns the con
 
 | Public surface | Failure family | User-facing error | Recovery meaning | `upstreamError` | Covering test |
 |---|---|---|---|---|---|
-| `omsWalletConnector().connect` | No active OMS wallet session | `OMSWalletProviderRpcError`, `4100` through wagmi connect wrapping | Authenticate with the OMS Wallet SDK before connecting wagmi | Not applicable | `rejects wagmi connect and eth_requestAccounts when there is no active OMS Wallet session` |
+| `omsWalletConnector().connect` | No active OMS wallet session | `OMSWalletProviderRpcError`, `4100` through wagmi connect wrapping | Sign in with the OMS Wallet SDK, then connect wagmi | Not applicable | `rejects wagmi connect and eth_requestAccounts when there is no active OMS Wallet session` |
 | `omsWalletConnector().connect`, `eth_requestAccounts`, `eth_accounts` | Active OMS wallet is a Solana or Tron wallet | `OMSWalletProviderRpcError`, `4100` (`The active OMS wallet is not an Ethereum wallet.`) | Activate an Ethereum wallet through the SDK before connecting | Not applicable | `rejects connect for a $walletType wallet at $walletAddress`; `is not authorized for a $walletType wallet at $walletAddress` |
 | `omsWalletConnector().connect` | Initial chain not configured in wagmi | Provider/connector chain error | Configure the chain in wagmi or choose a configured chain | Not applicable | `rejects connect when initialChainId is not configured in wagmi` |
 | `omsWalletConnector().connect` | No configured wagmi chain is supported by OMS | Provider/connector chain error | Configure at least one chain supported by OMS | Not applicable | `rejects connect when no configured wagmi chain is supported by OMS` |
 | `connector.getAccounts`, `isAuthorized`, `disconnect`, `getProvider` | Disconnected connector state | Wagmi connector state errors or non-throwing state results | Reconnect through wagmi when needed | Not applicable | `disconnects wagmi without signing out the OMS Wallet`; `does not reconnect automatically after disconnecting and refreshing`; `disconnects when the session ends, and stays disconnected after a later sign-in` |
-| `OMSWalletProvider.request({method: "eth_requestAccounts"})` | No active OMS wallet session | `OMSWalletProviderRpcError`, `4100` | Authenticate with the OMS Wallet SDK before requesting accounts | Not applicable | `rejects wagmi connect and eth_requestAccounts when there is no active OMS Wallet session` |
+| `OMSWalletProvider.request({method: "eth_requestAccounts"})` | No active OMS wallet session | `OMSWalletProviderRpcError`, `4100` | Sign in with the OMS Wallet SDK, then request accounts | Not applicable | `rejects wagmi connect and eth_requestAccounts when there is no active OMS Wallet session` |
 | `OMSWalletProvider.request`, unsupported methods | Unsupported raw signing or unsupported RPC method | `OMSWalletProviderRpcError`, `4200` | Use supported methods only | Not applicable | `rejects legacy $method instead of signing through OMS Wallet` |
 | `personal_sign`, `eth_signTypedData_v4` | Provider parameter validation or account mismatch | `OMSWalletProviderRpcError`, `-32602` or `4100` | Correct params or use the active OMS account; no wallet SDK call should be made for malformed inputs | Not applicable | `rejects provider signing validation errors before calling OMS` |
 | `eth_sendTransaction`, `wallet_sendTransaction` | Provider transaction parameter validation | `OMSWalletProviderRpcError`, `-32602`, `4100`, or `4200` | Correct params; no wallet SDK transaction should be sent for malformed inputs | Not applicable | `rejects provider transaction validation errors before calling OMS`; `rejects unknown transaction fields`; `rejects non-quantity transaction values at the provider boundary`; `rejects waitForStatus false because wagmi sendTransaction requires a hash` |

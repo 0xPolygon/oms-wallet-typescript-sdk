@@ -107,9 +107,29 @@ describe('sign-in attestation', () => {
       operation: 'wallet.startEmailAuth'
     });
     await expect(wallet.completeEmailAuth({ code: '123456' })).rejects.toMatchObject({
-      message: 'No pending email auth attempt'
+      message: 'No email sign-in in progress. Call startEmailAuth first.'
     });
     expect(waas.requestsOf('CompleteAuth')).toHaveLength(0);
+  });
+
+  const missing = 'WaaS response is missing its attestation document';
+  it.each([
+    [200, missing],
+    [
+      401,
+      `${missing} (HTTP 401). Check the publishable key and, for web apps, that this origin is in its allowed origins in the OMS Dashboard.`
+    ],
+    [502, `${missing} (HTTP 502). The request failed before it reached the wallet service.`]
+  ])('reports an unattested HTTP %i without trusting its body', async (status, message) => {
+    vi.stubGlobal('fetch', async () => new Response('{"cause":"not proven"}', { status }));
+
+    await expect(
+      createWallet().startEmailAuth({ email: 'user@example.com' })
+    ).rejects.toMatchObject({
+      code: 'OMS_ATTESTATION_VERIFICATION_FAILED',
+      retryable: false,
+      message
+    });
   });
 
   it('ends the email attempt when the CompleteAuth attestation fails', async () => {
@@ -125,7 +145,7 @@ describe('sign-in attestation', () => {
     });
     // The answer may already be used, so a retry must restart sign-in instead of resending it.
     await expect(wallet.completeEmailAuth({ code })).rejects.toMatchObject({
-      message: 'No pending email auth attempt'
+      message: 'No email sign-in in progress. Call startEmailAuth first.'
     });
     expect(waas.requestsOf('CompleteAuth')).toHaveLength(1);
   });
@@ -138,7 +158,7 @@ describe('sign-in attestation', () => {
 
     await expect(
       wallet.completeEmailAuth({ code: code === '000000' ? '111111' : '000000' })
-    ).rejects.toMatchObject({ code: 'OMS_REQUEST_FAILED' });
+    ).rejects.toMatchObject({ code: 'OMS_CODE_INCORRECT' });
 
     await expect(wallet.completeEmailAuth({ code })).resolves.toBeDefined();
     expect(waas.requestsOf('CompleteAuth')).toHaveLength(2);

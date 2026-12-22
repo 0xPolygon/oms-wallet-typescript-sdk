@@ -1,7 +1,7 @@
 import type { AttestationVersion } from './internal/protocol/attestation.js';
 import type { AttestationPolicy, EndorsementConfig } from './internal/protocol/endorsement.js';
 
-import { attestationVerificationErrorPrefix } from './errors.js';
+import { attestationVerificationErrorPrefix, publishableKeyHint } from './errors.js';
 import {
   ATTESTATION_BOUND_HEADER,
   ATTESTATION_DOCUMENT_HEADER,
@@ -20,6 +20,16 @@ class AttestationVerificationError extends Error {
     super(`${attestationVerificationErrorPrefix}${message}`, options);
     this.name = 'OMSWalletAttestationVerificationError';
   }
+}
+
+/** What an unattested non-2xx response says about itself: its status only, never its body. */
+function statusDetail({ ok, status }: Response): string {
+  if (ok) return '';
+  const next =
+    status === 401 || status === 403
+      ? publishableKeyHint
+      : 'The request failed before it reached the wallet service.';
+  return ` (HTTP ${status}). ${next}`;
 }
 
 /**
@@ -58,7 +68,9 @@ export function createAttestedFetch(
       const responseBody = await untilAborted(response.clone().text(), signal);
       const attestationDocument = response.headers.get(ATTESTATION_DOCUMENT_HEADER);
       if (!attestationDocument) {
-        throw new Error('WaaS response is missing its attestation document');
+        throw new Error(
+          `WaaS response is missing its attestation document${statusDetail(response)}`
+        );
       }
 
       const url = new URL(typeof input === 'string' ? input : input.url);

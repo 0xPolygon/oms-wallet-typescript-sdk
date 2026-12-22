@@ -266,7 +266,8 @@ describe('IndexerClient EVM', () => {
   it.each([
     {
       operation: 'indexer.getTransactionHistory',
-      call: (indexer: IndexerClientImpl) => indexer.getTransactionHistory({ walletAddress: '0xw' }),
+      call: (indexer: IndexerClientImpl) =>
+        indexer.getTransactionHistory({ walletAddress: evmWallet }),
       body: {
         transactions: [
           {
@@ -280,7 +281,7 @@ describe('IndexerClient EVM', () => {
     },
     {
       operation: 'indexer.getBalances',
-      call: (indexer: IndexerClientImpl) => indexer.getBalances({ walletAddress: '0xw' }),
+      call: (indexer: IndexerClientImpl) => indexer.getBalances({ walletAddress: evmWallet }),
       body: {
         nativeBalances: [],
         balances: [

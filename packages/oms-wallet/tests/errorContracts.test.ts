@@ -69,7 +69,7 @@ const local = (name: string, code: string | null, operation: string | null, mess
   operation,
   message,
   status: null,
-  retryable: null,
+  retryable: null as boolean | null,
   txnId: null,
   upstreamError: null
 });
@@ -107,10 +107,38 @@ describe('public API error contracts', () => {
           ),
         expected: {
           code: 'OMS_HTTP_ERROR',
-          message: 'bad response',
+          message:
+            'Unreadable response from the wallet service (HTTP 502). If this repeats, check the publishable key.',
           retryable: true,
           status: 502,
           upstreamError: upstreamWaas('WebrpcBadResponse', '-5', 502, 'bad response')
+        }
+      },
+      {
+        title: 'a rejected publishable key',
+        respond: () =>
+          waas.on('CommitVerifier', () =>
+            jsonResponse(
+              {
+                code: 0,
+                name: 'WebrpcEndpoint',
+                message: 'endpoint error',
+                cause: 'InvalidCredentials 1003',
+                status: 401
+              },
+              401
+            )
+          ),
+        expected: {
+          code: 'OMS_HTTP_ERROR',
+          message:
+            'endpoint error: InvalidCredentials 1003. Check the publishable key and, for web apps, that this origin is in its allowed origins in the OMS Dashboard.',
+          retryable: false,
+          status: 401,
+          upstreamError: {
+            ...upstreamWaas('WebrpcEndpoint', '0', 401, 'endpoint error'),
+            cause: 'InvalidCredentials 1003'
+          }
         }
       }
     ])('maps $title with upstream details', async ({ respond, expected }) => {
@@ -151,7 +179,7 @@ describe('public API error contracts', () => {
         name: 'OMSWalletRequestError',
         code: 'OMS_AUTH_COMMITMENT_CONSUMED',
         operation: 'wallet.completeEmailAuth',
-        message: 'The authentication commitment has already been used',
+        message: `The authentication commitment has already been used: ${cause}`,
         retryable: false,
         status: 400,
         txnId: null,
@@ -415,7 +443,7 @@ describe('public API error contracts', () => {
           'OMSWalletSessionError',
           'OMS_SESSION_MISSING',
           'wallet.completeEmailAuth',
-          'No pending email auth attempt'
+          'No email sign-in in progress. Call startEmailAuth first.'
         )
       );
 
@@ -539,8 +567,8 @@ describe('public API error contracts', () => {
             'OMS_SESSION_MISSING',
             operation,
             operation === 'wallet.listWallets'
-              ? 'No authenticated wallet session'
-              : 'No active wallet session'
+              ? 'No active wallet session. Sign in first with startEmailAuth or signInAsGuest.'
+              : 'No active wallet session. Sign in first with startEmailAuth or signInAsGuest.'
           )
         );
       }
@@ -594,7 +622,16 @@ describe('public API error contracts', () => {
               callbackUrl: `${callback}?error=access_denied&error_description=User%20cancelled&state=${authorizationState(started)}`
             });
           },
-          validation('wallet.completeOidcRedirectAuth', 'User cancelled')
+          {
+            name: 'OMSWalletSessionError',
+            code: 'OMS_SIGN_IN_CANCELLED',
+            operation: 'wallet.completeOidcRedirectAuth',
+            message: 'The sign-in was cancelled.',
+            status: null,
+            retryable: false,
+            txnId: null,
+            upstreamError: null
+          }
         ],
         [
           () =>
@@ -634,6 +671,41 @@ describe('public API error contracts', () => {
           validation(
             'wallet.signInWithOidcRedirect',
             'signInWithOidcRedirect requires assignUrl outside a browser'
+          )
+        ],
+        [
+          () => oms.wallet.signMessage({ network: 'amoy' as never, message: 'hello' }),
+          validation(
+            'wallet.signMessage',
+            'network must be a value from Networks, for example Networks.amoy.'
+          )
+        ],
+        [
+          () =>
+            oms.wallet.sendTransaction({
+              network: Networks.polygon,
+              to: otherAddress,
+              value: '1' as never
+            }),
+          validation(
+            'wallet.sendTransaction',
+            "value must be a bigint in wei, for example parseUnits('0.001', 18) from viem."
+          )
+        ],
+        [
+          () => oms.indexer.getBalances({ walletAddress: '0x1234' }),
+          validation('indexer.getBalances', 'walletAddress is not a valid EVM address: 0x1234')
+        ],
+        [
+          () =>
+            oms.wallet.isValidMessageSignature({
+              walletAddress: '0x1234',
+              message: 'hello',
+              signature: '0xsig'
+            }),
+          validation(
+            'wallet.isValidMessageSignature',
+            'walletAddress is not a valid EVM address: 0x1234'
           )
         ],
         [

@@ -620,18 +620,28 @@ describe('WalletClient OIDC redirect callback checks', () => {
     }
   );
 
-  it('surfaces provider callback errors and clears the matching pending state', async () => {
-    const { redirectAuthStorage } = setup();
-    const wallet = createWalletClient({ redirectAuthStorage });
-    const started = await startGoogle(wallet);
+  it.each([
+    ['access_denied', { code: 'OMS_SIGN_IN_CANCELLED', message: 'The sign-in was cancelled.' }],
+    [
+      'user_cancelled_authorize',
+      { code: 'OMS_SIGN_IN_CANCELLED', message: 'The sign-in was cancelled.' }
+    ],
+    ['server_error', { code: 'OMS_VALIDATION_ERROR', message: 'Provider said no' }]
+  ])(
+    'surfaces a %s callback and clears the matching pending state',
+    async (providerError, expected) => {
+      const { redirectAuthStorage } = setup();
+      const wallet = createWalletClient({ redirectAuthStorage });
+      const started = await startGoogle(wallet);
 
-    await expect(
-      wallet.completeOidcRedirectAuth({
-        callbackUrl: `${callbackBase}?error=access_denied&error_description=User%20cancelled&state=${authorizationState(started)}`
-      })
-    ).rejects.toThrow('User cancelled');
-    expect(redirectAuthStorage.get(testStorageKeys.redirectAuth)).toBeNull();
-  });
+      await expect(
+        wallet.completeOidcRedirectAuth({
+          callbackUrl: `${callbackBase}?error=${providerError}&error_description=Provider%20said%20no&state=${authorizationState(started)}`
+        })
+      ).rejects.toMatchObject(expected);
+      expect(redirectAuthStorage.get(testStorageKeys.redirectAuth)).toBeNull();
+    }
+  );
 
   it('rejects a callback without pending auth', async () => {
     setup();

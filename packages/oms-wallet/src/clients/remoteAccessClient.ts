@@ -31,6 +31,7 @@ import {
 import { requireAddressChecksum } from '../utils/evmAddress.js';
 import { executeWithResends } from '../utils/executeResend.js';
 import { typedDataJson } from '../utils/jsonBigInts.js';
+import { requireNetworkId, requireWeiValue } from '../utils/requireInput.js';
 import {
   fromGeneratedFeeOption,
   fromGeneratedTransactionStatus,
@@ -62,7 +63,7 @@ export class RemoteAccessClient {
     );
   }
 
-  /** Registers the signer as a RAC and returns its WaaS credential ID. */
+  /** Registers the signer as a RAC and returns its credential ID. */
   async registerCredential(
     params: RegisterRemoteCredentialParams
   ): Promise<RegisteredRemoteCredential> {
@@ -93,11 +94,12 @@ export class RemoteAccessClient {
         throw new Error('to must be a valid Ethereum address');
       }
       requireAddressChecksum(params.to, 'to');
+      requireWeiValue(params.value);
       if (params.value !== undefined && params.value < 0n) {
         throw new Error('value must not be negative');
       }
       const response = await this.#client.prepareEthereumTransaction({
-        network: params.network.id.toString(),
+        network: requireNetworkId(params.network).toString(),
         walletId: params.walletId,
         sessionId: params.sessionId,
         to: params.to,
@@ -123,7 +125,7 @@ export class RemoteAccessClient {
     return this.#run(RemoteAccessOperation.signTypedData, async () => {
       this.#requireSession(params.walletId, params.sessionId);
       const response = await this.#client.signTypedData({
-        network: params.network.id.toString(),
+        network: requireNetworkId(params.network).toString(),
         walletId: params.walletId,
         sessionId: params.sessionId,
         typedData: typedDataJson(params.typedData)
@@ -134,7 +136,8 @@ export class RemoteAccessClient {
 
   /**
    * Executes a transaction previously prepared by this remote credential. While the outcome is
-   * unknown it sends `Execute` again with the same `txnId`, which WaaS never executes twice; if it
+   * unknown it sends `Execute` again with the same `txnId`, which the wallet service never executes
+   * twice; if it
    * stays unknown the error is `OMS_TRANSACTION_EXECUTION_UNCONFIRMED` with `txnId`, and
    * `getTransactionStatus` tells whether it was submitted.
    */
@@ -157,7 +160,7 @@ export class RemoteAccessClient {
     });
   }
 
-  /** Reads WaaS transaction status without polling. */
+  /** Reads the wallet service transaction status without polling. */
   async getTransactionStatus(params: { txnId: string }): Promise<TransactionStatusResponse> {
     return this.#run(RemoteAccessOperation.getTransactionStatus, async () => {
       if (!params.txnId.trim()) throw new Error('txnId is required');
@@ -167,7 +170,7 @@ export class RemoteAccessClient {
     });
   }
 
-  /** Revokes a WaaS credential ID returned by registerCredential. */
+  /** Revokes a credential ID returned by registerCredential. */
   async revokeCredential(params: RevokeRemoteCredentialParams): Promise<void> {
     return this.#run(RemoteAccessOperation.revokeCredential, async () => {
       if (!params.credentialId.trim()) throw new Error('credentialId is required');
@@ -215,7 +218,7 @@ export class RemoteAccessClient {
       this.#requireSessionId(params.sessionId);
       const response = await this.#client.getSessionUsage({
         sessionId: params.sessionId,
-        network: params.network.id.toString()
+        network: requireNetworkId(params.network).toString()
       });
       return fromGeneratedSmartSessionGrantUsages(response.entries);
     });

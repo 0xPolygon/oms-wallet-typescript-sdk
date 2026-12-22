@@ -62,7 +62,6 @@ import type {
   UnlinkAccountParams
 } from '../types/accounts.js';
 import type {
-  FeeOptionSelector,
   FeeOptionWithBalance,
   SendContractTransactionParams,
   SendDataTransactionParams,
@@ -138,6 +137,7 @@ import {
   isCredentialEndedError,
   isOMSWalletError,
   isUnauthorizedError,
+  noSessionMessage,
   OMSWalletResponseError,
   OMSWalletSessionError,
   OMSWalletValidationError,
@@ -172,7 +172,7 @@ import {
   withWebLock
 } from '../signedFetch.js';
 import { createDefaultStorage, SessionStorageManager } from '../storageManager.js';
-import { feeOptionSelection } from '../types/transactionTypes.js';
+import { FeeOptionSelector, feeOptionSelection } from '../types/transactionTypes.js';
 import {
   AuthMode,
   TransactionMode,
@@ -204,6 +204,11 @@ import {
   redirectUriFromCurrentUrl
 } from '../utils/oidcRedirect.js';
 import { RequestUtils } from '../utils/requestUtils.js';
+import {
+  requireEvmWalletAddress,
+  requireNetworkId,
+  requireWeiValue
+} from '../utils/requireInput.js';
 import {
   fromGeneratedFeeOption,
   fromGeneratedTransactionStatus,
@@ -1456,6 +1461,14 @@ export class WalletClientImpl implements WalletClient {
     if (params.cleanUrl ?? params.callbackUrl === undefined) {
       this.replaceOidcCallbackUrl(callbackUrl, params.replaceUrl);
     }
+    if (callback.error === 'access_denied' || callback.error === 'user_cancelled_authorize') {
+      throw new OMSWalletSessionError({
+        code: 'OMS_SIGN_IN_CANCELLED',
+        operation,
+        retryable: false,
+        message: 'The sign-in was cancelled.'
+      });
+    }
     if (callback.error) {
       throw new Error(
         callback.errorDescription || `OIDC provider returned error: ${callback.error}`
@@ -1593,7 +1606,7 @@ export class WalletClientImpl implements WalletClient {
       if (!attempt || attempt.revision !== this.sessionRevision) {
         throw new OMSWalletSessionError({
           operation: WalletOperation.completeEmailLink,
-          message: 'No email link in progress'
+          message: 'No email link in progress. Call startEmailLink first.'
         });
       }
       await this.requireActiveSession(WalletOperation.completeEmailLink);
@@ -2111,7 +2124,7 @@ export class WalletClientImpl implements WalletClient {
       // Read before any await: the call acts for the wallet active when it was made, with the
       // arguments it was made with.
       const walletId = this.walletId;
-      const network = params.network.id.toString();
+      const network = requireNetworkId(params.network).toString();
       const message = params.message;
       await this.requireActiveEthereumSession(WalletOperation.signMessage);
       const request: SignMessageRequest = {
@@ -2146,7 +2159,7 @@ export class WalletClientImpl implements WalletClient {
       // Read before any await: the call acts for the wallet active when it was made, with the
       // arguments it was made with.
       const walletId = this.walletId;
-      const network = params.network.id.toString();
+      const network = requireNetworkId(params.network).toString();
       const typedData = typedDataJson(params.typedData);
       await this.requireActiveEthereumSession(WalletOperation.signTypedData);
       const request: SignTypedDataRequest = {
@@ -2162,7 +2175,7 @@ export class WalletClientImpl implements WalletClient {
   async isValidMessageSignature(params: IsValidMessageSignatureParams): Promise<boolean> {
     return this.runOperation(WalletOperation.isValidMessageSignature, async () => {
       const request: IsValidMessageSignatureRequest = {
-        network: params.network?.id.toString(),
+        network: params.network && requireNetworkId(params.network).toString(),
         networkFamily: GeneratedNetworkFamily.EVM,
         walletAddress: await this.signatureVerificationAddress(
           params.walletAddress,
@@ -2201,7 +2214,7 @@ export class WalletClientImpl implements WalletClient {
   async isValidTypedDataSignature(params: IsValidTypedDataSignatureParams): Promise<boolean> {
     return this.runOperation(WalletOperation.isValidTypedDataSignature, async () => {
       const request: IsValidTypedDataSignatureRequest = {
-        network: params.network?.id.toString(),
+        network: params.network && requireNetworkId(params.network).toString(),
         networkFamily: GeneratedNetworkFamily.EVM,
         walletAddress: await this.signatureVerificationAddress(
           params.walletAddress,
@@ -2301,10 +2314,11 @@ export class WalletClientImpl implements WalletClient {
       const network = Object.freeze({ ...params.network });
       const { onPrepared } = params;
       requireAddressChecksum(params.to, 'to');
+      requireWeiValue(params.value);
       const data =
         'abi' in params ? encodeFunctionData(params as EncodeFunctionDataParameters) : params.data;
       const fields = {
-        network: network.id.toString(),
+        network: requireNetworkId(network).toString(),
         to: params.to,
         value: (params.value ?? 0n).toString(),
         data,
@@ -2441,7 +2455,7 @@ export class WalletClientImpl implements WalletClient {
       const call = this.captureSendCall(params);
       const network = Object.freeze({ ...params.network });
       const fields = {
-        network: network.id.toString(),
+        network: requireNetworkId(network).toString(),
         contract: params.contractAddress,
         method: params.method,
         args: jsonCopy(params.args),
@@ -2496,7 +2510,7 @@ export class WalletClientImpl implements WalletClient {
         credentialId: params.credentialId,
         grants: { entries: jsonCopy(params.grants.map(toGeneratedSmartSessionGrant)) },
         expiry: params.expiresAt,
-        chainId: params.network.id.toString(),
+        chainId: requireNetworkId(params.network).toString(),
         sessionId: params.sessionId
       };
       await this.requireActiveEthereumSession(WalletOperation.authorizeRemoteAccess);
@@ -2577,7 +2591,7 @@ export class WalletClientImpl implements WalletClient {
       const walletId = this.walletId;
       const response = await this.client.getSessionUsage({
         sessionId: params.sessionId,
-        network: params.network.id.toString()
+        network: requireNetworkId(params.network).toString()
       });
       await this.requireSameActiveWalletSession(
         walletId,
@@ -3451,7 +3465,7 @@ export class WalletClientImpl implements WalletClient {
     if (!metadata) {
       throw new OMSWalletSessionError({
         operation,
-        message: 'No active wallet session'
+        message: noSessionMessage
       });
     }
     return {
@@ -3564,7 +3578,7 @@ export class WalletClientImpl implements WalletClient {
 
     throw new OMSWalletSessionError({
       operation,
-      message: 'No authenticated wallet session'
+      message: noSessionMessage
     });
   }
 
@@ -3572,7 +3586,7 @@ export class WalletClientImpl implements WalletClient {
     if (!this.activeEmailAuthAttempt) {
       throw new OMSWalletSessionError({
         operation,
-        message: 'No pending email auth attempt'
+        message: 'No email sign-in in progress. Call startEmailAuth first.'
       });
     }
 
@@ -4025,6 +4039,7 @@ export class WalletClientImpl implements WalletClient {
     // Nothing is submitted yet: a callback that throws stops the transaction here.
     await params.onPrepared?.(params.prepared.txnId);
     const feeOption = await this.selectFeeOption({
+      operation: params.operation,
       walletAddress: params.wallet.address,
       feeOptions: params.prepared.feeOptions,
       sponsored: params.prepared.sponsored,
@@ -4090,6 +4105,7 @@ export class WalletClientImpl implements WalletClient {
   }
 
   private async selectFeeOption(params: {
+    operation: WalletOperation;
     /** Whose balances to show the selector. */
     walletAddress: string | undefined;
     feeOptions: GeneratedFeeOption[];
@@ -4119,7 +4135,15 @@ export class WalletClientImpl implements WalletClient {
         }));
     const selected = await params.selectFeeOption(options);
     if (!selected) {
-      throw new Error('No fee option selected for unsponsored transaction');
+      throw new OMSWalletValidationError({
+        code: 'OMS_FEE_OPTION_NOT_SELECTED',
+        operation: params.operation,
+        retryable: false,
+        message:
+          params.selectFeeOption === FeeOptionSelector.firstAvailable
+            ? 'No offered fee option is covered by the balance found for this wallet. Nothing was sent. If the wallet has funds, try again.'
+            : 'No fee option was selected. Nothing was sent.'
+      });
     }
     return selected;
   }
@@ -4377,7 +4401,7 @@ export class WalletClientImpl implements WalletClient {
     if (!session) {
       throw new OMSWalletSessionError({
         operation,
-        message: 'No active wallet session'
+        message: noSessionMessage
       });
     }
     if (this.isSessionExpired(session)) {
@@ -4397,7 +4421,7 @@ export class WalletClientImpl implements WalletClient {
             operation,
             message: 'Wallet session expired'
           })
-        : new OMSWalletSessionError({ operation, message: 'No active wallet session' });
+        : new OMSWalletSessionError({ operation, message: noSessionMessage });
     }
   }
 
@@ -4540,6 +4564,7 @@ export class WalletClientImpl implements WalletClient {
           message: 'walletAddress must not be empty'
         });
       }
+      if (type === WalletType.Ethereum) requireEvmWalletAddress(walletAddress);
       return walletAddress;
     }
 
@@ -4709,7 +4734,7 @@ export class WalletClientImpl implements WalletClient {
     if (result.outcome === 'signerMismatch') {
       throw new OMSWalletSessionError({
         operation,
-        message: 'No active wallet session'
+        message: noSessionMessage
       });
     }
     if (result.outcome === 'unavailable' && isSameSession) {

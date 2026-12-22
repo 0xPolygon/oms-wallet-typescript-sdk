@@ -121,7 +121,8 @@ export class PrivacySessions {
       throw new OMSWalletPrivacyError({
         code: 'OMS_PRIVACY_NO_WALLET',
         operation,
-        message: 'An active Ethereum wallet is required.'
+        message:
+          'An active Ethereum wallet is required. Sign in first with wallet.startEmailAuth or wallet.signInAsGuest.'
       });
     }
     return getAddress(active.address);

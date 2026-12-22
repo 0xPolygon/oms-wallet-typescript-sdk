@@ -1,8 +1,11 @@
 import type { CustomOidcProviderConfig, OmsRelayOidcProvider } from '../oidc.js';
 
-/** An identity WaaS authenticates: an email, an OIDC or OAuth 2.0 subject, or a device key. */
+/**
+ * An identity the wallet service authenticates: an email, an OIDC or OAuth 2.0 subject, or a device
+ * key.
+ */
 export interface OMSWalletIdentity {
-  /** `email`, `oidc`, `oauth2`, `device`, or another type a newer WaaS reports. */
+  /** `email`, `oidc`, `oauth2`, `device`, or another type a newer wallet service reports. */
   readonly type: string;
   /** The issuer of an `oidc` or `oauth2` identity. */
   readonly issuer?: string;
@@ -14,7 +17,10 @@ export interface LinkedAccount {
   readonly identity: OMSWalletIdentity;
   readonly walletId: string;
   readonly email?: string;
-  /** When the identity was linked; WaaS reports the zero time for accounts older than the field. */
+  /**
+   * When the identity was linked; the wallet service reports the zero time for accounts older than
+   * the field.
+   */
   readonly linkedAt: string;
   /** Whether this is the signed-in identity. */
   readonly isCaller: boolean;
