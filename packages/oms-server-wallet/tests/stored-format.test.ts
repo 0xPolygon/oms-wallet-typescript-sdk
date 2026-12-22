@@ -238,6 +238,18 @@ describe('stored formats', () => {
       expect(stable(value), key).toEqual(stable(before.get(key)!));
   });
 
+  it('shows exactly the fields 0.3.0 showed for its records', async () => {
+    const store = new MemoryStore();
+    store.values = new Map(Object.entries(walletFixture.values));
+    const wallet = sealedWallet(store, new FakeWaas());
+    for (const [id, [family]] of Object.entries(requests)) {
+      const facet = (wallet as unknown as Record<string, Facet>)[family];
+      expect(await (facet.getOperation as (id: string) => Promise<unknown>)(id), id).toEqual(
+        walletFixture.views[id]
+      );
+    }
+  });
+
   it('reads and continues the operations 0.3.0 wrote', async () => {
     const store = new MemoryStore();
     store.values = new Map(Object.entries(walletFixture.values));

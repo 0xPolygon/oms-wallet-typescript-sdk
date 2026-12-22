@@ -3,9 +3,7 @@ import type {
   EvmOperation,
   ListOperationsOptions,
   OperationPage,
-  SolanaNetwork,
   SolanaOperation,
-  TronNetwork,
   TronOperation,
   WalletOperation
 } from '../types.js';
@@ -30,107 +28,57 @@ function assertOperationState(op: StoredOperationRecord): void {
   if (problem) throw new WalletError('STORAGE_INTEGRITY', problem, 500);
 }
 
-export function projectEvmOperation(op: StoredEvmOperation): EvmOperation {
+/**
+ * The record fields each family's view may show, beyond the ones every view has. An allow-list:
+ * a record also holds the credential id and other bookkeeping that must not leave the SDK.
+ */
+const VIEW_FIELDS = {
+  evm: ['reviewId', 'transfer', 'transaction', 'quote', 'signature', 'txnHash', 'error'],
+  solana: ['network', 'reviewId', 'transfer', 'quote', 'signature', 'txnHash', 'error'],
+  tron: [
+    'network',
+    'reviewId',
+    'transfer',
+    'transaction',
+    'call',
+    'maxQuotedFee',
+    'maxBurn',
+    'quote',
+    'fee',
+    'signature',
+    'txnHash',
+    'error'
+  ]
+} as const;
+
+function project(op: StoredOperationRecord, family: keyof typeof VIEW_FIELDS): unknown {
   assertOperationState(op);
+  const record: Readonly<Record<string, unknown>> = op;
   return {
     id: op.id,
-    family: 'evm',
-    kind: op.kind as EvmOperation['kind'],
-    chainId: op.chainId,
+    family,
+    kind: op.kind,
+    ...('chainId' in op ? { chainId: op.chainId } : {}),
     inputHash: op.inputHash,
     createdAt: op.createdAt,
     status: op.status,
     submissionMode: op.submissionMode,
     provenUnsent: computeProvenUnsent(op),
-    ...(op.operatorResolved === true ? { operatorResolved: true as const } : {}),
-    ...(op.reviewId ? { reviewId: op.reviewId } : {}),
-    ...(op.transfer ? { transfer: { ...op.transfer } } : {}),
-    ...(op.transaction ? { transaction: { ...op.transaction } } : {}),
-    ...(op.quote ? { quote: { ...op.quote } } : {}),
-    ...(op.signature ? { signature: op.signature } : {}),
-    ...(op.status === 'signed' && op.verified === true ? { verified: true as const } : {}),
-    ...(op.txnHash ? { txnHash: op.txnHash } : {}),
-    ...(op.error ? { error: op.error } : {})
-  } as EvmOperation;
+    ...(op.operatorResolved === true ? { operatorResolved: true } : {}),
+    ...Object.fromEntries(
+      VIEW_FIELDS[family]
+        .filter((field) => record[field])
+        .map((field) => [field, structuredClone(record[field])])
+    ),
+    ...(op.status === 'signed' && op.verified === true ? { verified: true } : {})
+  };
 }
 
-export function projectSolanaOperation(op: StoredChainOperation): SolanaOperation {
-  assertOperationState(op);
-  return {
-    id: op.id,
-    family: 'solana',
-    kind: op.kind as SolanaOperation['kind'],
-    inputHash: op.inputHash,
-    createdAt: op.createdAt,
-    status: op.status,
-    submissionMode: op.submissionMode,
-    provenUnsent: computeProvenUnsent(op),
-    ...(op.operatorResolved === true ? { operatorResolved: true as const } : {}),
-    ...(op.network ? { network: op.network as SolanaNetwork } : {}),
-    ...(op.reviewId ? { reviewId: op.reviewId } : {}),
-    ...(op.transfer
-      ? {
-          transfer: {
-            network: op.transfer.network as SolanaNetwork,
-            to: op.transfer.to,
-            asset: op.transfer.asset,
-            amount: op.transfer.amount
-          }
-        }
-      : {}),
-    ...(op.quote ? { quote: structuredClone(op.quote) } : {}),
-    ...(op.signature ? { signature: op.signature } : {}),
-    ...(op.status === 'signed' && op.verified === true ? { verified: true as const } : {}),
-    ...(op.txnHash ? { txnHash: op.txnHash } : {}),
-    ...(op.error ? { error: op.error } : {})
-  } as SolanaOperation;
-}
-
-export function projectTronOperation(op: StoredChainOperation): TronOperation {
-  assertOperationState(op);
-  return {
-    id: op.id,
-    family: 'tron',
-    kind: op.kind as TronOperation['kind'],
-    inputHash: op.inputHash,
-    createdAt: op.createdAt,
-    status: op.status,
-    submissionMode: op.submissionMode,
-    provenUnsent: computeProvenUnsent(op),
-    ...(op.operatorResolved === true ? { operatorResolved: true as const } : {}),
-    ...(op.network ? { network: op.network as TronNetwork } : {}),
-    ...(op.reviewId ? { reviewId: op.reviewId } : {}),
-    ...(op.transfer
-      ? { transfer: { ...op.transfer, network: op.transfer.network as TronNetwork } }
-      : {}),
-    ...(op.transaction
-      ? {
-          transaction: {
-            to: op.transaction.to,
-            value: op.transaction.value,
-            data: op.transaction.data as `0x${string}`
-          }
-        }
-      : {}),
-    ...(op.call
-      ? {
-          call: {
-            to: op.call.to,
-            method: op.call.method,
-            args: structuredClone(op.call.args)
-          }
-        }
-      : {}),
-    ...(op.maxQuotedFee ? { maxQuotedFee: op.maxQuotedFee } : {}),
-    ...(op.maxBurn ? { maxBurn: op.maxBurn } : {}),
-    ...(op.quote ? { quote: structuredClone(op.quote) } : {}),
-    ...(op.fee ? { fee: structuredClone(op.fee) } : {}),
-    ...(op.signature ? { signature: op.signature } : {}),
-    ...(op.status === 'signed' && op.verified === true ? { verified: true as const } : {}),
-    ...(op.txnHash ? { txnHash: op.txnHash } : {}),
-    ...(op.error ? { error: op.error } : {})
-  } as TronOperation;
-}
+export const projectEvmOperation = (op: StoredEvmOperation) => project(op, 'evm') as EvmOperation;
+export const projectSolanaOperation = (op: StoredChainOperation) =>
+  project(op, 'solana') as SolanaOperation;
+export const projectTronOperation = (op: StoredChainOperation) =>
+  project(op, 'tron') as TronOperation;
 
 export function parseListOptions(options: ListOperationsOptions = {}): {
   status: 'open' | 'all';
