@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { WalletClientImpl } from '../src/clients/walletClient';
 import { Networks } from '../src/networks';
 import { WalletType } from '../src/types/waas';
 import { FakeWaas } from './fixtures/fakeWaas.js';
@@ -21,10 +22,10 @@ const METADATA = {
   custom: { environment: 'test' }
 };
 
-function setup() {
+async function setup() {
   const waas = new FakeWaas();
   const fetchMock = waas.install();
-  return { waas, fetchMock, wallet: createWalletWithSession() };
+  return { waas, fetchMock, wallet: await createWalletWithSession() };
 }
 
 function direct(seed = '11', isCaller = true) {
@@ -44,7 +45,7 @@ const authorizeParams = (
     network: Networks.polygon,
     grants,
     expiresAt: EXPIRES_AT
-  }) as Parameters<ReturnType<typeof createWalletWithSession>['authorizeRemoteAccess']>[0];
+  }) as Parameters<WalletClientImpl['authorizeRemoteAccess']>[0];
 
 const session = (walletId = 'wallet-id') => ({
   session: {
@@ -59,7 +60,7 @@ const session = (walletId = 'wallet-id') => ({
 
 describe('WalletClient access listing', () => {
   it('flattens every access page and forwards the cursor', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('ListAccess', (request) =>
       request.body.page.cursor
         ? jsonResponse({ credentials: [direct('22', false)], page: {} })
@@ -77,7 +78,7 @@ describe('WalletClient access listing', () => {
   });
 
   it('reads one page, resumes from its cursor and yields pages', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('ListAccess', (request) =>
       request.body.page.cursor
         ? jsonResponse({ credentials: [direct('22', false)], page: { limit: 1, cursor: '' } })
@@ -100,7 +101,7 @@ describe('WalletClient access listing', () => {
   });
 
   it('maps remote session entries and filters them by type', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('ListAccess', () =>
       jsonResponse({
         credentials: [
@@ -147,7 +148,7 @@ describe('WalletClient access listing', () => {
   });
 
   it('rejects page iteration when the active session changes mid-page', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     let resolveSecondPage!: (response: Response) => void;
     waas.on('ListAccess', (request) => {
       if (!request.body.page?.cursor) {
@@ -187,7 +188,7 @@ describe('WalletClient access listing', () => {
       credential: { ...direct(), type: 'remote', sessionId: 'session-1' }
     }
   ])('classifies access entries with $label as invalid responses', async ({ credential }) => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('ListAccess', () => jsonResponse({ credentials: [credential], page: {} }));
 
     await expect(wallet.listAccess()).rejects.toMatchObject({
@@ -199,7 +200,7 @@ describe('WalletClient access listing', () => {
 
 describe('WalletClient remote access', () => {
   it('inspects a remote credential and authorizes it for the active wallet', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('InspectCredential', () => jsonResponse({ metadata: METADATA }));
     waas.on('AuthorizeRemoteAccess', () =>
       jsonResponse({ sessionId: 'sess_01', expiry: EXPIRES_AT })
@@ -226,7 +227,7 @@ describe('WalletClient remote access', () => {
   });
 
   it('refuses a grant address with a wrong checksum before any request', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     const bad = BAD_CHECKSUM_ADDRESS;
     const transfer = { kind: 'erc20Transfer', token: ADDRESS_2, limit: 1n };
     const call = { kind: 'contractCall', to: ADDRESS_2, signature: 'mint(address to)' };
@@ -251,7 +252,7 @@ describe('WalletClient remote access', () => {
   });
 
   it('sends every grant kind in its v1.3.0 wire shape', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('AuthorizeRemoteAccess', () =>
       jsonResponse({ sessionId: 'sess_01', expiry: EXPIRES_AT })
     );
@@ -305,7 +306,7 @@ describe('WalletClient remote access', () => {
   });
 
   it('refuses to authorize a grant kind it read back as unknown', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
 
     await expect(
       wallet.authorizeRemoteAccess(authorizeParams([{ kind: 'unknown', wireKind: 'futureKind' }]))
@@ -314,7 +315,7 @@ describe('WalletClient remote access', () => {
   });
 
   it('surfaces the per-wallet session cap as a request error', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('AuthorizeRemoteAccess', () =>
       jsonResponse(
         {
@@ -340,7 +341,7 @@ describe('WalletClient remote access', () => {
   });
 
   it('rejects an authorization result after the active wallet session changes', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     let resolveAuthorize!: (response: Response) => void;
     waas.on(
       'AuthorizeRemoteAccess',
@@ -362,7 +363,7 @@ describe('WalletClient remote access', () => {
   });
 
   it('reads a remote session and its grant usage, including typed-data and unknown kinds', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('GetSession', () => jsonResponse(session()));
     waas.on('GetSessionUsage', () =>
       jsonResponse({
@@ -418,7 +419,7 @@ describe('WalletClient remote access', () => {
   });
 
   it('rejects a remote session that belongs to another wallet', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('GetSession', () => jsonResponse(session('other-wallet-id')));
 
     await expect(wallet.getRemoteAccessSession({ sessionId: 'session-1' })).rejects.toMatchObject({
@@ -429,7 +430,7 @@ describe('WalletClient remote access', () => {
   });
 
   it('revokes one remote session for a credential', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('RevokeAccess', () => jsonResponse({ ok: true }));
 
     await expect(
@@ -445,7 +446,7 @@ describe('WalletClient remote access', () => {
 
 describe('WalletClient Solana wallets', () => {
   it('creates a Solana wallet and signs a message with it, but not an Ethereum one', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     const address = '9xQeWvG816bUx9EPjHmaT23yvVMuZwHngkQF5JC9YjCy';
     waas.on('CreateWallet', () =>
       jsonResponse({
@@ -469,7 +470,7 @@ describe('WalletClient Solana wallets', () => {
   });
 
   it('refuses Solana message signing for an Ethereum wallet without sending a request', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
 
     await expect(wallet.signSolanaMessage({ message: 'hello solana' })).rejects.toMatchObject({
       code: 'OMS_VALIDATION_ERROR',
@@ -505,7 +506,7 @@ describe('WalletClient Solana wallets', () => {
       wallet: { id: 'w', networkFamily: 'evm', keyOrigin: 'custodial', address: ADDRESS_1 }
     }
   ])('classifies wallet responses with $label as invalid responses', async ({ wallet: result }) => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('CreateWallet', () => jsonResponse({ wallet: result }));
 
     await expect(wallet.createWallet()).rejects.toMatchObject({

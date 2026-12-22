@@ -9,9 +9,10 @@ import { base64DecodeBytes, base64EncodeBytes } from '../src/internal/protocol/e
 import { sealWalletImportPrivateKey, walletImportPlaintext } from '../src/walletImport';
 import {
   MockSigner,
-  testExpiryBounds,
   testEnvironment,
-  testStorageKeys
+  testStorageKeys,
+  restoreClient,
+  seedSession
 } from './fixtures/helpers.js';
 import { FakeWaas, type FakeWaasRequest } from './fixtures/fakeWaas.js';
 import { testWalletAccount } from './fixtures/walletAccount.js';
@@ -107,7 +108,9 @@ describe('wallet import', () => {
       }
     });
 
-    const result = await createImportWallet().importWallet({
+    const result = await (
+      await createImportWallet()
+    ).importWallet({
       type: 'ethereum',
       privateKey: `0x${'01'.repeat(32)}`
     });
@@ -143,7 +146,7 @@ describe('wallet import', () => {
 
   it('passes Privy HPKE export material through with the matching recipient-key suite', async () => {
     const waas = installImportWaas({ publicKey: 'AQID' });
-    const wallet = createImportWallet();
+    const wallet = await createImportWallet();
 
     const recipient = await wallet.getWalletImportRecipientKey({
       cipherSuite: WalletImportCipherSuite.P256Sha256ChaCha20Poly1305
@@ -230,24 +233,21 @@ describe('wallet import', () => {
   });
 });
 
-function createImportWallet(): WalletClientImpl {
-  const wallet = new WalletClientImpl({
-    publishableKey: 'publishable-key',
-    projectId: 'project-id',
-    environment: testEnvironment(),
-    storage: new MemoryStorageManager(),
-    credentialSigner: new MockSigner(),
-    trustedPcr0s: ['1'.repeat(96)]
-  });
-  const expiresAt = '2099-01-01T00:00:00Z';
-  (wallet as any).persistSession(testWalletAccount('wallet-id', '0x' + '11'.repeat(20)), {
-    expiresAt,
-    auth: { type: 'email', email: 'user@example.com' },
-    signerCredentialId: '0x04' + '11'.repeat(64),
-    signerKeyType: 'ecdsa-p256-sha256',
-    expiryBounds: testExpiryBounds(expiresAt)
-  });
-  return wallet;
+function createImportWallet(): Promise<WalletClientImpl> {
+  const storage = new MemoryStorageManager();
+  seedSession(storage, { wallet: testWalletAccount('wallet-id', '0x' + '11'.repeat(20)) });
+  return restoreClient(
+    storage,
+    () =>
+      new WalletClientImpl({
+        publishableKey: 'publishable-key',
+        projectId: 'project-id',
+        environment: testEnvironment(),
+        storage,
+        credentialSigner: new MockSigner(),
+        trustedPcr0s: ['1'.repeat(96)]
+      })
+  );
 }
 
 function importedWalletResponse(): Response {

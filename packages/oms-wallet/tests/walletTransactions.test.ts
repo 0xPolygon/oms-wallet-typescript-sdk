@@ -134,10 +134,10 @@ function solBalance(symbol: string, balance: string, mint?: string) {
   };
 }
 
-function setup(address = ETH_ADDRESS) {
+async function setup(address = ETH_ADDRESS) {
   const waas = new FakeWaas();
   waas.install();
-  return { waas, wallet: createWalletWithSession(address) };
+  return { waas, wallet: await createWalletWithSession(address) };
 }
 
 const send = (wallet: WalletClientImpl, extra: Record<string, unknown> = {}) =>
@@ -154,7 +154,7 @@ const sendSol = (wallet: WalletClientImpl, extra: Record<string, unknown> = {}) 
 
 describe('WalletClient Ethereum transactions', () => {
   it('sends the value as a decimal string, executes the selected fee option and returns the polled status', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubTransaction(
       waas,
       'PrepareEthereumTransaction',
@@ -197,7 +197,7 @@ describe('WalletClient Ethereum transactions', () => {
   });
 
   it('polls callContract and resolves once a transaction hash appears', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     const args = [
       { type: 'address', value: USDC },
       { type: 'uint256', value: '1' }
@@ -234,7 +234,7 @@ describe('WalletClient Ethereum transactions', () => {
   });
 
   it('selects the default fee option without a balance lookup', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubTransaction(waas, 'PrepareEthereumTransaction', {
       feeOptions: [evmFee('POL', '100000000000000000', 18)]
     });
@@ -252,7 +252,7 @@ describe('WalletClient Ethereum transactions', () => {
   });
 
   it('lets a custom selector acknowledge a sponsored transaction and executes without a fee option', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubTransaction(waas, 'PrepareEthereumTransaction', {
       feeOptions: [evmFee('POL', '1', 18)],
       sponsored: true
@@ -269,7 +269,7 @@ describe('WalletClient Ethereum transactions', () => {
   });
 
   it('does not execute when the selector throws', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubTransaction(waas, 'PrepareEthereumTransaction');
 
     await expect(
@@ -287,7 +287,7 @@ describe('WalletClient Ethereum transactions', () => {
   });
 
   it('firstAvailable selects the first affordable fee option', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubTransaction(waas, 'PrepareEthereumTransaction', {
       feeOptions: [evmFee('DAI', '1000', 18, DAI), evmFee('USDC', '2000', 6, USDC)]
     });
@@ -316,7 +316,7 @@ describe('WalletClient Ethereum transactions', () => {
       'No fee option was selected. Nothing was sent.'
     ]
   ])('does not execute when %s', async (_title, selectFeeOption, message) => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubTransaction(waas, 'PrepareEthereumTransaction', {
       feeOptions: [evmFee('USDC', '1000', 6, USDC)]
     });
@@ -359,7 +359,7 @@ describe('WalletClient Ethereum transactions', () => {
       resolution: 'timed-out'
     }
   ])('status polling: $name', async ({ status, polling, expected, resolution }) => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubTransaction(waas, 'PrepareEthereumTransaction', {}, { status });
 
     await expect(send(wallet, { statusPolling: polling })).resolves.toEqual({
@@ -377,7 +377,7 @@ describe('WalletClient Ethereum transactions', () => {
     { fastIntervalMs: Number.POSITIVE_INFINITY },
     { fastPollCount: 1.5 }
   ])('rejects invalid polling options %o before execute', async (statusPolling) => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubTransaction(waas, 'PrepareEthereumTransaction');
 
     await expect(send(wallet, { statusPolling })).rejects.toMatchObject({
@@ -411,7 +411,7 @@ describe('WalletClient Solana transfers', () => {
   const solanaBalances = (...balances: unknown[]) => jsonResponse({ balances, errors: [] });
 
   it('sends a native SOL transfer, shows indexer balances to the selector and polls the status', async () => {
-    const { waas, wallet } = setup(SOL_ADDRESS);
+    const { waas, wallet } = await setup(SOL_ADDRESS);
     stubTransaction(
       waas,
       'PrepareSolanaTransfer',
@@ -463,7 +463,7 @@ describe('WalletClient Solana transfers', () => {
   });
 
   it('pays a relayed SPL-token transfer with a selected SPL fee option and its balance', async () => {
-    const { waas, wallet } = setup(SOL_ADDRESS);
+    const { waas, wallet } = await setup(SOL_ADDRESS);
     stubTransaction(waas, 'PrepareSolanaTransfer', {
       feeOptions: [solFee('SOL', '5000'), solFee('USDC', '10000', SOL_USDC)]
     });
@@ -496,7 +496,7 @@ describe('WalletClient Solana transfers', () => {
   });
 
   it('firstAvailable selects an affordable fee option from indexer balances', async () => {
-    const { waas, wallet } = setup(SOL_ADDRESS);
+    const { waas, wallet } = await setup(SOL_ADDRESS);
     stubTransaction(waas, 'PrepareSolanaTransfer', {
       feeOptions: [solFee('SOL', '5000'), solFee('USDC', '10000', SOL_USDC)]
     });
@@ -516,7 +516,7 @@ describe('WalletClient Solana transfers', () => {
   });
 
   it('executes a sponsored transfer without a fee option or a balance lookup', async () => {
-    const { waas, wallet } = setup(SOL_ADDRESS);
+    const { waas, wallet } = await setup(SOL_ADDRESS);
     stubTransaction(waas, 'PrepareSolanaTransfer');
 
     await expect(
@@ -527,7 +527,7 @@ describe('WalletClient Solana transfers', () => {
   });
 
   it('refuses a Solana transfer for an Ethereum wallet without sending a request', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
 
     await expect(sendSol(wallet, { amount: 1n })).rejects.toMatchObject({
       code: 'OMS_VALIDATION_ERROR',
@@ -537,7 +537,7 @@ describe('WalletClient Solana transfers', () => {
   });
 
   it('preserves unsupported asset details from WaaS', async () => {
-    const { waas, wallet } = setup(SOL_ADDRESS);
+    const { waas, wallet } = await setup(SOL_ADDRESS);
     waas.on('PrepareSolanaTransfer', () =>
       jsonResponse(
         { code: 7312, name: 'UnsupportedAsset', message: 'Unsupported asset', status: 400 },
@@ -574,7 +574,7 @@ describe('WalletClient Execute refused before submission', () => {
   }[])(
     'reports an Execute refused with $name ($code) as a request failure',
     async ({ name, code, status, sdkCode }) => {
-      const { waas, wallet } = setup(TO);
+      const { waas, wallet } = await setup(TO);
       waas.on('Execute', () => waasErrorResponse(name));
       stubTransaction(waas, 'PrepareEthereumTransaction');
       waas.on('GetCredential', () => jsonResponse({ credential: testCredential() }));
@@ -619,7 +619,7 @@ describe('EVM address checksums', () => {
   it('refuses a wrong checksum on every send and call before any request', async () => {
     const waas = new FakeWaas();
     waas.install();
-    const wallet = createWalletWithSession();
+    const wallet = await createWalletWithSession();
     const network = Networks.polygon;
     const bad = BAD_CHECKSUM_ADDRESS;
     const call = (args: Array<{ type: string; value: unknown }>, contractAddress = TO) =>

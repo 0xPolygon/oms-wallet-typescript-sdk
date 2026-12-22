@@ -10,8 +10,7 @@ import {
 } from '../src';
 import { MemoryStorageManager } from '../src/storageManager';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { MockSigner, jsonResponse, quoteResponse } from './fixtures/helpers.js';
-import { testWalletAccount } from './fixtures/walletAccount.js';
+import { MockSigner, holdSignerCheck, jsonResponse, quoteResponse } from './fixtures/helpers.js';
 vi.mock('../src/attestation', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
@@ -25,14 +24,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function signedInOms(waas: FakeWaas): Promise<OMSWallet> {
+/** Signs in; the identity then owns a second wallet, `other-id`, to switch to. */
+async function signedInOms(waas: FakeWaas, signer = new MockSigner()): Promise<OMSWallet> {
   const oms = new OMSWallet({
     publishableKey,
     storage: new MemoryStorageManager(),
-    credentialSigner: new MockSigner()
+    credentialSigner: signer
   });
   await oms.wallet.startEmailAuth({ email: 'user@example.com' });
   await oms.wallet.completeEmailAuth({ code: waas.sentCodes.get('user@example.com')! });
+  waas.addWallet(waas.emailIdentity('user@example.com'), {
+    id: 'other-id',
+    address: otherAddress
+  });
   return oms;
 }
 
@@ -46,8 +50,8 @@ function quote(waas: FakeWaas, options: { sponsored?: boolean; feeOptions?: unkn
   waas.on('Execute', () => jsonResponse({ status: 'pending' }));
 }
 
-function switchActiveWallet(oms: OMSWallet): void {
-  (oms.wallet as any).activeWalletAccount = testWalletAccount('other-id', otherAddress);
+async function switchActiveWallet(oms: OMSWallet): Promise<void> {
+  await oms.wallet.useWallet({ walletId: 'other-id' });
 }
 
 describe('reserved messages', () => {
@@ -93,9 +97,10 @@ describe('wallet binding', () => {
   it('fails, without a request, when another wallet becomes active while the call waits', async () => {
     const waas = new FakeWaas();
     waas.install();
-    const oms = await signedInOms(waas);
-    const before = waas.requests.length;
+    const signer = new MockSigner();
+    const oms = await signedInOms(waas, signer);
     const wallet = oms.wallet;
+    const originalWalletId = wallet.activeWallet!.id;
     const calls = [
       () => wallet.signMessage({ network: Networks.polygon, message: 'hello' }),
       () => wallet.signTypedData({ network: Networks.polygon, typedData: {} }),
@@ -103,14 +108,16 @@ describe('wallet binding', () => {
     ];
 
     for (const call of calls) {
-      const original = (wallet as any).activeWalletAccount;
+      const release = holdSignerCheck(signer);
       const pending = call();
-      switchActiveWallet(oms);
+      await switchActiveWallet(oms);
+      const before = waas.requests.length;
+      release();
       await expect(pending).rejects.toThrow(OMSWalletSessionError);
       await expect(pending).rejects.toThrow('Active wallet session changed');
-      (wallet as any).activeWalletAccount = original;
+      expect(waas.requests).toHaveLength(before);
+      await wallet.useWallet({ walletId: originalWalletId });
     }
-    expect(waas.requests).toHaveLength(before);
   });
 
   it('uses the arguments as they were when the call was made', async () => {
@@ -168,8 +175,8 @@ describe('wallet binding', () => {
         to: otherAddress,
         value: 1n,
         selectFeeOption,
-        onPrepared: () => {
-          switchActiveWallet(oms);
+        onPrepared: async () => {
+          await switchActiveWallet(oms);
           (network as { id: number }).id = Networks.mainnet.id;
         }
       })

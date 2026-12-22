@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
-import { Waas } from '../src/generated/waas.gen';
 import { MemoryStorageManager } from '../src/storageManager';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import { MockSigner, jsonResponse, testEnvironment } from './fixtures/helpers.js';
 vi.mock('../src/attestation', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
+vi.mock('../src/internal/protocol/attestation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/internal/protocol/attestation')>()),
+  verifyAttestationDocument: vi.fn(async () => undefined)
+}));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -109,19 +112,25 @@ describe('WalletClient errors', () => {
     await wallet.startEmailAuth({ email: 'user@example.com' });
     await wallet.completeEmailAuth({ code: waas.sentCodes.get('user@example.com')! });
     const activeWalletId = wallet.activeWallet?.id;
-    // An unattested generated client lets the WaaS error body be parsed exactly as the wire returns it.
-    const importFetch = vi.fn(async () =>
-      jsonResponse(
-        {
-          error: 'AddressAlreadyImported',
-          code: 7313,
-          msg: 'address already imported',
-          status: 400
-        },
-        400
-      )
+    waas.on(
+      'ImportWallet',
+      () =>
+        new Response(
+          JSON.stringify({
+            error: 'AddressAlreadyImported',
+            code: 7313,
+            msg: 'address already imported',
+            status: 400
+          }),
+          {
+            status: 400,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Attestation-Document': 'document'
+            }
+          }
+        )
     );
-    (wallet as any).walletImportClient = new Waas('https://wallet.example', importFetch);
 
     await expect(
       wallet.importEncryptedWallet({

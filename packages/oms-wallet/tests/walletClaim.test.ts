@@ -107,7 +107,8 @@ function setup(
   return { waas, storage: new MemoryStorageManager() };
 }
 
-function createWalletClient(storage: MemoryStorageManager): WalletClientImpl {
+/** A client with an email code sent, ready to complete. */
+async function createWalletClient(storage: MemoryStorageManager): Promise<WalletClientImpl> {
   const wallet = new WalletClientImpl({
     publishableKey: 'publishable-key',
     projectId: 'project-id',
@@ -116,12 +117,7 @@ function createWalletClient(storage: MemoryStorageManager): WalletClientImpl {
     credentialSigner: new MockSigner(),
     trustedPcr0s: null
   });
-  (wallet as any).activeEmailAuthAttempt = {
-    email: 'user@example.com',
-    verifier: 'verifier-1',
-    challenge: 'challenge-1',
-    sessionLifetimeSeconds: 604_800
-  };
+  await wallet.startEmailAuth({ email: 'user@example.com' });
   return wallet;
 }
 
@@ -152,7 +148,7 @@ describe('WalletClient automatic sign-in with claimable wallets', () => {
       wallets: [ownedSolana],
       claimable: [claimableEthereum, claimableTron]
     });
-    const wallet = createWalletClient(storage);
+    const wallet = await createWalletClient(storage);
 
     const result = await wallet.completeEmailAuth({
       code: '123456',
@@ -180,7 +176,7 @@ describe('WalletClient automatic sign-in with claimable wallets', () => {
       claimable: [claimableSolana]
     });
     waas.on('CommitVerifier', () => jsonResponse({ verifier: 'oidc-verifier-1', challenge: 'c' }));
-    const wallet = createWalletClient(storage);
+    const wallet = await createWalletClient(storage);
 
     const result = await wallet.signInWithOidcIdToken({
       idToken: fakeJwt({ exp: 1_910_000_100 }),
@@ -218,7 +214,7 @@ describe('WalletClient automatic sign-in with claimable wallets', () => {
   ])('$name', async ({ wallets, claimable, active, remaining, claims, creates }) => {
     const { waas, storage } = setup({ wallets, claimable });
 
-    const result = await createWalletClient(storage).completeEmailAuth({ code: '123456' });
+    const result = await (await createWalletClient(storage)).completeEmailAuth({ code: '123456' });
 
     expect(result.wallet).toEqual(account(active));
     expect(result.claimableWallets).toEqual(remaining.map(account));
@@ -232,7 +228,7 @@ describe('WalletClient automatic sign-in with claimable wallets', () => {
       claimable: [claimableEthereum],
       claim: accountNotFound
     });
-    const wallet = createWalletClient(storage);
+    const wallet = await createWalletClient(storage);
 
     const error = await wallet.completeEmailAuth({ code: '123456' }).catch((e: unknown) => e);
 
@@ -249,7 +245,7 @@ describe('WalletClient pending selection with claimable wallets', () => {
       wallets: [ownedEthereum, ownedSolana],
       claimable: [claimableEthereum, claimableSolana]
     });
-    const wallet = createWalletClient(storage);
+    const wallet = await createWalletClient(storage);
 
     const selection = await wallet.completeEmailAuth({ code: '123456', walletSelection: 'manual' });
 
@@ -278,7 +274,7 @@ describe('WalletClient pending selection with claimable wallets', () => {
       claimable: [claimableEthereum],
       claim: accountNotFound
     });
-    const wallet = createWalletClient(storage);
+    const wallet = await createWalletClient(storage);
     const selection = await wallet.completeEmailAuth({ code: '123456', walletSelection: 'manual' });
 
     const error = await selection
@@ -295,7 +291,7 @@ describe('WalletClient pending selection with claimable wallets', () => {
 
   it('claimWallet requires an active session', async () => {
     const { waas, storage } = setup({ wallets: [], claimable: [claimableEthereum] });
-    const wallet = createWalletClient(storage);
+    const wallet = await createWalletClient(storage);
     await wallet.completeEmailAuth({ code: '123456', walletSelection: 'manual' });
 
     await expect(wallet.claimWallet({ walletId: 'wallet-claimable-eth' })).rejects.toMatchObject({
@@ -309,7 +305,7 @@ describe('WalletClient pending selection with claimable wallets', () => {
 describe('WalletClient claimWallet', () => {
   it('switches the active wallet of an active session', async () => {
     const { waas, storage } = setup();
-    const wallet = createWalletWithSession(undefined, undefined, { storage });
+    const wallet = await createWalletWithSession(undefined, undefined, { storage });
 
     await expect(wallet.claimWallet({ walletId: 'wallet-claimable-eth' })).resolves.toEqual({
       wallet: account(claimableEthereum)
@@ -326,7 +322,7 @@ describe('WalletClient claimWallet', () => {
 
   it('surfaces a rejected claim as a request error and keeps the active wallet', async () => {
     const { storage } = setup({ claim: accountNotFound });
-    const wallet = createWalletWithSession(undefined, undefined, { storage });
+    const wallet = await createWalletWithSession(undefined, undefined, { storage });
     const before = storage.get(testStorageKeys.session);
 
     const error = await wallet
@@ -346,7 +342,7 @@ describe('WalletClient claimWallet', () => {
           resolveClaim = resolve;
         })
     });
-    const wallet = createWalletWithSession(undefined, undefined, { storage });
+    const wallet = await createWalletWithSession(undefined, undefined, { storage });
 
     const claim = wallet.claimWallet({ walletId: 'wallet-claimable-eth' });
     await vi.waitFor(() => expect(waas.requestsOf('ClaimWallet')).toHaveLength(1));

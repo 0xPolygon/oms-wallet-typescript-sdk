@@ -122,7 +122,7 @@ describe('wallet request ordering', () => {
 
   it('sends concurrent requests one at a time, so WaaS never rejects their nonces', async () => {
     const { fetchMock, stats } = stubWaasNonceRule();
-    const wallet = createWalletWithSession(walletAddress, undefined, {
+    const wallet = await createWalletWithSession(walletAddress, undefined, {
       signer: new IncreasingNonceSigner()
     });
 
@@ -161,7 +161,7 @@ describe('wallet request ordering', () => {
       expect(held).toBe(1);
       return jsonResponse({ signature: '0xsigned' });
     });
-    const wallet = createWalletWithSession(walletAddress);
+    const wallet = await createWalletWithSession(walletAddress);
 
     await wallet.signMessage({ network: Networks.polygon, message: 'hello' });
 
@@ -172,11 +172,15 @@ describe('wallet request ordering', () => {
   it.each([
     {
       label: 'wallet clients with separate storage',
-      clients: (signer: IncreasingNonceSigner) =>
-        [0, 1].map(() => {
-          const wallet = createWalletWithSession(walletAddress, undefined, { signer });
-          return () => wallet.signMessage({ network: Networks.polygon, message: 'hello' });
-        })
+      clients: async (signer: IncreasingNonceSigner) => {
+        const calls: Array<() => Promise<unknown>> = [];
+        // One at a time: each client's restore answers its own expiry read.
+        for (let index = 0; index < 2; index += 1) {
+          const wallet = await createWalletWithSession(walletAddress, undefined, { signer });
+          calls.push(() => wallet.signMessage({ network: Networks.polygon, message: 'hello' }));
+        }
+        return calls;
+      }
     },
     {
       label: 'remote access clients',
@@ -192,7 +196,7 @@ describe('wallet request ordering', () => {
   ])('orders the requests of $label that share one signer', async ({ clients }) => {
     // Clients in one process share a credential's queue, Web Locks or not.
     const { stats } = stubWaasNonceRule();
-    const calls = clients(new IncreasingNonceSigner());
+    const calls = await clients(new IncreasingNonceSigner());
 
     await Promise.all(Array.from({ length: 6 }, () => calls.map((call) => call())).flat());
 
@@ -213,7 +217,7 @@ describe('wallet request ordering', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const signer = new RotatingSigner();
-    const wallet = createWalletWithSession(walletAddress, undefined, { signer });
+    const wallet = await createWalletWithSession(walletAddress, undefined, { signer });
     const signMessage = () =>
       wallet
         .signMessage({ network: Networks.polygon, message: 'hello' })
@@ -305,20 +309,20 @@ describe('wallet request ordering', () => {
 });
 
 describe('wallet request nonce rejection', () => {
-  function setup() {
+  async function setup() {
     const waas = new FakeWaas();
     const fetchMock = waas.install();
-    const wallet = createWalletWithSession(walletAddress, undefined, {
+    const wallet = await createWalletWithSession(walletAddress, undefined, {
       signer: new IncreasingNonceSigner()
     });
     return { waas, fetchMock, wallet };
   }
 
-  const send = (wallet: ReturnType<typeof setup>['wallet']) =>
+  const send = (wallet: Awaited<ReturnType<typeof setup>>['wallet']) =>
     wallet.sendTransaction({ network: Networks.polygon, to: walletAddress, value: 0n });
 
   it('resends a request rejected for its nonce with a fresh, higher nonce', async () => {
-    const { waas, fetchMock, wallet } = setup();
+    const { waas, fetchMock, wallet } = await setup();
     waas.fail('SignMessage', 'PreconditionFailed');
     waas.on('SignMessage', () => jsonResponse({ signature: '0xsigned' }));
 
@@ -332,7 +336,7 @@ describe('wallet request nonce rejection', () => {
   });
 
   it('surfaces the nonce rejection after two resends', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.fail('SignMessage', 'PreconditionFailed', 10);
 
     await expect(
@@ -350,7 +354,7 @@ describe('wallet request nonce rejection', () => {
   });
 
   it('resends an Execute rejected for its nonce and completes the transaction', async () => {
-    const { waas, fetchMock, wallet } = setup();
+    const { waas, fetchMock, wallet } = await setup();
     waas.fail('Execute', 'PreconditionFailed');
     waas.on('Execute', () => jsonResponse({ status: 'pending' }));
     waas.on('PrepareEthereumTransaction', () => quoteResponse());
@@ -373,7 +377,7 @@ describe('wallet request nonce rejection', () => {
   ] as const)(
     'does not resend %s on 7206 and reports the outcome as unconfirmed',
     async (operation, method, run) => {
-      const { waas, wallet } = setup();
+      const { waas, wallet } = await setup();
       waas.fail(method, 'PreconditionFailed', 10);
 
       // WaaS stores the wallet before granting access, and the grant can answer 7206.

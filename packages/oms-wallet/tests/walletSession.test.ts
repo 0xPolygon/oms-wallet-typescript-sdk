@@ -13,6 +13,8 @@ import {
   RotatingSigner,
   fakeJwt,
   holdNext,
+  jsonResponse,
+  testCredential,
   listenToSessionChanges,
   sessionChangeReasons,
   testEnvironment,
@@ -23,6 +25,10 @@ import {
 vi.mock('../src/attestation', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
+vi.mock('../src/internal/protocol/attestation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/internal/protocol/attestation')>()),
+  verifyAttestationDocument: vi.fn(async () => undefined)
+}));
 
 /** Fixture signer with a `clear` spy for sign-out and expiry cleanup assertions. */
 class MockSigner extends FixtureMockSigner {
@@ -316,7 +322,18 @@ describe('WalletClient session storage', () => {
     expect(keysOf(otherProject)).not.toBe(keysOf(otherEnvironment));
   });
 
-  it('returns the same frozen active wallet and session until they change', () => {
+  it('returns the same frozen active wallet and session until they change', async () => {
+    // The restore reads the expiry; its answer is the only change this test makes.
+    const expiresAt = '2099-02-01T00:00:00Z';
+    let answerReads!: () => void;
+    const answered = new Promise<void>((resolve) => (answerReads = resolve));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        await answered;
+        return jsonResponse({ credential: { ...testCredential(), expiresAt } });
+      })
+    );
     const storage = new MemoryStorageManager();
     seedStoredSession(storage, { scope: omsSessionScope });
     const wallet = new OMSWallet({
@@ -336,12 +353,8 @@ describe('WalletClient session storage', () => {
       (activeWallet as any).address = ADDRESS_2;
     }).toThrow(TypeError);
 
-    (wallet as any).persistSession(testWalletAccount('wallet-id', ADDRESS_1), {
-      expiresAt: '2099-02-01T00:00:00Z',
-      auth: emailAuth(),
-      signerCredentialId: CREDENTIAL,
-      signerKeyType: 'ecdsa-p256-sha256'
-    });
+    answerReads();
+    await vi.waitFor(() => expect(wallet.session?.expiresAt).toBe(expiresAt));
 
     // Only the expiry changed: the wallet keeps its object, the session gets a new one.
     expect(wallet.activeWallet).toBe(activeWallet);
@@ -1067,10 +1080,8 @@ describe('PendingWalletSelection', () => {
     const wallet = createClient({ trustedPcr0s: ['1'.repeat(96)] });
     addEmailWallet(waas, 'user@example.com', 'wallet-1');
     const selection = await signIn(wallet, waas, { walletSelection: 'manual' });
-    let finishImport!: (wallet: unknown) => void;
-    const requestImportWallet = vi
-      .spyOn(wallet as any, 'requestImportWallet')
-      .mockReturnValue(new Promise((resolve) => (finishImport = resolve)));
+    let finishImport!: (response: Response) => void;
+    waas.on('ImportWallet', () => new Promise<Response>((resolve) => (finishImport = resolve)));
     const importParams = {
       walletType: WalletType.Ethereum,
       keyMaterial: {
@@ -1082,7 +1093,7 @@ describe('PendingWalletSelection', () => {
     };
 
     const firstImport = wallet.importEncryptedWallet(importParams);
-    await vi.waitFor(() => expect(requestImportWallet).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(waas.requestsOf('ImportWallet')).toHaveLength(1));
 
     await expect(wallet.importEncryptedWallet(importParams)).rejects.toMatchObject({
       code: 'OMS_WALLET_SELECTION_IN_FLIGHT',
@@ -1096,16 +1107,21 @@ describe('PendingWalletSelection', () => {
       code: 'OMS_WALLET_SELECTION_IN_FLIGHT',
       operation: 'wallet.pendingWalletSelection.createAndSelectWallet'
     });
-    expect(requestImportWallet).toHaveBeenCalledOnce();
+    expect(waas.requestsOf('ImportWallet')).toHaveLength(1);
     expect(waas.requestsOf('UseWallet')).toHaveLength(0);
     expect(waas.requestsOf('CreateWallet')).toHaveLength(0);
 
-    finishImport({
+    const imported = {
       id: 'wallet-imported',
       networkFamily: 'evm',
       keyOrigin: 'imported',
       address: ADDRESS_2
-    });
+    };
+    finishImport(
+      new Response(JSON.stringify({ wallet: imported }), {
+        headers: { 'Content-Type': 'application/json', 'X-Attestation-Document': 'document' }
+      })
+    );
     await expect(firstImport).resolves.toMatchObject({ wallet: { id: 'wallet-imported' } });
   });
 });

@@ -18,10 +18,11 @@ import {
   RotatingSigner,
   holdNext,
   jsonResponse,
+  restoreClient,
+  seedSession,
   testEnvironment,
   testStorageKeys
 } from './fixtures/helpers.js';
-import { testWalletAccount } from './fixtures/walletAccount.js';
 vi.mock('../src/attestation', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
@@ -76,16 +77,13 @@ function startGoogle(wallet: WalletClientImpl, extra: Record<string, unknown> = 
   });
 }
 
-function seedSession(wallet: WalletClientImpl, email: string) {
-  (wallet as any).persistSession(
-    testWalletAccount('wallet-id', '0x1111111111111111111111111111111111111111'),
-    {
-      expiresAt: '2099-01-01T00:00:00Z',
-      auth: googleAuth(email),
-      signerCredentialId: '0x04' + '11'.repeat(64),
-      signerKeyType: 'ecdsa-p256-sha256'
-    }
-  );
+/** A client signed in with Google as `email`. */
+function signedInClient(
+  email: string,
+  params: Parameters<typeof createWalletClient>[0] & { sessionStorage: MemoryStorageManager }
+): Promise<WalletClientImpl> {
+  seedSession(params.sessionStorage, { auth: googleAuth(email) });
+  return restoreClient(params.sessionStorage, () => createWalletClient(params));
 }
 
 describe('WalletClient OIDC redirect auth start', () => {
@@ -306,17 +304,16 @@ describe('WalletClient OIDC redirect auth start', () => {
     it('falls back to the previous session email unless the caller suppresses it', async () => {
       setup();
       const storage = new MemoryStorageManager();
-      const wallet = createWalletClient({
-        redirectAuthStorage: new MemoryStorageManager(),
-        sessionStorage: storage
-      });
-      seedSession(wallet, 'last@example.com');
+      const client = () =>
+        signedInClient('last@example.com', {
+          redirectAuthStorage: new MemoryStorageManager(),
+          sessionStorage: storage
+        });
 
-      const suppressed = await startGoogle(wallet, { loginHint: '' });
+      const suppressed = await startGoogle(await client(), { loginHint: '' });
       expect(new URL(suppressed.authorizationUrl).searchParams.get('login_hint')).toBeNull();
 
-      seedSession(wallet, 'last@example.com');
-      const inherited = await startGoogle(wallet);
+      const inherited = await startGoogle(await client());
       expect(new URL(inherited.authorizationUrl).searchParams.get('login_hint')).toBe(
         'last@example.com'
       );
@@ -354,8 +351,7 @@ describe('WalletClient OIDC redirect auth start', () => {
   it('does not clear an existing session when redirect storage preflight fails', async () => {
     setup();
     const storage = new MemoryStorageManager();
-    const wallet = createWalletClient({ sessionStorage: storage });
-    seedSession(wallet, 'last@example.com');
+    const wallet = await signedInClient('last@example.com', { sessionStorage: storage });
 
     await expect(startGoogle(wallet)).rejects.toThrow(
       'OIDC redirect auth requires redirectAuthStorage or browser sessionStorage'
@@ -386,7 +382,7 @@ describe('WalletClient OIDC redirect auth completion', () => {
     expect(wallet.activeWallet?.id).toBe(owned.id);
     expect(wallet.session?.auth).toEqual(googleAuth(undefined));
     expect(wallet.session?.expiresAt).toBe(
-      waas.credentialOf(await credentialIdOf(wallet))?.expiresAt
+      waas.credentialOf(await new MockSigner().credentialId())?.expiresAt
     );
     expect(waas.requestsOf('CompleteAuth')[0].body).toMatchObject({
       authMode: 'auth-code-pkce',
@@ -758,8 +754,4 @@ function authorizationState(result: { authorizationUrl: string }): string {
   const state = new URL(result.authorizationUrl).searchParams.get('state');
   if (!state) throw new Error('Authorization URL is missing state');
   return state;
-}
-
-async function credentialIdOf(wallet: WalletClientImpl): Promise<string> {
-  return (wallet as any).credentialSigner.credentialId();
 }

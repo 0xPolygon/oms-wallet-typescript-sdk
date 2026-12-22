@@ -7,6 +7,7 @@ import { MemoryStorageManager } from '../src/storageManager';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import {
   MockSigner,
+  createLocallyExpiredWallet,
   createWalletWithSession,
   jsonResponse,
   testEnvironment
@@ -94,8 +95,8 @@ describe('WalletClient signing', () => {
     for (const method of ['SignTypedData', 'IsValidTypedDataSignature']) {
       waas.on(method, () => jsonResponse({ signature: '0xsig', isValid: true }));
     }
-    const ethereum = createWalletWithSession();
-    const tron = createWalletWithSession('TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL', 'tron');
+    const ethereum = await createWalletWithSession();
+    const tron = await createWalletWithSession('TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL', 'tron');
     // Unquoted integers above 2^53: parsing this text would round them.
     const text = '{"primaryType":"Mail","message":{"amount":9007199254740993}}';
     const object = { primaryType: 'Mail', message: { amount: 9007199254740993n } };
@@ -128,8 +129,8 @@ describe('WalletClient signing', () => {
   ])('refuses %s in every method without sending a request', async (_, typedData, message) => {
     const waas = new FakeWaas();
     waas.install();
-    const ethereum = createWalletWithSession();
-    const tron = createWalletWithSession('TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL', 'tron');
+    const ethereum = await createWalletWithSession();
+    const tron = await createWalletWithSession('TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL', 'tron');
     const signature = '0xsig';
 
     for (const [operation, call] of [
@@ -157,7 +158,7 @@ describe('WalletClient signing', () => {
     const waas = new FakeWaas();
     waas.install();
     waas.on('SignTypedData', () => jsonResponse({ signature: '0xsig' }));
-    const wallet = createWalletWithSession();
+    const wallet = await createWalletWithSession();
     const text = '{"message":{"amount":1e999}}';
 
     for (const typedData of [{ a: Number.MAX_SAFE_INTEGER, b: 1.5 }, text]) {
@@ -282,7 +283,7 @@ describe('WalletClient signature verification', () => {
     const { waas } = publicWaas();
 
     for (const call of verificationCalls) {
-      const wallet = createWalletWithSession(addressFor[call.walletType], call.walletType);
+      const wallet = await createWalletWithSession(addressFor[call.walletType], call.walletType);
       await expect(call.verify(wallet)).resolves.toBe(true);
     }
 
@@ -311,9 +312,7 @@ describe('WalletClient signature verification', () => {
   it('rejects an omitted walletAddress for an expired session before any verification request', async () => {
     const { waas } = publicWaas();
     waas.fail('GetCredential', 'KeyExpired');
-    const wallet = createWalletWithSession(ethereumAddress, 'ethereum', {
-      expiresAt: '2000-01-01T00:00:00Z'
-    });
+    const wallet = await createLocallyExpiredWallet(ethereumAddress, 'ethereum');
 
     await expect(verificationCalls[0].verify(wallet)).rejects.toMatchObject({
       name: 'OMSWalletSessionError',
@@ -331,7 +330,7 @@ describe('WalletClient signature verification', () => {
     '$label rejects the blank walletAddress "$address" before any request',
     async ({ label, walletType, address, verify }) => {
       const { waas } = publicWaas();
-      const wallet = createWalletWithSession(addressFor[walletType], walletType);
+      const wallet = await createWalletWithSession(addressFor[walletType], walletType);
 
       await expect(verify(wallet, address)).rejects.toMatchObject({
         name: 'OMSWalletValidationError',
@@ -354,7 +353,7 @@ describe('WalletClient signature verification', () => {
     '$label rejects an omitted walletAddress for an active $activeType wallet before any request',
     async ({ label, activeType, verify }) => {
       const { waas } = publicWaas();
-      const wallet = createWalletWithSession(addressFor[activeType], activeType);
+      const wallet = await createWalletWithSession(addressFor[activeType], activeType);
 
       await expect(verify(wallet)).rejects.toMatchObject({
         name: 'OMSWalletValidationError',

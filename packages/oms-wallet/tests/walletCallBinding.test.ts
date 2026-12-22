@@ -5,8 +5,16 @@ import { Networks, SolanaNetworks, TronNetworks } from '../src/networks';
 import { OmsRelayOidcProviders } from '../src/oidc';
 import { TransactionMode } from '../src/types/waas';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { createWalletWithSession, jsonResponse } from './fixtures/helpers.js';
+import {
+  MockSigner,
+  createWalletWithSession,
+  holdSignerCheck,
+  jsonResponse,
+  seedSession,
+  testStorageKeys
+} from './fixtures/helpers.js';
 import { testWalletAccount } from './fixtures/walletAccount.js';
+import { MemoryStorageManager } from '../src/storageManager';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -237,15 +245,26 @@ calls.push(
 );
 const sends = calls.filter((entry) => entry.method.startsWith('Prepare'));
 
-function setup(family: Family, feeOptions: unknown[] = [], onPrepare?: () => void) {
+async function setup(family: Family, feeOptions: unknown[] = [], whilePreparing?: () => unknown) {
   const waas = new FakeWaas();
   waas.install();
-  const wallet = createWalletWithSession(addresses[family], family);
-  const switchWallet = () => {
-    (wallet as any).activeWalletAccount = testWalletAccount('wallet-2', 'other', family);
+  let onStorage!: (event: { key: string }) => void;
+  vi.stubGlobal('addEventListener', (type: string, listener: typeof onStorage) => {
+    if (type === 'storage') onStorage = listener;
+  });
+  const storage = new MemoryStorageManager();
+  const signer = new MockSigner();
+  const wallet = await createWalletWithSession(addresses[family], family, { storage, signer });
+  // Another tab switches the wallet: it stores the session with wallet-2 and `storage` fires here.
+  const switchWallet = async () => {
+    seedSession(storage, {
+      wallet: testWalletAccount('wallet-2', addresses[family], family)
+    });
+    onStorage({ key: testStorageKeys.session });
+    await vi.waitFor(() => expect(wallet.activeWallet?.id).toBe('wallet-2'));
   };
-  const prepared = () => {
-    onPrepare?.();
+  const prepared = async () => {
+    await whilePreparing?.();
     return jsonResponse({
       txnId: 'txn-1',
       status: 'quoted',
@@ -267,15 +286,17 @@ function setup(family: Family, feeOptions: unknown[] = [], onPrepare?: () => voi
     waas.on(method, () => jsonResponse({ ok: true }));
   }
   waas.on('GetIDToken', () => jsonResponse({ idToken: 'id-token' }));
-  return { waas, wallet, switchWallet };
+  return { waas, wallet, signer, switchWallet };
 }
 
 describe('the wallet and arguments of a wallet call', () => {
   it.each(calls)('$operation does not act for a wallet switched to while it waited', async (c) => {
-    const { waas, wallet, switchWallet } = setup(c.family);
+    const { waas, wallet, signer, switchWallet } = await setup(c.family);
+    const release = holdSignerCheck(signer);
 
     const pending = c.call(wallet, c.params());
-    switchWallet();
+    await switchWallet();
+    release();
 
     await expect(pending).rejects.toMatchObject({
       operation: c.operation,
@@ -300,10 +321,12 @@ describe('the wallet and arguments of a wallet call', () => {
         })
     ]
   ])('%s does not link to a wallet switched to while it waited', async (operation, link) => {
-    const { waas, wallet, switchWallet } = setup('ethereum');
+    const { waas, wallet, signer, switchWallet } = await setup('ethereum');
+    const release = holdSignerCheck(signer);
 
     const pending = link(wallet);
-    switchWallet();
+    await switchWallet();
+    release();
 
     await expect(pending).rejects.toMatchObject({
       operation,
@@ -313,7 +336,7 @@ describe('the wallet and arguments of a wallet call', () => {
   });
 
   it.each(calls)('$operation uses the arguments it was called with', async (c) => {
-    const { waas, wallet } = setup(c.family);
+    const { waas, wallet } = await setup(c.family);
     const params = c.params();
 
     const pending = c.call(wallet, params);
@@ -327,10 +350,10 @@ describe('the wallet and arguments of a wallet call', () => {
   });
 
   it.each(sends)('$operation stops before Execute after a later switch', async (c) => {
-    const { waas, wallet, switchWallet } = setup(c.family);
+    const { waas, wallet, switchWallet } = await setup(c.family);
 
     await expect(
-      c.call(wallet, { ...c.params(), selectFeeOption: () => void switchWallet() })
+      c.call(wallet, { ...c.params(), selectFeeOption: async () => void (await switchWallet()) })
     ).rejects.toMatchObject({
       operation: c.operation,
       message: 'Active wallet session changed'
@@ -351,7 +374,7 @@ describe('the wallet and arguments of a wallet call', () => {
         value: '1',
         displayValue: '1'
       };
-      const { waas, wallet, switchWallet } = setup(c.family, [fee], () => switchWallet());
+      const { waas, wallet, switchWallet } = await setup(c.family, [fee], () => switchWallet());
       waas.on('GetTokenBalancesDetails', () => jsonResponse({ balances: [], errors: [] }));
       const selectFeeOption = vi.fn((options: any) => options[0].selection);
 

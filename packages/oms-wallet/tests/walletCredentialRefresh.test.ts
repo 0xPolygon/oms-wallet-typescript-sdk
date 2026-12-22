@@ -4,10 +4,11 @@ import { WalletClientImpl } from '../src/clients/walletClient';
 import { Networks } from '../src/networks';
 import { MemoryStorageManager } from '../src/storageManager';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { testWalletAccount } from './fixtures/walletAccount.js';
 import {
   MockSigner,
+  createLocallyExpiredWallet,
   createWalletWithSession,
+  seedSession,
   jsonResponse,
   listenToSessionChanges,
   requestCount,
@@ -18,6 +19,7 @@ import {
   testStorageKeys,
   quoteResponse
 } from './fixtures/helpers.js';
+import { testWalletAccount } from './fixtures/walletAccount.js';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -80,21 +82,18 @@ function newClient(storage: MemoryStorageManager, signer = new MockSigner()): Wa
   });
 }
 
-/** A session stored as a sign-in would leave it, without a client running its timer. */
+/** A session stored as a sign-in would leave it. */
 function storedSession(
   expiresAt?: string,
   edit?: (record: Record<string, unknown>) => void
 ): MemoryStorageManager {
-  const seeded = new MemoryStorageManager();
-  const signedIn = createWalletWithSession(walletAddress, undefined, {
-    expiresAt,
-    storage: seeded
-  });
-  (signedIn as any).clearSessionExpiryTimer();
-  const record = JSON.parse(seeded.get(testStorageKeys.session) ?? '{}');
-  edit?.(record);
   const storage = new MemoryStorageManager();
-  storage.set(testStorageKeys.session, JSON.stringify(record));
+  seedSession(storage, { expiresAt });
+  if (edit) {
+    const record = JSON.parse(storage.get(testStorageKeys.session) ?? '{}');
+    edit(record);
+    storage.set(testStorageKeys.session, JSON.stringify(record));
+  }
   return storage;
 }
 
@@ -119,7 +118,7 @@ describe('WalletClient sliding credential expiry', () => {
     let getCredential = () => credentialResponse('2026-01-01T00:10:00Z');
     const fetchMock = stubWaas({ '/GetCredential': () => getCredential() });
     const storage = new MemoryStorageManager();
-    const wallet = createWalletWithSession(walletAddress, undefined, {
+    const wallet = await createWalletWithSession(walletAddress, undefined, {
       expiresAt: '2026-01-01T00:02:00Z',
       storage
     });
@@ -149,7 +148,7 @@ describe('WalletClient sliding credential expiry', () => {
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
     stubWaas({ '/GetCredential': () => credentialResponse('2026-01-01T00:10:00Z') });
     const storage = new MemoryStorageManager();
-    const wallet = createWalletWithSession(walletAddress, undefined, {
+    const wallet = await createWalletWithSession(walletAddress, undefined, {
       expiresAt: '2026-01-01T00:02:00Z',
       storage
     });
@@ -217,7 +216,7 @@ describe('WalletClient sliding credential expiry', () => {
     });
     const send = (wallet: WalletClientImpl) =>
       wallet.sendTransaction({ network: Networks.polygon, to: walletAddress, value: 0n });
-    const wallet = createWalletWithSession(walletAddress);
+    const wallet = await createWalletWithSession(walletAddress);
     const onSessionChange = listenToSessionChanges(wallet);
 
     await expect(send(wallet)).rejects.toMatchObject({
@@ -231,7 +230,7 @@ describe('WalletClient sliding credential expiry', () => {
 
     // After a submitted transaction, a rejected status lookup keeps the txnId.
     execute = () => jsonResponse({ status: 'pending' }) as never;
-    const nextWallet = createWalletWithSession(walletAddress);
+    const nextWallet = await createWalletWithSession(walletAddress);
     await expect(send(nextWallet)).rejects.toMatchObject({
       name: 'OMSWalletTransactionError',
       code: 'OMS_TRANSACTION_STATUS_LOOKUP_FAILED',
@@ -243,7 +242,7 @@ describe('WalletClient sliding credential expiry', () => {
 
   it('keeps the session when a public request fails with KeyNotFound', async () => {
     stubWaas({ '/InspectCredential': () => waasErrorResponse('KeyNotFound') });
-    const wallet = createWalletWithSession(walletAddress);
+    const wallet = await createWalletWithSession(walletAddress);
     const onSessionChange = listenToSessionChanges(wallet);
 
     await expect(
@@ -265,7 +264,7 @@ describe('WalletClient sliding credential expiry', () => {
       throw new TypeError('network down');
     };
     const fetchMock = stubWaas({ '/GetCredential': () => getCredential() });
-    const wallet = createWalletWithSession(walletAddress, undefined, {
+    const wallet = await createWalletWithSession(walletAddress, undefined, {
       expiresAt: '2026-01-01T00:02:00Z'
     });
     const onSessionChange = listenToSessionChanges(wallet);
@@ -302,9 +301,7 @@ describe('WalletClient sliding credential expiry', () => {
         return jsonResponse({ signature: '0xsigned' });
       }
     });
-    const wallet = createWalletWithSession(walletAddress, undefined, {
-      expiresAt: '2000-01-01T00:00:00Z'
-    });
+    const wallet = await createLocallyExpiredWallet(walletAddress);
 
     await expect(Promise.all([signMessage(wallet), signMessage(wallet)])).resolves.toEqual([
       '0xsigned',
@@ -322,7 +319,7 @@ describe('WalletClient sliding credential expiry', () => {
       '/GetCredential': () => credentialResponse('2026-01-11T06:00:00Z'),
       '/SignMessage': () => jsonResponse({ signature: '0xsigned' })
     });
-    const wallet = createWalletWithSession(walletAddress, undefined, {
+    const wallet = await createWalletWithSession(walletAddress, undefined, {
       expiresAt: '2026-01-08T00:00:00Z'
     });
 
@@ -346,7 +343,7 @@ describe('WalletClient sliding credential expiry', () => {
       '/SignMessage': () => jsonResponse({ signature: '0xsigned' })
     });
     const signer = new MockSigner();
-    const wallet = createWalletWithSession(walletAddress, undefined, { signer });
+    const wallet = await createWalletWithSession(walletAddress, undefined, { signer });
     vi.setSystemTime(Date.now() + 6 * HOUR);
     await signMessage(wallet);
     await vi.waitFor(() => expect(requestCount(fetchMock, '/GetCredential')).toBe(1));
@@ -369,7 +366,7 @@ describe('WalletClient sliding credential expiry', () => {
       '/GetCredential': () => credentialResponse('2026-02-01T00:00:00Z'),
       '/SignMessage': () => new Promise<Response>((resolve) => signResponses.push(resolve))
     });
-    const wallet = createWalletWithSession(walletAddress, undefined, {
+    const wallet = await createWalletWithSession(walletAddress, undefined, {
       expiresAt: '2026-01-01T00:02:00Z'
     });
 
@@ -393,23 +390,34 @@ describe('WalletClient sliding credential expiry', () => {
     const fetchMock = stubWaas({
       '/GetCredential': () => new Promise<Response>((resolve) => (resolveGetCredential = resolve))
     });
-    const storage = storedSession('2099-01-01T00:00:00Z');
-    const wallet = newClient(storage);
-    await vi.waitFor(() => expect(requestCount(fetchMock, '/GetCredential')).toBe(1));
-
-    await wallet.signOut();
-    (wallet as any).persistSession(testWalletAccount('wallet-new', walletAddress), {
-      expiresAt: '2098-01-01T00:00:00Z',
-      auth: { type: 'email', email: 'new@example.com' },
-      signerCredentialId: '0x04' + '11'.repeat(64),
-      signerKeyType: 'ecdsa-p256-sha256'
+    let onStorage!: (event: { key: string }) => void;
+    vi.stubGlobal('addEventListener', (type: string, listener: typeof onStorage) => {
+      if (type === 'storage') onStorage = listener;
     });
-    resolveGetCredential(credentialResponse('2099-06-01T00:00:00Z'));
+    const storage = storedSession('2099-01-01T00:00:00Z');
+    const signer = new MockSigner();
+    const wallet = newClient(storage, signer);
+    await vi.waitFor(() => expect(requestCount(fetchMock, '/GetCredential')).toBe(1));
+    const answerRead = resolveGetCredential;
+
+    // Another tab signs in again, with its own key.
+    seedSession(storage, {
+      wallet: testWalletAccount('wallet-new', walletAddress),
+      expiresAt: '2098-01-01T00:00:00Z',
+      signerCredentialId: otherCredentialId
+    });
+    signer.setCredential(otherCredentialId);
+    onStorage({ key: testStorageKeys.session });
+    await vi.waitFor(() => expect(wallet.activeWallet?.id).toBe('wallet-new'));
+    answerRead(credentialResponse('2099-06-01T00:00:00Z'));
     await settle();
 
     expect(wallet.activeWallet?.id).toBe('wallet-new');
     expect(wallet.session?.expiresAt).toBe('2098-01-01T00:00:00Z');
     expect(storedExpiresAt(storage)).toBe('2098-01-01T00:00:00Z');
+    // Leaves no read outstanding in either key's queue.
+    resolveGetCredential(credentialResponse('2098-01-01T00:00:00Z'));
+    await settle();
   });
 });
 
@@ -419,7 +427,7 @@ describe('WalletClient credential revocation', () => {
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
     const fetchMock = stubWaas({ '/GetCredential': () => waasErrorResponse('Unauthorized') });
     const signer = Object.assign(new MockSigner(), { clear: vi.fn(async () => {}) });
-    const wallet = createWalletWithSession(walletAddress, undefined, {
+    const wallet = await createWalletWithSession(walletAddress, undefined, {
       expiresAt: '2026-01-01T00:02:00Z',
       signer
     });
@@ -440,9 +448,7 @@ describe('WalletClient credential revocation', () => {
 
   it('fails an operation with OMS_SESSION_EXPIRED when the expiry refresh finds the credential revoked', async () => {
     const fetchMock = stubWaas({ '/GetCredential': () => waasErrorResponse('Unauthorized') });
-    const wallet = createWalletWithSession(walletAddress, undefined, {
-      expiresAt: '2000-01-01T00:00:00Z'
-    });
+    const wallet = await createLocallyExpiredWallet(walletAddress);
     const onSessionChange = listenToSessionChanges(wallet);
 
     const error = await signMessage(wallet).catch((reason: unknown) => reason);
@@ -468,9 +474,7 @@ describe('WalletClient credential revocation', () => {
           401
         )
     });
-    const wallet = createWalletWithSession(walletAddress, undefined, {
-      expiresAt: '2000-01-01T00:00:00Z'
-    });
+    const wallet = await createLocallyExpiredWallet(walletAddress);
 
     await expect(signMessage(wallet)).rejects.toMatchObject({
       name: 'OMSWalletRequestError',
@@ -491,7 +495,7 @@ describe('WalletClient credential revocation', () => {
         '/SignMessage': () => waasErrorResponse('Unauthorized'),
         '/GetCredential': getCredential
       });
-      const wallet = createWalletWithSession(walletAddress);
+      const wallet = await createWalletWithSession(walletAddress);
       const onSessionChange = listenToSessionChanges(wallet);
 
       await expect(signMessage(wallet)).rejects.toMatchObject({
@@ -524,7 +528,8 @@ describe('WalletClient wallet activation and refreshed expiry', () => {
     let resolveUseWallet!: (response: Response) => void;
     const fetchMock = stubWaas({
       '/GetCredential': () => new Promise<Response>((resolve) => (resolveRead = resolve)),
-      '/UseWallet': () => new Promise<Response>((resolve) => (resolveUseWallet = resolve))
+      '/UseWallet': () => new Promise<Response>((resolve) => (resolveUseWallet = resolve)),
+      '/SignMessage': () => jsonResponse({ signature: '0xsigned' })
     });
     const storage = storedSession('2026-01-11T00:00:00Z');
     const wallet = newClient(storage);
@@ -546,13 +551,22 @@ describe('WalletClient wallet activation and refreshed expiry', () => {
 
     expect(wallet.session?.expiresAt).toBe('2026-01-12T00:00:00Z');
     expect(storedExpiresAt(storage)).toBe('2026-01-12T00:00:00Z');
-    expect((wallet as any).lastCredentialRefreshAt).toBe(T0 + MINUTE);
+    // The switch read nothing: the next read is due six hours after the restore read.
+    vi.setSystemTime(T0 + MINUTE + 6 * HOUR);
+    await signMessage(wallet);
+    await vi.waitFor(() => expect(requestCount(fetchMock, '/GetCredential')).toBe(2));
+    // Leaves nothing outstanding in the credential's queue for later tests.
+    resolveRead(credentialResponse('2026-01-12T00:00:00Z'));
+    await vi.advanceTimersByTimeAsync(0);
   });
 
   it("keeps another tab's wallet selection when this tab stores a refreshed expiry", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let expiresAt = '2099-05-01T00:00:00Z';
     const fetchMock = stubWaas({
-      '/GetCredential': () => credentialResponse('2099-06-01T00:00:00Z'),
-      '/UseWallet': () => jsonResponse({ wallet: walletTwoJson })
+      '/GetCredential': () => credentialResponse(expiresAt),
+      '/UseWallet': () => jsonResponse({ wallet: walletTwoJson }),
+      '/SignMessage': () => jsonResponse({ signature: '0xsigned' })
     });
     const storage = storedSession('2099-01-01T00:00:00Z');
     const tabA = newClient(storage);
@@ -560,11 +574,14 @@ describe('WalletClient wallet activation and refreshed expiry', () => {
     await vi.waitFor(() => expect(requestCount(fetchMock, '/GetCredential')).toBe(2));
 
     await tabA.useWallet({ walletId: 'wallet-2' });
-    await (tabB as any).refreshSessionCredential();
+    expiresAt = '2099-06-01T00:00:00Z';
+    vi.setSystemTime(Date.now() + 6 * HOUR);
+    await signMessage(tabB);
+    await vi.waitFor(() => expect(tabB.session?.expiresAt).toBe(expiresAt));
 
     const stored = JSON.parse(storage.get(testStorageKeys.session) ?? 'null');
     expect(stored.wallet.id).toBe('wallet-2');
-    expect(stored.expiresAt).toBe('2099-06-01T00:00:00Z');
+    expect(stored.expiresAt).toBe(expiresAt);
     expect(tabB.activeWallet?.id).toBe('wallet-id');
   });
 });
@@ -576,7 +593,7 @@ describe('WalletClient expiry timer', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
     const fetchMock = stubWaas({ '/GetCredential': () => waasErrorResponse('KeyExpired') });
-    const wallet = createWalletWithSession(walletAddress, undefined, {
+    const wallet = await createWalletWithSession(walletAddress, undefined, {
       expiresAt: new Date(Date.now() + lifetimeMs).toISOString()
     });
 
@@ -614,7 +631,7 @@ describe('WalletClient session signer check', () => {
       });
       const storage = new MemoryStorageManager();
       const signer = new MockSigner();
-      const wallet = createWalletWithSession(walletAddress, undefined, {
+      const wallet = await createWalletWithSession(walletAddress, undefined, {
         expiresAt: '2026-01-01T00:02:00Z',
         storage,
         signer
@@ -664,7 +681,7 @@ describe('WalletClient session signer check', () => {
     });
     const storage = new MemoryStorageManager();
     const signer = Object.assign(new MockSigner(), { clear: vi.fn(async () => {}) });
-    const wallet = createWalletWithSession(walletAddress, undefined, {
+    const wallet = await createWalletWithSession(walletAddress, undefined, {
       expiresAt: '2026-01-01T00:02:00Z',
       storage,
       signer
@@ -692,8 +709,7 @@ describe('WalletClient session signer check', () => {
     });
     const storage = new MemoryStorageManager();
     const signer = new MockSigner();
-    const wallet = createWalletWithSession(walletAddress, undefined, {
-      expiresAt: '2000-01-01T00:00:00Z',
+    const wallet = await createLocallyExpiredWallet(walletAddress, undefined, {
       storage,
       signer
     });
@@ -1092,8 +1108,9 @@ describe('WalletClient request deadline', () => {
   }
 
   /** Stubs WaaS for a sponsored transaction whose `Execute` answers `execute`. */
-  function stubTransaction(execute: Handler) {
+  function stubTransaction(execute: Handler, others: Record<string, Handler> = {}) {
     return stubWaas({
+      ...others,
       '/PrepareEthereumTransaction': () => quoteResponse(),
       '/Execute': execute,
       '/TransactionStatus': () => jsonResponse({ status: 'executed', txnHash: '0xhash' })
@@ -1109,11 +1126,11 @@ describe('WalletClient request deadline', () => {
   it('fails a request WaaS does not answer within 30 seconds and lets later requests run', async () => {
     vi.useFakeTimers();
     let answer = false;
-    stubWaas({
+    const fetchMock = stubWaas({
       '/SignMessage': () => (answer ? jsonResponse({ signature: '0xsigned' }) : undefined),
       '/GetCredential': () => credentialResponse('2099-01-01T00:00:00Z')
     });
-    const wallet = createWalletWithSession(walletAddress);
+    const wallet = await createWalletWithSession(walletAddress);
 
     const unanswered = signMessage(wallet).catch((caught: unknown) => caught);
     await vi.advanceTimersByTimeAsync(30_000);
@@ -1122,9 +1139,11 @@ describe('WalletClient request deadline', () => {
       code: 'OMS_REQUEST_FAILED',
       operation: 'wallet.signMessage'
     });
-    expect((wallet as any).signedSessionRequestsInFlight).toBe(0);
     answer = true;
+    vi.setSystemTime(Date.now() + 6 * HOUR);
     await expect(signMessage(wallet)).resolves.toBe('0xsigned');
+    // Nor does an expiry read wait for the abandoned request.
+    await vi.waitFor(() => expect(requestCount(fetchMock, '/GetCredential')).toBe(1));
   });
 
   it('fails a request whose response body WaaS does not finish within 30 seconds', async () => {
@@ -1140,7 +1159,7 @@ describe('WalletClient request deadline', () => {
         return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } });
       })
     );
-    const wallet = createWalletWithSession(walletAddress);
+    const wallet = await createWalletWithSession(walletAddress);
 
     const pending = signMessage(wallet).catch((caught: unknown) => caught);
     await vi.advanceTimersByTimeAsync(30_000);
@@ -1153,19 +1172,26 @@ describe('WalletClient request deadline', () => {
 
   it('sends nothing when signing finishes after the deadline, and does not hold up expiry reads', async () => {
     vi.useFakeTimers();
-    const fetchMock = stubWaas({ '/SignMessage': () => jsonResponse({ signature: '0xsigned' }) });
+    const fetchMock = stubWaas({
+      '/SignMessage': () => jsonResponse({ signature: '0xsigned' }),
+      '/GetCredential': () => credentialResponse('2099-01-01T00:00:00Z')
+    });
     const signer = new ControlledSigner();
-    const wallet = createWalletWithSession(walletAddress, undefined, { signer });
+    const wallet = await createWalletWithSession(walletAddress, undefined, { signer });
     signer.signing = 'hang';
 
     const pending = signMessage(wallet).catch((caught: unknown) => caught);
     await vi.advanceTimersByTimeAsync(30_000);
 
     expect(await pending).toMatchObject({ code: 'OMS_REQUEST_FAILED' });
-    expect((wallet as any).signedSessionRequestsInFlight).toBe(0);
     signer.finishSigning();
     await vi.advanceTimersByTimeAsync(0);
     expect(requestCount(fetchMock, '/SignMessage')).toBe(0);
+
+    signer.signing = 'normal';
+    vi.setSystemTime(Date.now() + 6 * HOUR);
+    await expect(signMessage(wallet)).resolves.toBe('0xsigned');
+    await vi.waitFor(() => expect(requestCount(fetchMock, '/GetCredential')).toBe(1));
   });
 
   it.each(['hang', 'fail'] as const)(
@@ -1180,7 +1206,7 @@ describe('WalletClient request deadline', () => {
         },
         '/Execute': () => jsonResponse({ status: 'pending' })
       });
-      const wallet = createWalletWithSession(walletAddress, undefined, { signer });
+      const wallet = await createWalletWithSession(walletAddress, undefined, { signer });
 
       const result = sendTransaction(wallet);
       await vi.advanceTimersByTimeAsync(30_000);
@@ -1206,7 +1232,7 @@ describe('WalletClient request deadline', () => {
           ? waasExecuteError(name, code, status)
           : jsonResponse({ status: 'pending' })
       );
-      const wallet = createWalletWithSession(walletAddress);
+      const wallet = await createWalletWithSession(walletAddress);
 
       const result = sendTransaction(wallet);
       await vi.advanceTimersByTimeAsync(3_000);
@@ -1232,7 +1258,7 @@ describe('WalletClient request deadline', () => {
           ? waasExecuteError('TransactionBroadcastFailed', 7311, 502)
           : waasExecuteError(name, code, status)
       );
-      const wallet = createWalletWithSession(walletAddress);
+      const wallet = await createWalletWithSession(walletAddress);
 
       const result = sendTransaction(wallet);
       await vi.advanceTimersByTimeAsync(1_000);
@@ -1253,7 +1279,7 @@ describe('WalletClient request deadline', () => {
   it('does not resend a first Execute that WaaS answered with a 4xx other than 7311', async () => {
     vi.useFakeTimers();
     const fetchMock = stubTransaction(() => waasExecuteError('TransactionExpired', 7309, 400));
-    const wallet = createWalletWithSession(walletAddress);
+    const wallet = await createWalletWithSession(walletAddress);
 
     const result = sendTransaction(wallet);
     await vi.advanceTimersByTimeAsync(7_000);
@@ -1270,19 +1296,25 @@ describe('WalletClient request deadline', () => {
     ['the session that sent it ends', (wallet: WalletClientImpl) => wallet.signOut()],
     [
       'the active wallet changes',
-      (wallet: WalletClientImpl) => {
-        (wallet as any).activeWalletAccount = testWalletAccount(
-          'other-id',
-          '0x2222222222222222222222222222222222222222'
-        );
-      }
+      (wallet: WalletClientImpl) => wallet.useWallet({ walletId: 'other-id' })
     ]
   ])('stops resending an Execute once %s', async (_label, change) => {
     vi.useFakeTimers();
-    const fetchMock = stubTransaction(() =>
-      waasExecuteError('TransactionBroadcastFailed', 7311, 502)
+    const fetchMock = stubTransaction(
+      () => waasExecuteError('TransactionBroadcastFailed', 7311, 502),
+      {
+        '/UseWallet': () =>
+          jsonResponse({
+            wallet: {
+              id: 'other-id',
+              networkFamily: 'evm',
+              keyOrigin: 'enclave',
+              address: '0x2222222222222222222222222222222222222222'
+            }
+          })
+      }
     );
-    const wallet = createWalletWithSession(walletAddress);
+    const wallet = await createWalletWithSession(walletAddress);
 
     const result = sendTransaction(wallet);
     await vi.waitFor(() => expect(requestCount(fetchMock, '/Execute')).toBe(1));
@@ -1299,7 +1331,7 @@ describe('WalletClient request deadline', () => {
   it('keeps an Execute that timed out after it was sent unconfirmed', async () => {
     vi.useFakeTimers();
     stubTransaction(() => undefined);
-    const wallet = createWalletWithSession(walletAddress);
+    const wallet = await createWalletWithSession(walletAddress);
 
     const result = sendTransaction(wallet);
     // The first send and three resends each time out after 30s, with 7s of backoff between them.

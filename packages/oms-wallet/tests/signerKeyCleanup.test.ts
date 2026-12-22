@@ -13,7 +13,9 @@ import {
   jsonResponse,
   sessionChangeReasons,
   testEnvironment,
-  waasErrorResponse
+  waasErrorResponse,
+  restoreClient,
+  seedSession
 } from './fixtures/helpers.js';
 
 // Tabs of one origin share the default signer's IndexedDB key. A session that ends on its own in
@@ -172,12 +174,9 @@ describe('deleteStoredWebCryptoCredential', () => {
 });
 
 describe('a session that ends on its own', () => {
-  /** A tab with the default signer, whose session was signed in with that tab's key. */
-  async function signedInTab(
-    storage: MemoryStorageManager,
-    redirectAuthStorage: MemoryStorageManager
-  ) {
-    const wallet = new WalletClientImpl({
+  /** A client with the default signers, restored over `storage`. */
+  function tabClient(storage: MemoryStorageManager, redirectAuthStorage: MemoryStorageManager) {
+    return new WalletClientImpl({
       publishableKey: 'publishable-key',
       projectId: 'project-id',
       environment: testEnvironment(),
@@ -185,19 +184,22 @@ describe('a session that ends on its own', () => {
       redirectAuthStorage,
       trustedPcr0s: null
     });
-    const credentialId = await (wallet as any).credentialSigner.credentialId();
-    (wallet as any).persistSession(testWalletAccount('wallet-a', walletAddress), {
-      expiresAt: '2099-01-01T00:00:00Z',
-      auth: { type: 'email', email: 'user@example.com' },
-      signerCredentialId: credentialId,
-      signerKeyType: 'ecdsa-p256-sha256',
-      expiryBounds: {
-        expiryCeilingMs: Date.parse('2099-01-01T00:00:00Z')
-      }
+  }
+
+  /** A tab with the default signer, whose session was signed in with that tab's key. */
+  async function signedInTab(
+    storage: MemoryStorageManager,
+    redirectAuthStorage: MemoryStorageManager
+  ) {
+    const credentialId = await new WebCryptoP256CredentialSigner(credentialRecordId).credentialId();
+    seedSession(storage, {
+      wallet: testWalletAccount('wallet-a', walletAddress),
+      signerCredentialId: credentialId
     });
+    const wallet = await restoreClient(storage, () => tabClient(storage, redirectAuthStorage));
     const onSessionChange = vi.fn();
     wallet.onSessionChange(onSessionChange);
-    return { wallet, credentialId: credentialId as string, onSessionChange };
+    return { wallet, credentialId, onSessionChange };
   }
 
   /** Another tab signs in again: a new shared key, and its own pending redirect state. */
@@ -299,24 +301,16 @@ describe('a session that ends on its own', () => {
     storage: MemoryStorageManager,
     redirectAuthStorage: MemoryStorageManager
   ) {
-    const wallet = new WalletClientImpl({
-      publishableKey: 'publishable-key',
-      projectId: 'project-id',
-      environment: testEnvironment(),
-      storage,
-      redirectAuthStorage,
-      trustedPcr0s: null
-    });
-    const credentialId = await (wallet as any).guestSigner.credentialId();
-    (wallet as any).signerSlot = 'guest';
-    (wallet as any).persistSession(testWalletAccount('wallet-a', walletAddress), {
-      expiresAt: '2099-01-01T00:00:00Z',
-      auth: { type: 'email', email: 'user@example.com' },
+    const credentialId = await new WebCryptoP256CredentialSigner(
+      scope.webCryptoGuestCredential
+    ).credentialId();
+    seedSession(storage, {
+      wallet: testWalletAccount('wallet-a', walletAddress),
       signerCredentialId: credentialId,
-      signerKeyType: 'ecdsa-p256-sha256',
-      expiryBounds: { expiryCeilingMs: Date.parse('2099-01-01T00:00:00Z') }
+      signerSlot: 'guest'
     });
-    return { wallet, credentialId: credentialId as string };
+    const wallet = await restoreClient(storage, () => tabClient(storage, redirectAuthStorage));
+    return { wallet, credentialId };
   }
 
   it("keeps another tab's new guest key when an upgraded guest session ends", async () => {

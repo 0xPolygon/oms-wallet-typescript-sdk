@@ -20,10 +20,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function setup() {
+async function setup() {
   const waas = new FakeWaas();
   waas.install();
-  return { waas, wallet: createWalletWithSession(tronWalletAddress, 'tron') };
+  return { waas, wallet: await createWalletWithSession(tronWalletAddress, 'tron') };
 }
 
 function stubPrepare(
@@ -72,7 +72,10 @@ function tronBalance(network: string, assetType: 'native' | 'fungible-token', ba
   };
 }
 
-const sendTrx = (wallet: ReturnType<typeof setup>['wallet'], extra: Record<string, unknown> = {}) =>
+const sendTrx = (
+  wallet: Awaited<ReturnType<typeof setup>>['wallet'],
+  extra: Record<string, unknown> = {}
+) =>
   wallet.sendTronTransaction({
     network: TronNetworks.nile,
     to: tronRecipient,
@@ -82,7 +85,7 @@ const sendTrx = (wallet: ReturnType<typeof setup>['wallet'], extra: Record<strin
 
 describe('WalletClient Tron', () => {
   it('sends a plain TRX transfer without a data field and returns the polled status', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubPrepare(waas, 'PrepareTronTransaction');
     waas.on('TransactionStatus', () => jsonResponse({ status: 'executed', txnHash: 'tron-txid' }));
 
@@ -105,7 +108,7 @@ describe('WalletClient Tron', () => {
   });
 
   it("forwards data: '0x' as a contract call to the payable fallback", async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubPrepare(waas, 'PrepareTronTransaction');
 
     await sendTrx(wallet, { to: tronUsdt, value: undefined, data: '0x', waitForStatus: false });
@@ -123,7 +126,7 @@ describe('WalletClient Tron', () => {
     ['refuses a quote above the cap', '1001', false],
     ['refuses a quote that does not confirm the cap', undefined, false]
   ] as const)('maxBurn: %s', async (_name, quotedMaxBurn, sent) => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubPrepare(waas, 'PrepareTronContractCall', quotedMaxBurn ? { maxBurn: quotedMaxBurn } : {});
 
     const result = wallet.callTronContract({
@@ -154,8 +157,8 @@ describe('WalletClient Tron', () => {
   });
 
   it('refuses invalid input without sending a request', async () => {
-    const { waas, wallet } = setup();
-    const evm = createWalletWithSession('0x9999999999999999999999999999999999999999');
+    const { waas, wallet } = await setup();
+    const evm = await createWalletWithSession('0x9999999999999999999999999999999999999999');
 
     await expect(
       wallet.callTronContract({
@@ -179,7 +182,7 @@ describe('WalletClient Tron', () => {
   });
 
   it('acknowledges a sponsored transaction with an empty fee option list', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubPrepare(waas, 'PrepareTronTransaction');
     const selectFeeOption = vi.fn(() => undefined);
 
@@ -189,7 +192,7 @@ describe('WalletClient Tron', () => {
   });
 
   it('firstAvailable pays an unsponsored fee using the TRX balance', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubPrepare(waas, 'PrepareTronTransaction', {}, [trxFee]);
     waas.on('GetTokenBalancesDetails', () =>
       jsonResponse({ balances: [tronBalance('tron:nile', 'native', '2000000')], errors: [] })
@@ -207,7 +210,7 @@ describe('WalletClient Tron', () => {
   });
 
   it('reads fee balances for the transaction network by token contract address', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     stubPrepare(waas, 'PrepareTronTransaction', {}, [trxFee, usdtFee]);
     waas.on('GetTokenBalancesDetails', () =>
       jsonResponse({
@@ -252,7 +255,7 @@ describe('WalletClient Tron', () => {
   });
 
   it('signs messages and typed data without an EVM network', async () => {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('SignMessage', () => jsonResponse({ signature: '0xtron-signature' }));
     waas.on('SignTypedData', () => jsonResponse({ signature: '0xtron-signature' }));
     const typedData = {
@@ -276,13 +279,13 @@ describe('WalletClient Tron', () => {
   });
 
   it('refuses Tron operations for an Ethereum or Solana wallet, and the reverse, without a request', async () => {
-    const { waas, wallet: tron } = setup();
+    const { waas, wallet: tron } = await setup();
 
     for (const address of [
       '0x9999999999999999999999999999999999999999',
       '4Nd1mYQbqjVU2aR7cJNPyqW9XjHnBYvWQd7ZxYxvT6uP'
     ]) {
-      const wallet = createWalletWithSession(address);
+      const wallet = await createWalletWithSession(address);
       await expect(sendTrx(wallet, { value: 1n })).rejects.toMatchObject({
         code: 'OMS_VALIDATION_ERROR',
         operation: 'wallet.sendTronTransaction'
@@ -306,7 +309,7 @@ describe('WalletClient Tron', () => {
   });
 
   it('creates and activates a Tron wallet through the tron network family', async () => {
-    const { waas } = setup();
+    const { waas } = await setup();
     waas.on('CreateWallet', () =>
       jsonResponse({
         wallet: {
@@ -317,7 +320,7 @@ describe('WalletClient Tron', () => {
         }
       })
     );
-    const wallet = createWalletWithSession('0x9999999999999999999999999999999999999999');
+    const wallet = await createWalletWithSession('0x9999999999999999999999999999999999999999');
 
     const { wallet: created } = await wallet.createWallet({ walletType: WalletType.Tron });
 
@@ -329,7 +332,7 @@ describe('WalletClient Tron', () => {
 
 describe('WalletClient Tron Execute refused before broadcast', () => {
   async function sendRejectedWith(error: { name: string; code: number }) {
-    const { waas, wallet } = setup();
+    const { waas, wallet } = await setup();
     waas.on('Execute', () => jsonResponse({ ...error, message: error.name, status: 400 }, 400));
     stubPrepare(waas, 'PrepareTronTransaction');
     return sendTrx(wallet).catch((caught: unknown) => caught);

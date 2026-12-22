@@ -9,6 +9,7 @@ import {
   fakeJwt,
   holdNext,
   listenToSessionChanges,
+  seedSession,
   sessionChangeReasons,
   testEnvironment,
   testStorageKeys
@@ -149,22 +150,19 @@ describe('session changes', () => {
   });
 
   it('delivers a change after the call that made it, never during it', async () => {
-    const wallet = newClient();
+    const storage = new MemoryStorageManager();
+    // Past its lifetime cap, so it ends on load and subscribing replays the expiry.
+    seedSession(storage, { expiresAt: '2000-01-01T00:00:00Z' });
+    const wallet = newClient(storage);
     const order: string[] = [];
+
     wallet.onSessionChange(({ reason }) => {
       order.push(reason);
-    });
-
-    (wallet as any).persistSession(testWalletAccount('wallet-1', firstAddress), {
-      expiresAt: '2099-01-01T00:00:00Z',
-      auth: { type: 'email', email },
-      signerCredentialId: credentialId,
-      signerKeyType: 'ecdsa-p256-sha256'
     });
     order.push('returned');
     await Promise.resolve();
 
-    expect(order).toEqual(['returned', 'signedIn']);
+    expect(order).toEqual(['returned', 'expired']);
   });
 
   it('delivers changes in order to every listener, including one a listener causes', async () => {
@@ -197,8 +195,11 @@ describe('session changes', () => {
     await selection.selectWallet({ walletId: 'wallet-1' });
     await vi.waitFor(() => expect(wallet.activeWallet).toBeUndefined());
 
-    expect((wallet as any).activePendingWalletSelection).toBeUndefined();
-    expect((wallet as any).lastCredentialRefreshAt).toBeUndefined();
+    expect(wallet.session).toBeUndefined();
+    // No pending selection is left either: nothing can create a wallet.
+    await expect(wallet.createWallet({ walletType: 'ethereum' })).rejects.toMatchObject({
+      code: 'OMS_SESSION_MISSING'
+    });
   });
 
   it('reports a sign-out only after the signer cleared its key', async () => {

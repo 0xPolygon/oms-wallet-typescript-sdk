@@ -17,6 +17,7 @@ vi.mock('../src/attestation', async (importOriginal) =>
 );
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -389,16 +390,23 @@ describe('guest mode', () => {
     const { wallet } = createWallet();
     const guestWallet = (await wallet.signInAsGuest()).wallet;
     await wallet.startEmailLink({ email: 'user@example.com' });
-    vi.spyOn(wallet as unknown as { delay(): Promise<void> }, 'delay').mockResolvedValue();
+    // Past the pauses between the binding retries.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     waas.failToSend('UseWallet', 3);
+    const bindings = waas.requestsOf('UseWallet').length;
     const reasons: string[] = [];
     wallet.onSessionChange((event) => {
       reasons.push(event.reason);
     });
 
-    await expect(
+    const completing = expect(
       wallet.completeEmailLink({ code: waas.sentCodes.get('user@example.com')! })
     ).rejects.toMatchObject({ retryable: true });
+    for (const attempt of [1, 2]) {
+      await vi.waitFor(() => expect(waas.requestsOf('UseWallet')).toHaveLength(bindings + attempt));
+      await vi.advanceTimersByTimeAsync(1_500);
+    }
+    await completing;
 
     expect(wallet.session?.auth.type).toBe('email');
     await vi.waitFor(() => expect(reasons).toEqual(['signedIn']));

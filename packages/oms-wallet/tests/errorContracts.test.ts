@@ -16,8 +16,13 @@ import {
   type StorageManager
 } from '../src';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { MockSigner, jsonResponse, quoteResponse } from './fixtures/helpers.js';
-import { testWalletAccount } from './fixtures/walletAccount.js';
+import {
+  MockSigner,
+  jsonResponse,
+  quoteResponse,
+  restoreClient,
+  seedSession
+} from './fixtures/helpers.js';
 vi.mock('../src/attestation', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
@@ -208,7 +213,7 @@ describe('public API error contracts', () => {
       vi.stubGlobal('fetch', fetchMock);
 
       for (const publishableKey of ['pk_stg_sdbx_project_key', 'pk_dev_sdbx_project_key']) {
-        const oms = createOmsClientWithSession({ publishableKey });
+        const oms = await createOmsClientWithSession({ publishableKey });
 
         await expect(
           publicError(() =>
@@ -1033,10 +1038,13 @@ type CreateOmsClientParams = {
   redirectAuthStorage?: StorageManager | null;
 };
 
-function createOmsClient(params: CreateOmsClientParams = {}): OMSWallet {
+function createOmsClient(
+  params: CreateOmsClientParams = {},
+  storage = new MemoryStorageManager()
+): OMSWallet {
   const clientParams: ConstructorParameters<typeof OMSWallet>[0] = {
     publishableKey: params.publishableKey ?? 'pk_dev_sdbx_project_key',
-    storage: new MemoryStorageManager(),
+    storage,
     credentialSigner: params.credentialSigner ?? new MockSigner()
   };
 
@@ -1059,15 +1067,11 @@ class ThrowingSetStorage implements StorageManager {
   delete(): void {}
 }
 
-function createOmsClientWithSession(params: CreateOmsClientParams = {}): OMSWallet {
-  const oms = createOmsClient(params);
-  (oms.wallet as any).persistSession(testWalletAccount('wallet-id', walletAddress), {
-    expiresAt: '2099-01-01T00:00:00Z',
-    auth: { type: 'email', email: 'user@example.com' },
-    signerCredentialId: '0x04' + '11'.repeat(64),
-    signerKeyType: 'ecdsa-p256-sha256'
-  });
-  return oms;
+function createOmsClientWithSession(params: CreateOmsClientParams = {}): Promise<OMSWallet> {
+  const storage = new MemoryStorageManager();
+  const publishableKey = params.publishableKey ?? 'pk_dev_sdbx_project_key';
+  const sessionKey = seedSession(storage, { publishableKey });
+  return restoreClient(storage, () => createOmsClient(params, storage), sessionKey);
 }
 
 function testOidcProvider() {
