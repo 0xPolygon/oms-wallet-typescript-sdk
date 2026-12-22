@@ -12,9 +12,11 @@ import type {
 
 import { OMSWalletValidationError } from '../errors.js';
 import { GrantKind, RuleOperation } from '../generated/waas.gen.js';
+import { requireAddressChecksum } from './evmAddress.js';
 import { invalidResponseError } from './invalidResponse.js';
 
-export function toGeneratedSmartSessionGrant(grant: SmartSessionGrant): Grant {
+export function toGeneratedSmartSessionGrant(grant: SmartSessionGrant, index: number): Grant {
+  requireGrantAddressChecksums(grant, `grants[${index}]`);
   switch (grant.kind) {
     case 'nativeTransfer':
       return {
@@ -85,6 +87,28 @@ export function toGeneratedSmartSessionGrant(grant: SmartSessionGrant): Grant {
       throw new OMSWalletValidationError({
         message: `Grant kind ${JSON.stringify(grant.kind)} cannot be authorized by this SDK version`
       });
+  }
+}
+
+/** Checks the addresses a grant gives access to. */
+function requireGrantAddressChecksums(grant: SmartSessionGrant, field: string): void {
+  switch (grant.kind) {
+    case 'nativeTransfer':
+      if (typeof grant.to === 'string') requireAddressChecksum(grant.to, `${field}.to`);
+      else grant.to?.forEach((to, i) => requireAddressChecksum(to, `${field}.to[${i}]`));
+      break;
+    case 'erc20Transfer':
+      requireAddressChecksum(grant.token, `${field}.token`);
+      requireAddressChecksum(grant.to, `${field}.to`);
+      break;
+    case 'contractCall':
+      requireAddressChecksum(grant.to, `${field}.to`);
+      grant.params?.forEach((param, i) => {
+        if (param.type === 'address') {
+          requireAddressChecksum(param.value, `${field}.params[${i}].value`);
+        }
+      });
+      break;
   }
 }
 

@@ -348,6 +348,29 @@ describe('omsWalletConnector', () => {
     expect(omsWallet.wallet.sendTransaction).not.toHaveBeenCalled();
   });
 
+  it('leaves a recipient with a wrong checksum unchanged for the SDK to refuse', async () => {
+    const omsWallet = createOmsWallet({
+      walletAddress: '0x9999999999999999999999999999999999999999'
+    });
+    const config = createWagmiConfig(omsWallet);
+    await connect(config, { connector: config.connectors[0], chainId: polygon.id });
+    const provider = (await config.connectors[0].getProvider()) as {
+      request(args: unknown): Promise<unknown>;
+    };
+    const bad = '0x5AAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+
+    await provider
+      .request({
+        method: 'eth_sendTransaction',
+        params: [{ from: omsWallet.wallet.activeWallet?.address, to: bad, value: '0x1' }]
+      })
+      .catch(() => undefined);
+
+    expect(omsWallet.wallet.sendTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ to: bad })
+    );
+  });
+
   it('rejects non-quantity transaction values at the provider boundary', async () => {
     const omsWallet = createOmsWallet({
       walletAddress: '0x9999999999999999999999999999999999999999'

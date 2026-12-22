@@ -4,6 +4,7 @@ import { Networks } from '../src/networks';
 import { WalletType } from '../src/types/waas';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import { createWalletWithSession, jsonResponse } from './fixtures/helpers.js';
+import { BAD_CHECKSUM_ADDRESS, checksumError } from './fixtures/addresses.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -222,6 +223,31 @@ describe('WalletClient remote access', () => {
       chainId: '137',
       expiry: EXPIRES_AT
     });
+  });
+
+  it('refuses a grant address with a wrong checksum before any request', async () => {
+    const { waas, wallet } = setup();
+    const bad = BAD_CHECKSUM_ADDRESS;
+    const transfer = { kind: 'erc20Transfer', token: ADDRESS_2, limit: 1n };
+    const call = { kind: 'contractCall', to: ADDRESS_2, signature: 'mint(address to)' };
+    const cases: Array<[object, string]> = [
+      [{ kind: 'nativeTransfer', to: bad, limit: 1n }, 'to'],
+      [{ kind: 'nativeTransfer', to: [ADDRESS_1, bad], limit: 1n }, 'to[1]'],
+      [{ ...transfer, token: bad }, 'token'],
+      [{ ...transfer, to: bad }, 'to'],
+      [{ ...call, to: bad }, 'to'],
+      [
+        { ...call, params: [{ name: 'to', type: 'address', operation: 'equal', value: bad }] },
+        'params[0].value'
+      ]
+    ];
+
+    for (const [grant, field] of cases) {
+      await expect(wallet.authorizeRemoteAccess(authorizeParams([grant]))).rejects.toMatchObject(
+        checksumError(`grants[0].${field}`)
+      );
+    }
+    expect(waas.requests).toHaveLength(0);
   });
 
   it('sends every grant kind in its v1.3.0 wire shape', async () => {

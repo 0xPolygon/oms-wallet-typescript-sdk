@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseAbi } from 'viem';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
 import { TransactionMode, TransactionStatus } from '../src/types/waas';
@@ -14,6 +15,12 @@ import {
   testEnvironment,
   waasErrorResponse
 } from './fixtures/helpers.js';
+import {
+  BAD_CHECKSUM_ADDRESS,
+  CHECKSUMMED_ADDRESSES,
+  checksumError
+} from './fixtures/addresses.js';
+import { requireAddressChecksum } from '../src/utils/evmAddress';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -578,4 +585,66 @@ describe('WalletClient Execute refused before submission', () => {
       expect(waas.requestsOf('Execute')).toHaveLength(code === '7206' ? 3 : 1);
     }
   );
+});
+
+describe('EVM address checksums', () => {
+  it.each([
+    ...CHECKSUMMED_ADDRESSES,
+    CHECKSUMMED_ADDRESSES[0].toLowerCase(),
+    `0x${CHECKSUMMED_ADDRESSES[0].slice(2).toUpperCase()}`,
+    `0X${CHECKSUMMED_ADDRESSES[0].slice(2)}`,
+    CHECKSUMMED_ADDRESSES[0].slice(2)
+  ])('accepts %s', (address) => {
+    expect(() => requireAddressChecksum(address, 'to')).not.toThrow();
+  });
+
+  it.each([
+    BAD_CHECKSUM_ADDRESS,
+    BAD_CHECKSUM_ADDRESS.slice(2),
+    `0X${BAD_CHECKSUM_ADDRESS.slice(2)}`
+  ])('refuses %s', (address) => {
+    expect(() => requireAddressChecksum(address, 'to')).toThrow('the checksum of');
+  });
+
+  it('refuses a wrong checksum on every send and call before any request', async () => {
+    const waas = new FakeWaas();
+    waas.install();
+    const wallet = createWalletWithSession();
+    const network = Networks.polygon;
+    const bad = BAD_CHECKSUM_ADDRESS;
+    const call = (args: Array<{ type: string; value: unknown }>, contractAddress = TO) =>
+      wallet.callContract({
+        network,
+        contractAddress: contractAddress as `0x${string}`,
+        method: 'mint',
+        args
+      });
+
+    const refusals: Array<[Promise<unknown>, string]> = [
+      [wallet.sendTransaction({ network, to: bad, value: 1n }), 'to'],
+      [call([], bad), 'contractAddress'],
+      [call([{ type: 'address', value: bad }]), 'args[0]'],
+      [call([{ type: 'address[1][]', value: [[bad]] }]), 'args[0][0][0]'],
+      [call([{ type: 'address[]', value: JSON.stringify([TO, bad]) }]), 'args[0][1]'],
+      [call([{ type: 'tuple', value: [{ type: 'address', value: bad }] }]), 'args[0][0]'],
+      [call([{ type: 'tuple[]', value: [[{ type: 'address', value: bad }]] }]), 'args[0][0][0]']
+    ];
+    for (const [refusal, field] of refusals) {
+      await expect(refusal).rejects.toMatchObject(checksumError(field));
+    }
+    // viem refuses the args it encodes itself.
+    await expect(
+      wallet.sendTransaction({
+        network,
+        to: TO,
+        abi: parseAbi(['function mint(address to)']),
+        functionName: 'mint',
+        args: [bad]
+      })
+    ).rejects.toMatchObject({
+      code: 'OMS_VALIDATION_ERROR',
+      message: expect.stringContaining('checksum')
+    });
+    expect(waas.requests).toHaveLength(0);
+  });
 });

@@ -311,6 +311,22 @@ describe('quotes', () => {
     ).toBe('OMS_PRIVACY_INVALID_PARAMS');
   });
 
+  it('refuses a token or recipient with a wrong checksum', async () => {
+    const { privacy } = setup();
+    const bad = '0x5AAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+    const params = { network: NETWORK, token: USDC, amount: 1n, to: RECIPIENT };
+
+    for (const [field, refusal] of [
+      ['to', privacy.quotePrivateSend({ ...params, to: bad })],
+      ['token', privacy.quotePrivateSend({ ...params, token: bad })],
+      ['token', privacy.recover({ network: NETWORK, token: bad })]
+    ] as const) {
+      const error = await rejection(refusal);
+      expect(error.code).toBe('OMS_PRIVACY_INVALID_PARAMS');
+      expect(error.message).toContain(`${field} is not a valid address: the checksum of`);
+    }
+  });
+
   it('refuses the zero address as a recipient', async () => {
     const { privacy } = setup();
     const quote = privacy.quotePrivateSend({

@@ -28,6 +28,7 @@ import {
   fromGeneratedRemoteAccessSessions,
   fromGeneratedSmartSessionGrantUsages
 } from '../utils/accessGrant.js';
+import { requireAddressChecksum } from '../utils/evmAddress.js';
 import { executeWithResends } from '../utils/executeResend.js';
 import { typedDataJson } from '../utils/jsonBigInts.js';
 import {
@@ -88,7 +89,10 @@ export class RemoteAccessClient {
   ): Promise<PreparedRemoteTransaction> {
     return this.#run(RemoteAccessOperation.prepareTransaction, async () => {
       this.#requireSession(params.walletId, params.sessionId);
-      if (!isAddress(params.to)) throw new Error('to must be a valid Ethereum address');
+      if (!isAddress(params.to, { strict: false })) {
+        throw new Error('to must be a valid Ethereum address');
+      }
+      requireAddressChecksum(params.to, 'to');
       if (params.value !== undefined && params.value < 0n) {
         throw new Error('value must not be negative');
       }

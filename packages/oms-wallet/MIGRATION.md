@@ -83,6 +83,16 @@ message: { amount: 1e18 }
 message: { amount: 10n ** 18n }
 ```
 
+### EVM addresses with a wrong checksum are refused
+
+A mixed-case EVM address whose EIP-55 checksum does not match now fails with
+`OMSWalletValidationError` before anything is sent or signed: the recipient and contract of
+Ethereum sends and contract calls (on `RemoteAccessClient` too), `address` arguments of contract
+calls, and the addresses in `authorizeRemoteAccess` grants. `oms.privacy` refuses its `to` and
+`token` the same way, with `OMS_PRIVACY_INVALID_PARAMS`. Addresses written all in lowercase or all
+in uppercase carry no checksum and are accepted. Copy a refused address again from its source; do
+not just change its case.
+
 ### Wallet import seals with X-Wing
 
 `importWallet` seals the private key with HPKE X-Wing (ML-KEM-768 with X25519) and fails rather than

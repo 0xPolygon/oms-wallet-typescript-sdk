@@ -188,6 +188,7 @@ import {
 } from '../utils/accessGrant.js';
 import { fromGeneratedAccount, toGeneratedIdentity } from '../utils/accounts.js';
 import { sessionStorageKeys } from '../utils/constants.js';
+import { requireAddressChecksum, requireArgAddressChecksums } from '../utils/evmAddress.js';
 import { executeWithResends } from '../utils/executeResend.js';
 import { invalidResponseError } from '../utils/invalidResponse.js';
 import { typedDataJson } from '../utils/jsonBigInts.js';
@@ -2299,6 +2300,7 @@ export class WalletClientImpl implements WalletClient {
       const call = this.captureSendCall(params);
       const network = Object.freeze({ ...params.network });
       const { onPrepared } = params;
+      requireAddressChecksum(params.to, 'to');
       const data =
         'abi' in params ? encodeFunctionData(params as EncodeFunctionDataParameters) : params.data;
       const fields = {
@@ -2445,6 +2447,8 @@ export class WalletClientImpl implements WalletClient {
         args: jsonCopy(params.args),
         mode: toGeneratedTransactionMode(params.mode ?? TransactionMode.Relayer)
       };
+      requireAddressChecksum(fields.contract, 'contractAddress');
+      requireArgAddressChecksums(fields.args);
       await this.requireActiveEthereumSession(operation);
       requireContractMethodName(fields.method);
 

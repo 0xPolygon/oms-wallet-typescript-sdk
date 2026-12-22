@@ -7,6 +7,7 @@ import { feeOptionSelection } from '../src/types/transactionTypes';
 import { TransactionStatus } from '../src/types/waas';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import { jsonResponse, waasErrorResponse } from './fixtures/helpers.js';
+import { BAD_CHECKSUM_ADDRESS, checksumError } from './fixtures/addresses.js';
 
 const SIGNER_ADDRESS = '0x1111111111111111111111111111111111111111';
 const RECIPIENT = '0x2222222222222222222222222222222222222222';
@@ -278,6 +279,20 @@ describe('RemoteAccessClient', () => {
       code: 'OMS_VALIDATION_ERROR',
       operation: 'remoteAccess.prepareTransaction'
     });
+    expect(waas.requests).toHaveLength(0);
+  });
+
+  it('refuses a recipient with a wrong checksum before any request', async () => {
+    const { waas, client } = setup();
+
+    await expect(
+      client.prepareTransaction({
+        walletId: 'wallet-1',
+        sessionId: 'session-1',
+        network: Networks.amoy,
+        to: BAD_CHECKSUM_ADDRESS
+      })
+    ).rejects.toMatchObject(checksumError('to'));
     expect(waas.requests).toHaveLength(0);
   });
 

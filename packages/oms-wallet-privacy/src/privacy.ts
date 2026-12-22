@@ -404,7 +404,16 @@ function requireAddress(value: string, name: string, operation: string): Address
   if (typeof value !== 'string' || !isAddress(value, { strict: false })) {
     throw invalidParams(operation, `${name} must be an address.`);
   }
-  return getAddress(value);
+  const address = getAddress(value);
+  // A mixed-case address carries an EIP-55 checksum, which has to match.
+  const digits = value.slice(2);
+  if (/[a-f]/.test(digits) && /[A-F]/.test(digits) && value !== address) {
+    throw invalidParams(
+      operation,
+      `${name} is not a valid address: the checksum of ${value} does not match. Copy the address again from its source.`
+    );
+  }
+  return address;
 }
 
 function requireAmount(amount: bigint, operation: string): bigint {

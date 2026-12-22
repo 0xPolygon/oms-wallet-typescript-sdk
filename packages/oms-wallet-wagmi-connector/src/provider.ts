@@ -152,7 +152,7 @@ export class OMSWalletProvider {
     }
     assertKnownTransactionFields(request);
     await this.requireMatchingAccount(request.from, 'eth_sendTransaction');
-    if (!request.to || !isAddress(request.to)) {
+    if (!request.to || !isAddress(request.to, { strict: false })) {
       throw unsupportedMethod(
         'eth_sendTransaction without a recipient address; contract deployment is not supported by the current OMS Wallet SDK'
       );
@@ -170,7 +170,8 @@ export class OMSWalletProvider {
     }
     const transactionBase = {
       network,
-      to: getAddress(request.to),
+      // A wrong checksum must reach the SDK, which refuses it.
+      to: isAddress(request.to) ? getAddress(request.to) : request.to,
       ...transactionOptions,
       waitForStatus: true
     } as const;
