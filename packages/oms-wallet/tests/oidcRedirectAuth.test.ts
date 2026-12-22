@@ -620,6 +620,12 @@ describe('WalletClient OIDC redirect callback checks', () => {
     }
   );
 
+  it('names a callback state that is not readable', () => {
+    for (const state of ['bogus', btoa('null')]) {
+      expect(() => decodeOidcState(state)).toThrow('OIDC state payload is invalid');
+    }
+  });
+
   it.each([
     ['access_denied', { code: 'OMS_SIGN_IN_CANCELLED', message: 'The sign-in was cancelled.' }],
     [

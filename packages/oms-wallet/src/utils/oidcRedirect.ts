@@ -47,8 +47,13 @@ export function encodeOidcState(payload: OidcStatePayload): string {
 }
 
 export function decodeOidcState(state: string): OidcStatePayload {
-  const decoded = JSON.parse(base64UrlDecodeString(state)) as Partial<OidcStatePayload>;
-  if (typeof decoded.nonce !== 'string' || typeof decoded.scope !== 'string') {
+  let decoded: Partial<OidcStatePayload> | null;
+  try {
+    decoded = JSON.parse(base64UrlDecodeString(state)) as Partial<OidcStatePayload> | null;
+  } catch {
+    decoded = null;
+  }
+  if (typeof decoded?.nonce !== 'string' || typeof decoded.scope !== 'string') {
     throw new Error('OIDC state payload is invalid');
   }
   if (decoded.redirect_uri !== undefined && typeof decoded.redirect_uri !== 'string') {
