@@ -11,3 +11,4 @@ Fixes for sign-ins and session operations that overlap.
 - A call never continues under a later sign-in, even one of the same wallet: a transaction prepared before a sign-out or new sign-in is not executed, and the call rejects with `OMS_SESSION_MISSING`.
 - A session still ends at its expiry after following a wallet switch made in another tab.
 - `signInWithOidcIdToken` with an invalid token or lifetime keeps the current session.
+- A session whose signing key is gone no longer deletes the stored record of another sign-in.

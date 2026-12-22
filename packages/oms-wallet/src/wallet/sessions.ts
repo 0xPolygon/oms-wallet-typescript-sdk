@@ -501,8 +501,9 @@ export class Sessions {
   /**
    * Ends a session whose signer no longer holds its key, and resolves to whether it ended as
    * expired. A stored record still this session's while the signer holds no key means the session
-   * ended on its own (expiry, or WaaS rejecting it), here or in another tab. A stored record of the
-   * signer's key means a sign-in elsewhere replaced this session, so only this client's state goes.
+   * ended on its own (expiry, or WaaS rejecting it), here or in another tab. A stored record of
+   * another sign-in, or one that cannot be read and so may be, is left alone: only this client's
+   * state goes.
    */
   private async loseKey(at: Session, operation?: WalletOperation): Promise<boolean> {
     const signer = this.signer(at.slot);
@@ -510,7 +511,7 @@ export class Sessions {
     const isOwn = (record: StoredSessionRecord) =>
       sameCredential(record.signerCredentialId, at.signIn.signerCredentialId);
     let endedOnItsOwn = false;
-    let replaced = false;
+    let replaced: boolean;
     try {
       const stored = storedRecord();
       endedOnItsOwn =
@@ -520,9 +521,9 @@ export class Sessions {
     }
     try {
       const stored = endedOnItsOwn ? undefined : storedRecord();
-      replaced = !!stored && !isOwn(stored) && (await keyState(signer, stored)) === 'held';
+      replaced = !!stored && !isOwn(stored);
     } catch {
-      // As above.
+      replaced = true;
     }
     // Another caller may have ended the session while the stored record was checked.
     if (this.current !== at) return false;

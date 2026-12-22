@@ -207,4 +207,30 @@ describe('ending a session', () => {
       ...(session.main.clear.mock.calls.length > 0 ? ['main'] : [])
     ]).toEqual(outcome.cleared);
   });
+
+  const strangerKey = '0x04' + '77'.repeat(64);
+
+  it.each(['is of another sign-in whose key is not held', 'cannot be read'] as const)(
+    'by a lost key, keeping a stored record that %s',
+    async (record) => {
+      const session = await signedIn('account');
+      seedSession(session.storage, { signerCredentialId: otherKey });
+      const stored = session.storage.get(session.sessionKey);
+      session.main.setCredential(strangerKey);
+      const read =
+        record === 'cannot be read'
+          ? vi.spyOn(session.storage, 'get').mockImplementation(() => {
+              throw new Error('storage unavailable');
+            })
+          : undefined;
+
+      await expect(session.end.revocation()).resolves.toBeUndefined();
+
+      read?.mockRestore();
+      await vi.waitFor(() => expect(sessionChangeReasons(session.listener)).toEqual(['signedOut']));
+      expect(session.storage.get(session.sessionKey)).toBe(stored);
+      expect(session.redirectStorage.get(testStorageKeys.redirectAuth)).not.toBeNull();
+      expect(session.main.clear).not.toHaveBeenCalled();
+    }
+  );
 });
