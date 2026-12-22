@@ -129,7 +129,7 @@ export class Guest {
   /**
    * Signs the guest in again with its key and binds the active wallet to the new sign-in. With
    * `bindOwnedWallets`, it first binds every other wallet the guest owns. Returns the IDs bound.
-   * Call it inside `withGuestKey`.
+   * Call it inside `inTurn`.
    */
   private async refreshGuestSession(
     at: Session,
@@ -438,12 +438,6 @@ export class Guest {
       }
     }
   }
-
-  /**
-   * Requests a new wallet of the requested type from WaaS for the authenticated user. Does not
-   * activate or persist it.
-   */
-  /** What a sign-in with `response` makes the session. */
 }
 
 /** Waits before each resend of the `UseWallet` that ends a guest upgrade. */
