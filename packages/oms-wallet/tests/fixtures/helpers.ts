@@ -2,7 +2,7 @@ import { vi } from 'vitest';
 
 import { WalletClientImpl } from '../../src/clients/walletClient';
 import type { CredentialSigner } from '../../src/credentialSigner';
-import type { OMSWalletEnvironment } from '../../src/omsEnvironment';
+import type { OMSWalletEnvironment } from '../../src/publishableKey';
 import { MemoryStorageManager } from '../../src/storageManager';
 import { testWalletAccount } from './walletAccount.js';
 import { sessionStorageKeys } from '../../src/utils/constants';

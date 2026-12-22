@@ -1,8 +1,11 @@
 import type { CredentialSigner } from './credentialSigner.js';
 
-import { WALLET_SIGNATURE_HEADER } from './internal/protocol/requestSigning.js';
+import {
+  WALLET_SIGNATURE_HEADER,
+  walletRequestPreimage,
+  walletSignatureHeader
+} from './internal/protocol/requestSigning.js';
 import { WaasErrorCode } from './internal/protocol/waasErrors.js';
-import { RequestUtils } from './utils/requestUtils.js';
 
 type Fetch = (input: RequestInfo, init?: RequestInit) => Promise<Response>;
 
@@ -50,20 +53,20 @@ async function buildWalletSignatureHeader(
 ): Promise<string> {
   const credentialId = await signer.credentialId();
   const nonce = await signer.nextNonce();
-  const preimage = RequestUtils.buildWalletRequestPreimage(endpoint, nonce, projectId, payload);
+  const preimage = walletRequestPreimage(`/v1/Waas${endpoint}`, nonce, projectId, payload);
   const signature = await signer.sign(preimage);
   // Another tab can replace a shared key while concurrent requests are signed, so the signature may
   // come from a key the header's credential ID does not name. Such a request is never sent.
   if ((await signer.credentialId()) !== credentialId) {
     throw new Error('Credential signer key changed while signing the request');
   }
-  return RequestUtils.buildWalletSignatureHeader(
-    signer.signingAlgorithm,
-    projectId,
-    credentialId,
+  return walletSignatureHeader({
+    algorithm: signer.signingAlgorithm,
+    scope: projectId,
+    credential: credentialId,
     nonce,
     signature
-  );
+  });
 }
 
 /** Whether WaaS answered `PreconditionFailed` (7206). */

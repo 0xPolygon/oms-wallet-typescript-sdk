@@ -72,13 +72,6 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
       chainId = nextChainId;
       config.emitter.emit('change', { chainId: nextChainId });
     };
-    const getNetworks = async () => configuredNetworks();
-    const ensureChainId = async (): Promise<number> => {
-      if (chainId === undefined) {
-        chainId = resolveInitialChainId(await getNetworks());
-      }
-      return chainId;
-    };
     const chainById = (nextChainId: number) =>
       config.chains.find((candidate) => candidate.id === nextChainId);
     const requireConfiguredChain = (nextChainId: number) => {
@@ -163,7 +156,7 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
       if (!connectParameters.isReconnecting) {
         await setManuallyDisconnected(false);
       }
-      await ensureChainId();
+      chainId ??= resolveInitialChainId(configuredNetworks());
       const omsWallet = await resolveOmsWallet();
       // Following before reading the account means no session change is missed in between.
       followSession(omsWallet);
@@ -190,16 +183,15 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
     };
 
     const createProvider = (getProviderChainId: () => number): OMSWalletProvider =>
-      new OMSWalletProvider(
-        parameters,
-        resolveOmsWallet,
-        getProviderChainId,
+      new OMSWalletProvider(parameters, {
+        getOmsWallet: resolveOmsWallet,
+        getChainId: getProviderChainId,
         syncChainId,
-        getNetworks,
-        (nextChainId) => Boolean(chainById(nextChainId)),
+        getNetworks: configuredNetworks,
+        isChainConfigured: (nextChainId) => Boolean(chainById(nextChainId)),
         connectWallet,
         accounts
-      );
+      });
 
     const connector = {
       id: connectorId,
@@ -209,7 +201,7 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
       async setup() {
         await resolveOmsWallet();
         try {
-          chainId = chainId ?? resolveInitialChainId(configuredNetworks());
+          chainId ??= resolveInitialChainId(configuredNetworks());
         } catch {
           // `setup` runs outside the user's connect call in wagmi, so defer validation
           // errors until `connect` where consumers can catch them normally.
@@ -277,8 +269,7 @@ export function omsWalletConnector(parameters: OMSWalletConnectorParameters) {
         addEthereumChainParameter?: unknown;
       }) {
         const chain = requireConfiguredChain(requestedChainId);
-        const networks = await getNetworks();
-        requireOmsNetwork(requestedChainId, networks);
+        requireOmsNetwork(requestedChainId, configuredNetworks());
         syncChainId(requestedChainId);
         provider?.emit('chainChanged', numberToHex(requestedChainId));
         return chain;

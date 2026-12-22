@@ -327,132 +327,11 @@ export interface TransactionHistoryResult {
   errors: IndexerNetworkError[];
 }
 
-interface GatewayNativeTokenBalances {
+/** One chain's rows in an EVM gateway response. */
+interface GatewayChainGroup {
   chainId: number;
   errorReason?: string;
-  results?: NativeTokenBalanceRaw[];
-}
-
-interface GatewayTokenBalance {
-  chainId: number;
-  errorReason?: string;
-  results?: TokenBalanceRaw[];
-}
-
-interface GatewayTransaction {
-  chainId: number;
-  errorReason?: string;
-  results?: TransactionRaw[];
-}
-
-interface NativeTokenBalanceRaw {
-  accountAddress?: unknown;
-  chainId?: unknown;
-  name?: unknown;
-  symbol?: unknown;
-  balance?: unknown;
-  balanceUSD?: unknown;
-  priceUSD?: unknown;
-  priceUpdatedAt?: unknown;
-  errorReason?: unknown;
-}
-
-interface TokenBalanceRaw {
-  contractType?: unknown;
-  contractAddress?: unknown;
-  accountAddress?: unknown;
-  tokenID?: unknown;
-  balance?: unknown;
-  balanceUSD?: unknown;
-  priceUSD?: unknown;
-  priceUpdatedAt?: unknown;
-  blockHash?: unknown;
-  blockNumber?: unknown;
-  chainId?: unknown;
-  uniqueCollectibles?: unknown;
-  isSummary?: unknown;
-  contractInfo?: unknown;
-  tokenMetadata?: unknown;
-}
-
-interface TokenContractInfoRaw {
-  chainId?: unknown;
-  address?: unknown;
-  source?: unknown;
-  name?: unknown;
-  type?: unknown;
-  symbol?: unknown;
-  decimals?: unknown;
-  logoURI?: unknown;
-  deployed?: unknown;
-  bytecodeHash?: unknown;
-  extensions?: unknown;
-  updatedAt?: unknown;
-  queuedAt?: unknown;
-  status?: unknown;
-}
-
-interface TokenMetadataRaw {
-  chainId?: unknown;
-  contractAddress?: unknown;
-  tokenId?: unknown;
-  source?: unknown;
-  name?: unknown;
-  description?: unknown;
-  image?: unknown;
-  video?: unknown;
-  audio?: unknown;
-  properties?: unknown;
-  attributes?: unknown;
-  image_data?: unknown;
-  external_url?: unknown;
-  background_color?: unknown;
-  animation_url?: unknown;
-  decimals?: unknown;
-  updatedAt?: unknown;
-  assets?: unknown;
-  status?: unknown;
-  queuedAt?: unknown;
-  lastFetched?: unknown;
-}
-
-interface TokenMetadataAssetRaw {
-  id?: unknown;
-  collectionId?: unknown;
-  tokenId?: unknown;
-  url?: unknown;
-  metadataField?: unknown;
-  name?: unknown;
-  filesize?: unknown;
-  mimeType?: unknown;
-  width?: unknown;
-  height?: unknown;
-  updatedAt?: unknown;
-}
-
-interface TransactionRaw {
-  txnHash?: unknown;
-  blockNumber?: unknown;
-  blockHash?: unknown;
-  chainId?: unknown;
-  metaTxnID?: unknown;
-  transfers?: unknown;
-  timestamp?: unknown;
-}
-
-interface TransactionTransferRaw {
-  transferType?: unknown;
-  contractAddress?: unknown;
-  contractType?: unknown;
-  from?: unknown;
-  to?: unknown;
-  tokenIds?: unknown;
-  amounts?: unknown;
-  logIndex?: unknown;
-  amountsUSD?: unknown;
-  pricesUSD?: unknown;
-  contractInfo?: unknown;
-  tokenMetadata?: unknown;
+  results?: Record<string, unknown>[];
 }
 
 interface TokenBalancesFilter {
@@ -476,8 +355,8 @@ interface GetTokenBalancesDetailsRequest {
 
 interface GetTokenBalancesDetailsResponse {
   page?: unknown;
-  nativeBalances?: GatewayNativeTokenBalances[];
-  balances?: GatewayTokenBalance[];
+  nativeBalances?: GatewayChainGroup[];
+  balances?: GatewayChainGroup[];
 }
 
 interface GetSolanaTokenBalancesDetailsRequest {
@@ -491,30 +370,6 @@ interface GetSolanaTokenBalancesDetailsRequest {
   omitMetadata: boolean;
 }
 
-interface GetSolanaTokenBalancesDetailsResponse {
-  balances?: unknown;
-  errors?: unknown;
-}
-
-interface SolanaBalanceRaw {
-  network?: unknown;
-  accountAddress?: unknown;
-  assetType?: unknown;
-  tokenProgram?: unknown;
-  mintAddress?: unknown;
-  name?: unknown;
-  symbol?: unknown;
-  decimals?: unknown;
-  balance?: unknown;
-  formattedBalance?: unknown;
-  imageUrl?: unknown;
-  metadataUri?: unknown;
-  verificationStatus?: unknown;
-  verificationSource?: unknown;
-  priceUSD?: unknown;
-  balanceUSD?: unknown;
-}
-
 interface GetTronTokenBalancesDetailsRequest {
   networks: TronNetwork[];
   filter: {
@@ -526,34 +381,10 @@ interface GetTronTokenBalancesDetailsRequest {
   omitMetadata: boolean;
 }
 
-interface GetTronTokenBalancesDetailsResponse {
+// Response of the Solana and Tron indexer gateways.
+interface GetNetworkBalancesResponse {
   balances?: unknown;
   errors?: unknown;
-}
-
-interface TronBalanceRaw {
-  network?: unknown;
-  accountAddress?: unknown;
-  assetType?: unknown;
-  tokenStandard?: unknown;
-  contractAddress?: unknown;
-  name?: unknown;
-  symbol?: unknown;
-  decimals?: unknown;
-  balance?: unknown;
-  formattedBalance?: unknown;
-  imageUrl?: unknown;
-  metadataUri?: unknown;
-  verificationStatus?: unknown;
-  verificationSource?: unknown;
-  priceUSD?: unknown;
-  balanceUSD?: unknown;
-}
-
-// Raw `errors[]` entry shared by the Solana and Tron indexer gateways.
-interface GatewayNetworkErrorRaw {
-  network?: unknown;
-  reason?: unknown;
 }
 
 interface TransactionHistoryFilter {
@@ -578,7 +409,7 @@ interface GetTransactionHistoryRequest {
 
 interface GetTransactionHistoryResponse {
   page?: unknown;
-  transactions?: GatewayTransaction[];
+  transactions?: GatewayChainGroup[];
 }
 
 interface IndexerClientEnvironment {
@@ -675,7 +506,7 @@ export class IndexerClientImpl implements IndexerClient {
       omitMetadata: params.includeMetadata === false
     };
 
-    const response = await this.postJson<GetSolanaTokenBalancesDetailsResponse>(
+    const response = await this.postJson<GetNetworkBalancesResponse>(
       IndexerOperation.getSolanaBalances,
       {
         baseUrl: this.environment.solanaIndexerGatewayUrl,
@@ -688,7 +519,9 @@ export class IndexerClientImpl implements IndexerClient {
     return this.decodeResponse(IndexerOperation.getSolanaBalances, response.statusCode, () => ({
       status: response.statusCode,
       balances: requiredArray(response.payload.balances, 'balances').map(mapSolanaBalance),
-      errors: requiredArray(response.payload.errors, 'errors').map(mapSolanaNetworkError)
+      errors: requiredArray(response.payload.errors, 'errors').map((value) =>
+        mapNetworkError(value, mapSolanaNetwork)
+      )
     }));
   }
 
@@ -704,7 +537,7 @@ export class IndexerClientImpl implements IndexerClient {
       omitMetadata: params.includeMetadata === false
     };
 
-    const response = await this.postJson<GetTronTokenBalancesDetailsResponse>(
+    const response = await this.postJson<GetNetworkBalancesResponse>(
       IndexerOperation.getTronBalances,
       {
         baseUrl: this.environment.tronIndexerGatewayUrl,
@@ -717,7 +550,9 @@ export class IndexerClientImpl implements IndexerClient {
     return this.decodeResponse(IndexerOperation.getTronBalances, response.statusCode, () => ({
       status: response.statusCode,
       balances: requiredArray(response.payload.balances, 'balances').map(mapTronBalance),
-      errors: requiredArray(response.payload.errors, 'errors').map(mapTronNetworkError)
+      errors: requiredArray(response.payload.errors, 'errors').map((value) =>
+        mapNetworkError(value, mapTronNetwork)
+      )
     }));
   }
 
@@ -797,18 +632,7 @@ export class IndexerClientImpl implements IndexerClient {
     try {
       payload = JSON.parse(response.body) as T;
     } catch (error) {
-      const message = `Invalid JSON response from ${operation}`;
-      throw new OMSWalletResponseError({
-        operation,
-        status: response.statusCode,
-        upstreamError: {
-          service: 'indexer',
-          status: response.statusCode,
-          message
-        },
-        cause: error,
-        message
-      });
+      throw invalidJsonError(operation, response.statusCode, error);
     }
 
     return { statusCode: response.statusCode, payload };
@@ -842,18 +666,7 @@ export class IndexerClientImpl implements IndexerClient {
     try {
       return decode();
     } catch (error) {
-      const message = `Invalid JSON response from ${operation}`;
-      throw new OMSWalletResponseError({
-        operation,
-        status,
-        upstreamError: {
-          service: 'indexer',
-          status,
-          message
-        },
-        cause: error,
-        message
-      });
+      throw invalidJsonError(operation, status, error);
     }
   }
 
@@ -870,6 +683,21 @@ export class IndexerClientImpl implements IndexerClient {
 
     return headers;
   }
+}
+
+function invalidJsonError(
+  operation: IndexerOperation,
+  status: number,
+  cause: unknown
+): OMSWalletResponseError {
+  const message = `Invalid JSON response from ${operation}`;
+  return new OMSWalletResponseError({
+    operation,
+    status,
+    upstreamError: { service: 'indexer', status, message },
+    cause,
+    message
+  });
 }
 
 function flattenGatewayResults<T>(groups: Array<{ results?: T[] }> | undefined): T[] {
@@ -894,14 +722,16 @@ function nonEmpty<T>(values: T[] | undefined): T[] | undefined {
   return values && values.length > 0 ? values : undefined;
 }
 
-function mapSolanaBalance(value: unknown): SolanaBalance {
-  const raw = asObject(value, 'balances[]') as SolanaBalanceRaw;
-  const assetType = requiredStringUnion(raw.assetType, 'balances[].assetType', [
-    'native',
-    'fungible-token'
-  ] as const);
-  const base: SolanaBalanceBase = {
-    network: mapSolanaNetwork(raw.network, 'balances[].network'),
+const assetTypes = ['native', 'fungible-token'] as const;
+
+/** The fields Solana and Tron balances share. */
+function mapBalanceBase<Network, Source>(
+  raw: Record<string, unknown>,
+  mapNetwork: (value: unknown, path: string) => Network,
+  mapVerificationSource: (value: unknown, path: string) => Source
+) {
+  return {
+    network: mapNetwork(raw.network, 'balances[].network'),
     accountAddress: requiredString(raw.accountAddress, 'balances[].accountAddress'),
     name: requiredString(raw.name, 'balances[].name'),
     symbol: requiredString(raw.symbol, 'balances[].symbol'),
@@ -915,14 +745,21 @@ function mapSolanaBalance(value: unknown): SolanaBalance {
       'balances[].verificationStatus',
       ['verified', 'unverified', 'unknown'] as const
     ),
-    verificationSource: requiredStringUnion(
+    verificationSource: mapVerificationSource(
       raw.verificationSource,
-      'balances[].verificationSource',
-      ['jupiter', 'solflare-utl', 'none'] as const
+      'balances[].verificationSource'
     ),
     priceUSD: optionalString(raw.priceUSD, 'balances[].priceUSD'),
     balanceUSD: optionalString(raw.balanceUSD, 'balances[].balanceUSD')
   };
+}
+
+function mapSolanaBalance(value: unknown): SolanaBalance {
+  const raw = asObject(value, 'balances[]');
+  const assetType = requiredStringUnion(raw.assetType, 'balances[].assetType', assetTypes);
+  const base: SolanaBalanceBase = mapBalanceBase(raw, mapSolanaNetwork, (source, path) =>
+    requiredStringUnion(source, path, ['jupiter', 'solflare-utl', 'none'] as const)
+  );
 
   if (assetType === 'native') {
     if (raw.tokenProgram != null || raw.mintAddress != null) {
@@ -942,43 +779,14 @@ function mapSolanaBalance(value: unknown): SolanaBalance {
   };
 }
 
-function mapSolanaNetworkError(value: unknown): SolanaNetworkError {
-  const raw = asObject(value, 'errors[]') as GatewayNetworkErrorRaw;
-  return {
-    network: mapSolanaNetwork(raw.network, 'errors[].network'),
-    reason: requiredString(raw.reason, 'errors[].reason')
-  };
-}
-
 function mapSolanaNetwork(value: unknown, path: string): SolanaNetwork {
   return requiredStringUnion(value, path, [SolanaNetworks.mainnet, SolanaNetworks.devnet] as const);
 }
 
 function mapTronBalance(value: unknown): TronBalance {
-  const raw = asObject(value, 'balances[]') as TronBalanceRaw;
-  const assetType = requiredStringUnion(raw.assetType, 'balances[].assetType', [
-    'native',
-    'fungible-token'
-  ] as const);
-  const base: TronBalanceBase = {
-    network: mapTronNetwork(raw.network, 'balances[].network'),
-    accountAddress: requiredString(raw.accountAddress, 'balances[].accountAddress'),
-    name: requiredString(raw.name, 'balances[].name'),
-    symbol: requiredString(raw.symbol, 'balances[].symbol'),
-    decimals: requiredNumber(raw.decimals, 'balances[].decimals'),
-    balance: requiredString(raw.balance, 'balances[].balance'),
-    formattedBalance: requiredString(raw.formattedBalance, 'balances[].formattedBalance'),
-    imageUrl: optionalNonEmptyString(raw.imageUrl, 'balances[].imageUrl'),
-    metadataUri: optionalNonEmptyString(raw.metadataUri, 'balances[].metadataUri'),
-    verificationStatus: requiredStringUnion(
-      raw.verificationStatus,
-      'balances[].verificationStatus',
-      ['verified', 'unverified', 'unknown'] as const
-    ),
-    verificationSource: requiredString(raw.verificationSource, 'balances[].verificationSource'),
-    priceUSD: optionalString(raw.priceUSD, 'balances[].priceUSD'),
-    balanceUSD: optionalString(raw.balanceUSD, 'balances[].balanceUSD')
-  };
+  const raw = asObject(value, 'balances[]');
+  const assetType = requiredStringUnion(raw.assetType, 'balances[].assetType', assetTypes);
+  const base: TronBalanceBase = mapBalanceBase(raw, mapTronNetwork, requiredString);
 
   if (assetType === 'native') {
     if (raw.tokenStandard != null || raw.contractAddress != null) {
@@ -997,19 +805,22 @@ function mapTronBalance(value: unknown): TronBalance {
   };
 }
 
-function mapTronNetworkError(value: unknown): TronNetworkError {
-  const raw = asObject(value, 'errors[]') as GatewayNetworkErrorRaw;
-  return {
-    network: mapTronNetwork(raw.network, 'errors[].network'),
-    reason: requiredString(raw.reason, 'errors[].reason')
-  };
-}
-
 function mapTronNetwork(value: unknown, path: string): TronNetwork {
   return requiredStringUnion(value, path, [TronNetworks.mainnet, TronNetworks.nile] as const);
 }
 
-function mapNativeTokenBalance(raw: NativeTokenBalanceRaw): NativeTokenBalance {
+function mapNetworkError<Network>(
+  value: unknown,
+  mapNetwork: (value: unknown, path: string) => Network
+): { network: Network; reason: string } {
+  const raw = asObject(value, 'errors[]');
+  return {
+    network: mapNetwork(raw.network, 'errors[].network'),
+    reason: requiredString(raw.reason, 'errors[].reason')
+  };
+}
+
+function mapNativeTokenBalance(raw: Record<string, unknown>): NativeTokenBalance {
   return {
     contractType: 'NATIVE',
     accountAddress: requiredString(raw.accountAddress, 'nativeBalances[].accountAddress'),
@@ -1024,7 +835,7 @@ function mapNativeTokenBalance(raw: NativeTokenBalanceRaw): NativeTokenBalance {
 }
 
 /** Re-maps the wire key `tokenID` onto the camelCase `tokenId` field. */
-function mapContractTokenBalance(raw: TokenBalanceRaw): ContractTokenBalance {
+function mapContractTokenBalance(raw: Record<string, unknown>): ContractTokenBalance {
   return {
     contractType: requiredString(raw.contractType, 'balances[].contractType'),
     contractAddress: requiredString(raw.contractAddress, 'balances[].contractAddress'),
@@ -1044,7 +855,7 @@ function mapContractTokenBalance(raw: TokenBalanceRaw): ContractTokenBalance {
   };
 }
 
-function mapTransaction(raw: TransactionRaw): Transaction {
+function mapTransaction(raw: Record<string, unknown>): Transaction {
   return {
     txnHash: requiredString(raw.txnHash, 'transactions[].txnHash'),
     blockNumber: requiredNumber(raw.blockNumber, 'transactions[].blockNumber'),
@@ -1057,7 +868,7 @@ function mapTransaction(raw: TransactionRaw): Transaction {
 }
 
 function mapTransactionTransfer(value: unknown): TransactionTransfer {
-  const raw = asObject(value, 'transactions[].transfers[]') as TransactionTransferRaw;
+  const raw = asObject(value, 'transactions[].transfers[]');
   return {
     transferType: requiredString(raw.transferType, 'transactions[].transfers[].transferType'),
     contractAddress: requiredString(
@@ -1110,7 +921,7 @@ function mapTokenBalancesPage(value: unknown): TokenBalancesPage | undefined {
 }
 
 function mapTokenContractInfo(value: unknown): TokenContractInfo {
-  const raw = asObject(value, 'contractInfo') as TokenContractInfoRaw;
+  const raw = asObject(value, 'contractInfo');
   return {
     chainId: requiredNumber(raw.chainId, 'contractInfo.chainId'),
     address: requiredString(raw.address, 'contractInfo.address'),
@@ -1122,7 +933,7 @@ function mapTokenContractInfo(value: unknown): TokenContractInfo {
     logoURI: optionalString(raw.logoURI, 'contractInfo.logoURI'),
     deployed: requiredBoolean(raw.deployed, 'contractInfo.deployed'),
     bytecodeHash: requiredString(raw.bytecodeHash, 'contractInfo.bytecodeHash'),
-    extensions: requiredObject(raw.extensions, 'contractInfo.extensions'),
+    extensions: asObject(raw.extensions, 'contractInfo.extensions'),
     updatedAt: requiredString(raw.updatedAt, 'contractInfo.updatedAt'),
     queuedAt: optionalString(raw.queuedAt, 'contractInfo.queuedAt'),
     status: requiredString(raw.status, 'contractInfo.status')
@@ -1130,7 +941,7 @@ function mapTokenContractInfo(value: unknown): TokenContractInfo {
 }
 
 function mapTokenMetadata(value: unknown): TokenMetadata {
-  const raw = asObject(value, 'tokenMetadata') as TokenMetadataRaw;
+  const raw = asObject(value, 'tokenMetadata');
   const assets = optionalArrayOrUndefined(raw.assets, 'tokenMetadata.assets');
   return {
     chainId: optionalNumber(raw.chainId, 'tokenMetadata.chainId'),
@@ -1158,7 +969,7 @@ function mapTokenMetadata(value: unknown): TokenMetadata {
 }
 
 function mapTokenMetadataAsset(value: unknown): TokenMetadataAsset {
-  const raw = asObject(value, 'tokenMetadata.assets[]') as TokenMetadataAssetRaw;
+  const raw = asObject(value, 'tokenMetadata.assets[]');
   return {
     id: optionalNumber(raw.id, 'tokenMetadata.assets[].id'),
     collectionId: optionalNumber(raw.collectionId, 'tokenMetadata.assets[].collectionId'),
@@ -1179,10 +990,6 @@ function asObject(value: unknown, path: string): Record<string, unknown> {
     throw new TypeError(`${path} must be an object`);
   }
   return value as Record<string, unknown>;
-}
-
-function requiredObject(value: unknown, path: string): Record<string, unknown> {
-  return asObject(value, path);
 }
 
 function optionalObject(value: unknown, path: string): Record<string, unknown> | undefined {
@@ -1247,13 +1054,7 @@ function requiredArray(value: unknown, path: string): unknown[] {
 }
 
 function optionalArrayOrUndefined(value: unknown, path: string): unknown[] | undefined {
-  if (value == null) {
-    return undefined;
-  }
-  if (!Array.isArray(value)) {
-    throw new TypeError(`${path} must be an array`);
-  }
-  return value;
+  return value == null ? undefined : requiredArray(value, path);
 }
 
 function requiredStringArray(value: unknown, path: string): string[] {
@@ -1268,10 +1069,7 @@ function optionalStringArray(value: unknown, path: string): string[] | undefined
 }
 
 function requiredObjectArray(value: unknown, path: string): Record<string, unknown>[] {
-  if (!Array.isArray(value)) {
-    throw new TypeError(`${path} must be an array`);
-  }
-  return value.map((item, index) => asObject(item, `${path}[${index}]`));
+  return requiredArray(value, path).map((item, index) => asObject(item, `${path}[${index}]`));
 }
 
 function responseErrorMessage(

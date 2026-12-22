@@ -36,8 +36,8 @@ import type {
   FeeOption as GeneratedFeeOption
 } from '../generated/waas.gen.js';
 import type { Network, SolanaNetwork, TronNetwork } from '../networks.js';
-import type { ResolvedOidcProviderConfig } from '../oidc.js';
-import type { OMSWalletEnvironment } from '../omsEnvironment.js';
+import type { OidcProviderConfig, ResolvedOidcProviderConfig } from '../oidc.js';
+import type { OMSWalletEnvironment } from '../publishableKey.js';
 import type { StorageManager } from '../storageManager.js';
 import type {
   AccessGrant,
@@ -153,14 +153,17 @@ import {
   IdentityType,
   AuthMode as GeneratedAuthMode,
   AuthPurpose as GeneratedAuthPurpose,
-  NetworkFamily as GeneratedNetworkFamily,
   CredentialType,
   KeyFormat as GeneratedKeyFormat,
   TransportPurpose as GeneratedTransportPurpose
 } from '../generated/waas.gen.js';
 import { isCredentialGoneCode, isWalletNotFoundCode } from '../internal/protocol/waasErrors.js';
 import { TronNetworks } from '../networks.js';
-import { isOmsRelayOidcProvider, resolveOidcProviderConfig } from '../oidc.js';
+import {
+  isOmsRelayOidcProvider,
+  OmsRelayOidcProviders,
+  resolveOidcProviderConfig
+} from '../oidc.js';
 import { WalletOperation } from '../operations.js';
 import { RESERVED_MESSAGE_PREFIX, isReservedMessage } from '../reservedMessages.js';
 import {
@@ -203,7 +206,7 @@ import {
   parseOidcCallbackUrl,
   redirectUriFromCurrentUrl
 } from '../utils/oidcRedirect.js';
-import { RequestUtils } from '../utils/requestUtils.js';
+import { hashEmailAuthAnswer } from '../utils/requestUtils.js';
 import {
   requireEvmWalletAddress,
   requireNetworkId,
@@ -1239,20 +1242,13 @@ export class WalletClientImpl implements WalletClient {
     const providerValue = params.provider;
     const provider = resolveOidcProviderConfig(providerValue);
     const isOmsRelayProvider = isOmsRelayOidcProvider(providerValue);
-    if (isOmsRelayProvider && params.authorizeParams !== undefined) {
-      throw new Error('OMS relay OIDC authorization parameters are fixed by the SDK');
-    }
     const providerRedirectUri = isOmsRelayProvider
       ? this.derivedOmsRelayRedirectUri(providerValue.provider)
       : providerValue.providerRedirectUri;
     if (!providerRedirectUri) {
       throw new Error('OIDC provider requires providerRedirectUri');
     }
-    if (!isOmsRelayProvider && params.omsRelayReturnUri !== undefined) {
-      throw new Error(
-        'omsRelayReturnUri is only supported for SDK built-in Google and Apple OIDC providers'
-      );
-    }
+    requireParamsForOidcProvider(params);
     const omsRelayReturnUri =
       params.omsRelayReturnUri ??
       (isOmsRelayProvider
@@ -1610,7 +1606,7 @@ export class WalletClientImpl implements WalletClient {
         });
       }
       await this.requireActiveSession(WalletOperation.completeEmailLink);
-      const answer = await RequestUtils.hashEmailAuthAnswer(attempt.challenge, params.code);
+      const answer = await hashEmailAuthAnswer(attempt.challenge, params.code);
       try {
         await this.linkAccount(
           attempt.walletIds,
@@ -1767,40 +1763,25 @@ export class WalletClientImpl implements WalletClient {
    */
   async signInWithOidcRedirect(params: SignInWithOidcRedirectParams): Promise<void> {
     return this.runOperation(WalletOperation.signInWithOidcRedirect, async () => {
-      let result: StartOidcRedirectAuthResult;
-      const isOmsRelayProvider = isOmsRelayOidcProvider(params.provider);
-      if (isOmsRelayProvider && params.authorizeParams !== undefined) {
-        throw new Error('OMS relay OIDC authorization parameters are fixed by the SDK');
-      }
-      if (!isOmsRelayProvider && params.omsRelayReturnUri !== undefined) {
-        throw new Error(
-          'omsRelayReturnUri is only supported for SDK built-in Google and Apple OIDC providers'
-        );
-      }
-      if (isOmsRelayOidcProvider(params.provider)) {
-        const omsRelayReturnUri =
-          params.omsRelayReturnUri ??
-          redirectUriFromCurrentUrl(
-            params.currentUrl ?? this.browserCurrentUrl('signInWithOidcRedirect', 'currentUrl')
-          );
-        result = await this.startOidcRedirectAuth({
-          provider: params.provider,
-          omsRelayReturnUri,
-          walletType: params.walletType,
-          walletSelection: params.walletSelection,
-          sessionLifetimeSeconds: params.sessionLifetimeSeconds,
-          loginHint: params.loginHint
-        });
-      } else {
-        result = await this.startOidcRedirectAuth({
-          provider: params.provider,
-          walletType: params.walletType,
-          walletSelection: params.walletSelection,
-          sessionLifetimeSeconds: params.sessionLifetimeSeconds,
-          authorizeParams: params.authorizeParams,
-          loginHint: params.loginHint
-        });
-      }
+      // Checked here as well so that the error names this operation.
+      requireParamsForOidcProvider(params);
+      const providerParams = isOmsRelayOidcProvider(params.provider)
+        ? {
+            provider: params.provider,
+            omsRelayReturnUri:
+              params.omsRelayReturnUri ??
+              redirectUriFromCurrentUrl(
+                params.currentUrl ?? this.browserCurrentUrl('signInWithOidcRedirect', 'currentUrl')
+              )
+          }
+        : { provider: params.provider, authorizeParams: params.authorizeParams };
+      const result = await this.startOidcRedirectAuth({
+        ...providerParams,
+        walletType: params.walletType,
+        walletSelection: params.walletSelection,
+        sessionLifetimeSeconds: params.sessionLifetimeSeconds,
+        loginHint: params.loginHint
+      });
       const assignUrl = params.assignUrl ?? this.browserAssignUrl();
       assignUrl(result.authorizationUrl);
     });
@@ -2173,61 +2154,32 @@ export class WalletClientImpl implements WalletClient {
   }
 
   async isValidMessageSignature(params: IsValidMessageSignatureParams): Promise<boolean> {
-    return this.runOperation(WalletOperation.isValidMessageSignature, async () => {
-      const request: IsValidMessageSignatureRequest = {
-        network: params.network && requireNetworkId(params.network).toString(),
-        networkFamily: GeneratedNetworkFamily.EVM,
-        walletAddress: await this.signatureVerificationAddress(
-          params.walletAddress,
-          WalletType.Ethereum,
-          'Ethereum',
-          WalletOperation.isValidMessageSignature
-        ),
-        message: params.message,
-        signature: params.signature
-      };
-      const response = await this.publicClient.isValidMessageSignature(request);
-      return response.isValid;
-    });
+    return this.verifyMessage(
+      WalletOperation.isValidMessageSignature,
+      WalletType.Ethereum,
+      'Ethereum',
+      params
+    );
   }
 
   async isValidSolanaMessageSignature(
     params: IsValidSolanaMessageSignatureParams
   ): Promise<boolean> {
-    return this.runOperation(WalletOperation.isValidSolanaMessageSignature, async () => {
-      const request: IsValidMessageSignatureRequest = {
-        networkFamily: GeneratedNetworkFamily.Solana,
-        walletAddress: await this.signatureVerificationAddress(
-          params.walletAddress,
-          WalletType.Solana,
-          'Solana',
-          WalletOperation.isValidSolanaMessageSignature
-        ),
-        message: params.message,
-        signature: params.signature
-      };
-      const response = await this.publicClient.isValidMessageSignature(request);
-      return response.isValid;
-    });
+    return this.verifyMessage(
+      WalletOperation.isValidSolanaMessageSignature,
+      WalletType.Solana,
+      'Solana',
+      params
+    );
   }
 
   async isValidTypedDataSignature(params: IsValidTypedDataSignatureParams): Promise<boolean> {
-    return this.runOperation(WalletOperation.isValidTypedDataSignature, async () => {
-      const request: IsValidTypedDataSignatureRequest = {
-        network: params.network && requireNetworkId(params.network).toString(),
-        networkFamily: GeneratedNetworkFamily.EVM,
-        walletAddress: await this.signatureVerificationAddress(
-          params.walletAddress,
-          WalletType.Ethereum,
-          'Ethereum',
-          WalletOperation.isValidTypedDataSignature
-        ),
-        typedData: typedDataJson(params.typedData),
-        signature: params.signature
-      };
-      const response = await this.publicClient.isValidTypedDataSignature(request);
-      return response.isValid;
-    });
+    return this.verifyTypedData(
+      WalletOperation.isValidTypedDataSignature,
+      WalletType.Ethereum,
+      'Ethereum',
+      params
+    );
   }
 
   async signTronMessage(params: SignTronMessageParams): Promise<string> {
@@ -2265,41 +2217,23 @@ export class WalletClientImpl implements WalletClient {
   }
 
   async isValidTronMessageSignature(params: IsValidTronMessageSignatureParams): Promise<boolean> {
-    return this.runOperation(WalletOperation.isValidTronMessageSignature, async () => {
-      const request: IsValidMessageSignatureRequest = {
-        networkFamily: GeneratedNetworkFamily.Tron,
-        walletAddress: await this.signatureVerificationAddress(
-          params.walletAddress,
-          WalletType.Tron,
-          'Tron',
-          WalletOperation.isValidTronMessageSignature
-        ),
-        message: params.message,
-        signature: params.signature
-      };
-      const response = await this.publicClient.isValidMessageSignature(request);
-      return response.isValid;
-    });
+    return this.verifyMessage(
+      WalletOperation.isValidTronMessageSignature,
+      WalletType.Tron,
+      'Tron',
+      params
+    );
   }
 
   async isValidTronTypedDataSignature(
     params: IsValidTronTypedDataSignatureParams
   ): Promise<boolean> {
-    return this.runOperation(WalletOperation.isValidTronTypedDataSignature, async () => {
-      const request: IsValidTypedDataSignatureRequest = {
-        networkFamily: GeneratedNetworkFamily.Tron,
-        walletAddress: await this.signatureVerificationAddress(
-          params.walletAddress,
-          WalletType.Tron,
-          'Tron',
-          WalletOperation.isValidTronTypedDataSignature
-        ),
-        typedData: typedDataJson(params.typedData),
-        signature: params.signature
-      };
-      const response = await this.publicClient.isValidTypedDataSignature(request);
-      return response.isValid;
-    });
+    return this.verifyTypedData(
+      WalletOperation.isValidTronTypedDataSignature,
+      WalletType.Tron,
+      'Tron',
+      params
+    );
   }
 
   async sendTransaction(params: SendNativeTransactionParams): Promise<SendTransactionResponse>;
@@ -3198,7 +3132,7 @@ export class WalletClientImpl implements WalletClient {
     params: EmailAuthCompletionParams
   ): Promise<CompleteEmailAuthResult | PendingWalletSelection> {
     this.requireActiveEmailAuthAttempt(attempt, WalletOperation.completeEmailAuth);
-    const answer = await RequestUtils.hashEmailAuthAnswer(attempt.challenge, params.code);
+    const answer = await hashEmailAuthAnswer(attempt.challenge, params.code);
     this.requireActiveEmailAuthAttempt(attempt, WalletOperation.completeEmailAuth);
 
     const request: CompleteAuthRequest = {
@@ -3284,12 +3218,11 @@ export class WalletClientImpl implements WalletClient {
     };
   }
 
-  private async listAllWallets(): Promise<Array<WalletAccount>> {
+  private async listAllWallets(startCursor?: string): Promise<Array<WalletAccount>> {
     const wallets: Array<WalletAccount> = [];
-    let cursor: string | undefined;
+    let cursor = startCursor;
     do {
-      const page = cursor ? { cursor } : undefined;
-      const request: ListWalletsRequest = page ? { page } : {};
+      const request: ListWalletsRequest = cursor ? { page: { cursor } } : {};
       const response = await this.client.listWallets(request);
       wallets.push(...response.wallets.map(fromGeneratedWallet));
       cursor = response.page?.cursor || undefined;
@@ -3301,13 +3234,8 @@ export class WalletClientImpl implements WalletClient {
     response: CompleteAuthResponse
   ): Promise<Array<WalletAccount>> {
     const wallets = response.wallets.map(fromGeneratedWallet);
-    let cursor = response.page?.cursor || undefined;
-    while (cursor) {
-      const nextPage = await this.client.listWallets({ page: { cursor } });
-      wallets.push(...nextPage.wallets.map(fromGeneratedWallet));
-      cursor = nextPage.page?.cursor || undefined;
-    }
-    return wallets;
+    const cursor = response.page?.cursor || undefined;
+    return cursor ? wallets.concat(await this.listAllWallets(cursor)) : wallets;
   }
 
   private toGeneratedCredentialType(type: ListAccessParams['type']): CredentialType | undefined {
@@ -3788,8 +3716,8 @@ export class WalletClientImpl implements WalletClient {
       type: 'oidc',
       flow: 'id-token',
       issuer,
-      provider: params.provider ?? builtInOidcProviderForIssuer(issuer),
-      providerLabel: params.providerLabel ?? builtInOidcProviderLabelForIssuer(issuer),
+      provider: params.provider ?? builtInOidcConfigForIssuer(issuer)?.provider,
+      providerLabel: params.providerLabel ?? builtInOidcConfigForIssuer(issuer)?.providerLabel,
       email: response.email
     };
   }
@@ -3812,8 +3740,8 @@ export class WalletClientImpl implements WalletClient {
       type: 'oidc',
       flow: 'redirect',
       issuer,
-      provider: pending.provider ?? builtInOidcProviderForIssuer(issuer),
-      providerLabel: pending.providerLabel ?? builtInOidcProviderLabelForIssuer(issuer),
+      provider: pending.provider ?? builtInOidcConfigForIssuer(issuer)?.provider,
+      providerLabel: pending.providerLabel ?? builtInOidcConfigForIssuer(issuer)?.providerLabel,
       email: response.email
     };
   }
@@ -3829,13 +3757,13 @@ export class WalletClientImpl implements WalletClient {
   private sessionProviderFromOidcProvider(
     provider: ResolvedOidcProviderConfig
   ): string | undefined {
-    return provider.provider ?? builtInOidcProviderForIssuer(provider.issuer);
+    return provider.provider ?? builtInOidcConfigForIssuer(provider.issuer)?.provider;
   }
 
   private sessionProviderLabelFromOidcProvider(
     provider: ResolvedOidcProviderConfig
   ): string | undefined {
-    return provider.providerLabel ?? builtInOidcProviderLabelForIssuer(provider.issuer);
+    return provider.providerLabel ?? builtInOidcConfigForIssuer(provider.issuer)?.providerLabel;
   }
 
   private derivedOmsRelayRedirectUri(relayProvider: 'google' | 'apple'): string {
@@ -4546,6 +4474,62 @@ export class WalletClientImpl implements WalletClient {
     return this.activeWalletAccount;
   }
 
+  private verifyMessage(
+    operation: WalletOperation,
+    walletType: WalletType,
+    label: string,
+    params: { network?: Network; walletAddress?: string; message: string; signature: string }
+  ): Promise<boolean> {
+    return this.runOperation(operation, async () => {
+      const request: IsValidMessageSignatureRequest = {
+        ...(await this.signatureVerificationSubject(operation, walletType, label, params)),
+        message: params.message,
+        signature: params.signature
+      };
+      const response = await this.publicClient.isValidMessageSignature(request);
+      return response.isValid;
+    });
+  }
+
+  private verifyTypedData(
+    operation: WalletOperation,
+    walletType: WalletType,
+    label: string,
+    params: { network?: Network; walletAddress?: string; typedData: unknown; signature: string }
+  ): Promise<boolean> {
+    return this.runOperation(operation, async () => {
+      const request: IsValidTypedDataSignatureRequest = {
+        ...(await this.signatureVerificationSubject(operation, walletType, label, params)),
+        typedData: typedDataJson(params.typedData),
+        signature: params.signature
+      };
+      const response = await this.publicClient.isValidTypedDataSignature(request);
+      return response.isValid;
+    });
+  }
+
+  /** Whose signature a verification request asks about. Only Ethereum takes a network. */
+  private async signatureVerificationSubject(
+    operation: WalletOperation,
+    walletType: WalletType,
+    label: string,
+    params: { network?: Network; walletAddress?: string }
+  ) {
+    return {
+      network:
+        walletType === WalletType.Ethereum
+          ? params.network && requireNetworkId(params.network).toString()
+          : undefined,
+      networkFamily: toGeneratedNetworkFamily(walletType),
+      walletAddress: await this.signatureVerificationAddress(
+        params.walletAddress,
+        walletType,
+        label,
+        operation
+      )
+    };
+  }
+
   /**
    * Returns the address a signature is verified against: `walletAddress` when given (no session is
    * needed for the public verification request), otherwise the active wallet's address. A given
@@ -4990,7 +4974,9 @@ export class WalletClientImpl implements WalletClient {
     provider: ResolvedOidcProviderConfig,
     loginHint: string | undefined
   ): string | undefined {
-    return provider.issuer === GOOGLE_ISSUER ? loginHint : undefined;
+    return builtInOidcConfigForIssuer(provider.issuer)?.provider === 'google'
+      ? loginHint
+      : undefined;
   }
 
   private sessionLifetimeSeconds(value: number | undefined, operation: WalletOperation): number {
@@ -5067,6 +5053,23 @@ export class WalletClientImpl implements WalletClient {
   }
 }
 
+/** Refuses parameters that do not apply to the chosen kind of OIDC provider. */
+function requireParamsForOidcProvider(params: {
+  provider: OidcProviderConfig;
+  authorizeParams?: Record<string, string>;
+  omsRelayReturnUri?: string;
+}): void {
+  const isOmsRelayProvider = isOmsRelayOidcProvider(params.provider);
+  if (isOmsRelayProvider && params.authorizeParams !== undefined) {
+    throw new Error('OMS relay OIDC authorization parameters are fixed by the SDK');
+  }
+  if (!isOmsRelayProvider && params.omsRelayReturnUri !== undefined) {
+    throw new Error(
+      'omsRelayReturnUri is only supported for SDK built-in Google and Apple OIDC providers'
+    );
+  }
+}
+
 function defaultRedirectAuthStorage(): StorageManager | undefined {
   return SessionStorageManager.isAvailable() ? new SessionStorageManager() : undefined;
 }
@@ -5134,8 +5137,6 @@ function normalizeCredentialId(value: string): string {
   return value.trim().toLowerCase();
 }
 
-/** The WaaS error code of a failed response, or undefined when its body has none. */
-/** Whether a raw WaaS error says the caller's identity owns no such wallet: 7300 or 7301. */
 /** Waits before each resend of the `UseWallet` that ends a guest upgrade. */
 const UPGRADE_BIND_BACKOFF_MS = [500, 1500];
 
@@ -5164,11 +5165,13 @@ function guestWalletUnreachable(cause: unknown, operation: WalletOperation): OMS
   });
 }
 
+/** Whether a raw WaaS error says the caller's identity owns no such wallet: 7300 or 7301. */
 function isWalletNotFoundError(error: unknown): boolean {
   const code = (error as { code?: unknown } | undefined)?.code;
   return !isOMSWalletError(error) && typeof code === 'number' && isWalletNotFoundCode(code);
 }
 
+/** The WaaS error code of a failed response, or undefined when its body has none. */
 async function waasErrorCode(response: Response): Promise<number | undefined> {
   try {
     const body = (await response.clone().json()) as { code?: unknown } | null;
@@ -5354,26 +5357,11 @@ function isSessionAuthFlow(value: unknown): value is OMSWalletOidcSessionAuthFlo
   return value === 'redirect' || value === 'id-token';
 }
 
-function builtInOidcProviderForIssuer(issuer: string): string | undefined {
-  switch (issuer) {
-    case GOOGLE_ISSUER:
-      return 'google';
-    case APPLE_ISSUER:
-      return 'apple';
-    default:
-      return undefined;
-  }
-}
-
-function builtInOidcProviderLabelForIssuer(issuer: string): string | undefined {
-  switch (issuer) {
-    case GOOGLE_ISSUER:
-      return 'Google';
-    case APPLE_ISSUER:
-      return 'Apple';
-    default:
-      return undefined;
-  }
+/** The SDK's own Google or Apple configuration, when `issuer` is theirs. */
+function builtInOidcConfigForIssuer(issuer: string): ResolvedOidcProviderConfig | undefined {
+  return Object.values(OmsRelayOidcProviders)
+    .map(resolveOidcProviderConfig)
+    .find((config) => config.issuer === issuer);
 }
 
 function tronMaxBurnRequest(maxBurn: bigint | undefined): string | undefined {
@@ -5410,5 +5398,3 @@ const CREDENTIAL_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** Retry delays for an expiry read that could not reach WaaS (1 minute, doubling to 15 minutes). */
 const CREDENTIAL_REFRESH_RETRY_MIN_MS = 60_000;
 const CREDENTIAL_REFRESH_RETRY_MAX_MS = 15 * 60_000;
-const GOOGLE_ISSUER = 'https://accounts.google.com';
-const APPLE_ISSUER = 'https://appleid.apple.com';

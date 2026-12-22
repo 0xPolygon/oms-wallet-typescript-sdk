@@ -272,16 +272,15 @@ export function toOMSWalletError(
   }
 
   const message = requestMessage(error, upstreamError);
+  // What an error keeps of the upstream failure, unless its branch says otherwise.
+  const failure = { operation, upstreamError, cause: error, message };
 
   if (name === 'AddressAlreadyImported' || generatedCode === 7313) {
     return new OMSWalletRequestError({
+      ...failure,
       code: 'OMS_WALLET_ADDRESS_ALREADY_IMPORTED',
-      operation,
       status: 409,
-      retryable: false,
-      upstreamError,
-      cause: error,
-      message
+      retryable: false
     });
   }
 
@@ -312,12 +311,10 @@ export function toOMSWalletError(
       generatedCode === WaasErrorCode.TooManyAttempts)
   ) {
     return new OMSWalletRequestError({
+      ...failure,
       code: incorrect ? 'OMS_CODE_INCORRECT' : 'OMS_CODE_EXPIRED',
-      operation,
       status,
       retryable: false,
-      upstreamError,
-      cause: error,
       message: incorrect
         ? 'The code is incorrect. Check it and try again.'
         : `This code can no longer be used. Call ${emailStart} to send a new one.`
@@ -326,25 +323,19 @@ export function toOMSWalletError(
 
   if (generatedCode === 7209) {
     return new OMSWalletRequestError({
+      ...failure,
       code: 'OMS_STEP_UP_REQUIRED',
-      operation,
       status,
-      retryable: false,
-      upstreamError,
-      cause: error,
-      message
+      retryable: false
     });
   }
 
   if (generatedCode === 7315 || generatedCode === 7316) {
     return new OMSWalletRequestError({
+      ...failure,
       code: generatedCode === 7315 ? 'OMS_GUARD_REJECTED' : 'OMS_GUARD_UNAVAILABLE',
-      operation,
       status,
-      retryable: generatedCode === 7316,
-      upstreamError,
-      cause: error,
-      message
+      retryable: generatedCode === 7316
     });
   }
 
@@ -352,57 +343,28 @@ export function toOMSWalletError(
     (operation === 'wallet.importWallet' || operation === 'wallet.importEncryptedWallet') &&
     (name === 'InvalidRequest' || generatedCode === 7200)
   ) {
-    return new OMSWalletValidationError({
-      operation,
-      upstreamError,
-      cause: error,
-      message
-    });
+    return new OMSWalletValidationError(failure);
   }
 
   if (name === 'CommitmentConsumed' || generatedCode === 7008) {
     return new OMSWalletRequestError({
+      ...failure,
       code: 'OMS_AUTH_COMMITMENT_CONSUMED',
-      operation,
       status,
-      retryable: false,
-      upstreamError,
-      cause: error,
-      message
+      retryable: false
     });
   }
 
-  if (name === 'WebrpcBadResponse') {
-    if (isHttpStatus(status)) {
-      return new OMSWalletRequestError({
-        code: 'OMS_HTTP_ERROR',
-        operation,
-        status,
-        retryable: status >= 500,
-        upstreamError,
-        cause: error,
-        message
-      });
-    }
-
-    return new OMSWalletResponseError({
-      operation,
-      status,
-      upstreamError,
-      cause: error,
-      message
-    });
+  if (name === 'WebrpcBadResponse' && !isHttpStatus(status)) {
+    return new OMSWalletResponseError({ ...failure, status });
   }
 
   if (isHttpStatus(status) && name?.startsWith('Webrpc') && name !== 'WebrpcRequestFailed') {
     return new OMSWalletRequestError({
+      ...failure,
       code: 'OMS_HTTP_ERROR',
-      operation,
       status,
-      retryable: status >= 500,
-      upstreamError,
-      cause: error,
-      message
+      retryable: status >= 500
     });
   }
 
@@ -415,17 +377,14 @@ export function toOMSWalletError(
   }
 
   return new OMSWalletRequestError({
-    operation,
+    ...failure,
     status,
     // 7206 after the SDK's own resends: a nonce or account conflict that a later attempt can clear.
     retryable:
       name === 'WebrpcRequestFailed' ||
       status === undefined ||
       status >= 500 ||
-      generatedCode === 7206,
-    upstreamError,
-    cause: error,
-    message
+      generatedCode === 7206
   });
 }
 

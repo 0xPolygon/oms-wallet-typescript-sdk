@@ -6,7 +6,6 @@ import type { SignMessageParams, WalletClient } from './wallet.js';
 import { IndexerClientImpl } from './clients/indexerClient.js';
 import { WalletClientImpl } from './clients/walletClient.js';
 import { OMSWalletValidationError } from './errors.js';
-import { environmentFromPublishableKey } from './omsEnvironment.js';
 import { parsePublishableKey } from './publishableKey.js';
 import { LocalStorageManager, createDefaultStorage } from './storageManager.js';
 import { sessionStorageKeys } from './utils/constants.js';
@@ -117,9 +116,8 @@ export class OMSWallet {
         message: `attestationPolicy "${attestationPolicy}" needs trusted third parties this SDK version does not ship for this environment.`
       });
     }
-    const environment = environmentFromPublishableKey(params.publishableKey);
     const registry = sharedClientRegistry();
-    const scope = sessionStorageKeys(parsedKey.projectId, environment.walletApiUrl).scope;
+    const scope = sessionStorageKeys(parsedKey.projectId, parsedKey.walletApiUrl).scope;
     const storageIdentity =
       params.storage ?? (LocalStorageManager.isAvailable() ? registry.defaults : undefined);
     // The default signer keeps its key in IndexedDB; without it, each one holds its own key.
@@ -155,7 +153,7 @@ export class OMSWallet {
     const wallet = new WalletClientImpl({
       publishableKey: params.publishableKey,
       projectId: parsedKey.projectId,
-      environment,
+      environment: parsedKey,
       storage: params.storage ?? createDefaultStorage(),
       redirectAuthStorage: params.redirectAuthStorage,
       credentialSigner: params.credentialSigner,
@@ -168,7 +166,7 @@ export class OMSWallet {
     });
     const indexer = new IndexerClientImpl({
       publishableKey: params.publishableKey,
-      environment
+      environment: parsedKey
     });
     if (storageIdentity) {
       let byStorage = registry.byScope.get(scope);

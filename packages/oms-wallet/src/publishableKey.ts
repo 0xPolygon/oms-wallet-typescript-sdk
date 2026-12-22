@@ -3,12 +3,16 @@ import type { EndorsementConfig } from './internal/protocol/endorsement.js';
 import { OMSWalletValidationError } from './errors.js';
 import { routePublishableKey } from './internal/protocol/publishableKey.js';
 
-export interface ParsedPublishableKey {
-  projectId: string;
+/** The service URLs a publishable key selects. */
+export interface OMSWalletEnvironment {
   walletApiUrl: string;
   indexerGatewayUrl: string;
   solanaIndexerGatewayUrl: string;
   tronIndexerGatewayUrl: string;
+}
+
+export interface ParsedPublishableKey extends OMSWalletEnvironment {
+  projectId: string;
   trustedPcr0s: ReadonlyArray<string>;
   endorsement: EndorsementConfig | undefined;
 }
