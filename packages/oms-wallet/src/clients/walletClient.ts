@@ -122,6 +122,8 @@ export class WalletClientImpl implements WalletClient {
     trustedPcr0s: ReadonlyArray<string> | null;
     /** What trusts the enclave's PCR0 on sign-in and wallet import; `pinned` when omitted. */
     endorsement?: ConstructorParameters<typeof WaasApi>[0]['endorsement'];
+    /** Reads fee balances; `OMSWallet` passes the indexer it exposes. */
+    indexer?: IndexerClientImpl;
   }) {
     this.publishableKey = params.publishableKey;
     const storageKeys = sessionStorageKeys(params.projectId, params.environment.walletApiUrl);
@@ -197,10 +199,12 @@ export class WalletClientImpl implements WalletClient {
       params.environment,
       params.projectId
     );
-    this.indexerClient = new IndexerClientImpl({
-      publishableKey: params.publishableKey,
-      environment: params.environment
-    });
+    this.indexerClient =
+      params.indexer ??
+      new IndexerClientImpl({
+        publishableKey: params.publishableKey,
+        environment: params.environment
+      });
     this.signing = new Signing(this.api, this.sessions, this.calls);
     this.transactions = new Transactions(this.api, this.sessions, this.calls, this.indexerClient);
     this.access = new Access(this.api, this.sessions, this.calls, params.projectId);

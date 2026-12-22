@@ -144,13 +144,17 @@ export class OMSWallet {
       }
       // The session belongs to the project and environment, not to a key, so a rotated key keeps it.
       shared.wallet.usePublishableKey(params.publishableKey);
-      shared.indexer.usePublishableKey(params.publishableKey);
       this.wallet = shared.wallet;
       this.indexer = shared.indexer;
       return;
     }
 
+    const indexer = new IndexerClientImpl({
+      publishableKey: params.publishableKey,
+      environment: parsedKey
+    });
     const wallet = new WalletClientImpl({
+      indexer,
       publishableKey: params.publishableKey,
       projectId: parsedKey.projectId,
       environment: parsedKey,
@@ -163,10 +167,6 @@ export class OMSWallet {
         policy: attestationPolicy,
         config: parsedKey.endorsement
       }
-    });
-    const indexer = new IndexerClientImpl({
-      publishableKey: params.publishableKey,
-      environment: parsedKey
     });
     if (storageIdentity) {
       let byStorage = registry.byScope.get(scope);
