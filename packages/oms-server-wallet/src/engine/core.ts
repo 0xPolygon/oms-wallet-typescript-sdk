@@ -683,7 +683,6 @@ export class EngineCore {
         const refusedBeforeCreate =
           error instanceof UpstreamError && PRE_CREATE_REFUSALS.has(error.upstreamCode);
         if (!refusedBeforeCreate && (await this.recheckCreated(state, family))) continue;
-        if (state.credential) state.credential.expiresAt = undefined;
         if (answered) {
           delete state.creating[family];
           await this.save(state);

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { UpstreamError, WalletError } from '@polygonlabs/oms-server-wallet-sdk';
 
 import { createServerWalletInternal } from '../src/wallet.js';
-import { FakeWaas, TEST_API_KEYS, sdkHarness, testOidc } from './helpers.js';
+import { EVM_TRANSFER, FakeWaas, TEST_API_KEYS, sdkHarness, testOidc } from './helpers.js';
 
 const oidc = {
   subject: 'customer-1',
@@ -196,6 +196,35 @@ describe('wallets never get stuck', () => {
     expect(created.creationUncertain).toBe(false);
     expect(lost.attempts).toBe(2);
   });
+
+  it.each([
+    ['a refusal', 7101, 'UPSTREAM_ERROR'],
+    ['no answer', undefined, 'CREATION_UNCERTAIN']
+  ])(
+    'keeps a quoted transaction executable after a create for another family ends in %s',
+    async (_, refusal, code) => {
+      const h = sdkHarness();
+      const lost = loseSolanaCreates(h.remote);
+      lost.drop = refusal === undefined;
+      h.remote.createRefusal = undefined;
+      await h.client.createOrRestore();
+      const quoted = await h.client.evm.prepareTransfer({
+        idempotencyKey: 'quoted-before-create',
+        ...EVM_TRANSFER
+      });
+      h.remote.createRefusal = refusal;
+      await expect(h.client.createOrRestore({ families: ['solana'] })).rejects.toMatchObject({
+        code
+      });
+      expect(
+        await h.client.evm.execute({
+          idempotencyKey: 'quoted-before-create',
+          reviewId: quoted.reviewId!
+        })
+      ).toMatchObject({ status: 'pending' });
+      expect(signIns(h.remote)).toBe(1);
+    }
+  );
 
   it('keeps other families working without signing in again while a create is uncertain', async () => {
     const h = sdkHarness();
