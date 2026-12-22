@@ -28,10 +28,11 @@ const notResentOnPreconditionFailed: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * How long a signed request may take, including its waits at the session request gates and its
- * signing. Neither `fetch` nor a custom signer has a deadline of its own.
+ * How long a signed or indexer request may take, including, for a signed one, its waits at the
+ * session request gates and its signing. Neither `fetch` nor a custom signer has a deadline of its
+ * own.
  */
-const SIGNED_REQUEST_TIMEOUT_MS = 30_000;
+const REQUEST_TIMEOUT_MS = 30_000;
 
 /** Signals of requests that reached `fetch`: a request whose signal is not here was never sent. */
 const sentRequestSignals = new WeakSet<AbortSignal>();
@@ -136,13 +137,14 @@ export function createSignedFetch(
 }
 
 /**
- * Bounds a signed request, from its waits at the request gates to the end of its response body, by
- * `SIGNED_REQUEST_TIMEOUT_MS`. The body is read inside the deadline, because a response can arrive
- * and its body stall, and handed on buffered. The request runs under its own signal, which aborts at the deadline:
- * the signed fetch then sends nothing, and an aborted `fetch` ends a request in flight. A caller's
- * signal aborts it too, and is marked sent when the request was.
+ * Bounds a request, from its waits at the request gates to the end of its response body, by
+ * `REQUEST_TIMEOUT_MS`; `service` names it in the timeout error. The body is read inside the
+ * deadline, because a response can arrive and its body stall, and handed on buffered. The request
+ * runs under its own signal, which aborts at the deadline: the signed fetch then sends nothing, and
+ * an aborted `fetch` ends a request in flight. A caller's signal aborts it too, and is marked sent
+ * when the request was.
  */
-export function createDeadlineFetch(fetch: Fetch, timeoutMs = SIGNED_REQUEST_TIMEOUT_MS): Fetch {
+export function createDeadlineFetch(fetch: Fetch, service = 'WaaS'): Fetch {
   return (input: RequestInfo, init?: RequestInit): Promise<Response> => {
     const controller = new AbortController();
     const callerSignal = init?.signal ?? undefined;
@@ -150,8 +152,9 @@ export function createDeadlineFetch(fetch: Fetch, timeoutMs = SIGNED_REQUEST_TIM
     if (callerSignal?.aborted) abortWithCaller();
     else callerSignal?.addEventListener('abort', abortWithCaller, { once: true });
     const timer = setTimeout(
-      () => controller.abort(new Error(`WaaS request timed out after ${timeoutMs} ms`)),
-      timeoutMs
+      () =>
+        controller.abort(new Error(`${service} request timed out after ${REQUEST_TIMEOUT_MS} ms`)),
+      REQUEST_TIMEOUT_MS
     );
     (timer as { unref?: () => void }).unref?.();
     const aborted = new Promise<never>((_, reject) => {

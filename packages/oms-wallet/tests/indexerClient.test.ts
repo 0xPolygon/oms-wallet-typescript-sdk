@@ -497,3 +497,37 @@ describe('IndexerClient Tron', () => {
     });
   });
 });
+
+describe('IndexerClient deadline', () => {
+  it('fails a request the indexer does not answer within 30 seconds', async () => {
+    vi.useFakeTimers();
+    // Like fetch, it ends only when its signal aborts.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_, reject) =>
+            init?.signal?.addEventListener('abort', () => reject(init.signal!.reason))
+          )
+      )
+    );
+    const indexer = new IndexerClientImpl({
+      publishableKey: 'publishable-key',
+      environment: testEnvironment()
+    });
+    const settled = vi.fn();
+
+    void indexer.getBalances({ walletAddress: evmWallet }).then(settled, settled);
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    expect(settled).toHaveBeenCalledOnce();
+    expect(settled.mock.calls[0]![0]).toMatchObject({
+      code: 'OMS_REQUEST_FAILED',
+      operation: 'indexer.getBalances',
+      retryable: true,
+      message: 'Indexer request timed out after 30000 ms',
+      upstreamError: { service: 'indexer' }
+    });
+    vi.useRealTimers();
+  });
+});
