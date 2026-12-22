@@ -28,7 +28,6 @@ import {
   PUBLIC_EVM_TX_KINDS,
   assertReviewId,
   isInternalEvmOperation,
-  isTransientFailure,
   needsRefresh,
   normalizeEvmCall,
   normalizeEvmTransfer,
@@ -373,7 +372,7 @@ export class EvmEngine {
     unsponsored: string
   ): Promise<StoredEvmOperation> {
     await this.core.writeOperation(op);
-    try {
+    await this.core.attempt(op, async () => {
       op.quote = parseWaas(
         quoteSchema,
         await this.core.activeCall(
@@ -404,19 +403,8 @@ export class EvmEngine {
       });
       op.status = 'quoted';
       await this.core.writeOperation(op);
-      return op;
-    } catch (error) {
-      if (isTransientFailure(error)) {
-        op.status = 'preparing';
-        op.quote = undefined;
-        op.reviewId = undefined;
-      } else {
-        op.status = 'failed';
-        op.error = (error as WalletError).code;
-      }
-      await this.core.writeOperation(op);
-      throw error;
-    }
+    });
+    return op;
   }
 
   /**
@@ -551,7 +539,7 @@ export class EvmEngine {
     op: StoredEvmOperation,
     sign: () => Promise<{ signature: string; valid: boolean }>
   ): Promise<StoredEvmOperation> {
-    try {
+    await this.core.attempt(op, async () => {
       const { signature, valid } = await sign();
       if (!valid)
         throw new WalletError(
@@ -562,15 +550,7 @@ export class EvmEngine {
       op.signature = signature;
       op.verified = true;
       op.status = 'signed';
-    } catch (error) {
-      if (isTransientFailure(error)) op.status = 'preparing';
-      else {
-        op.status = 'failed';
-        op.error = (error as WalletError).code;
-      }
-      await this.core.writeOperation(op);
-      throw error;
-    }
+    });
     await this.core.writeOperation(op);
     return op;
   }

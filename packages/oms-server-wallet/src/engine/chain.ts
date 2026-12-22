@@ -32,7 +32,6 @@ import { parseWaas } from '../validation.js';
 import {
   assertReviewId,
   isSolanaSignature,
-  isTransientFailure,
   isTronTxid,
   needsRefresh,
   normalizeSolanaTransfer,
@@ -551,7 +550,7 @@ export class ChainEngine {
       ...stored
     };
     await this.core.writeOperation(op);
-    try {
+    await this.core.attempt(op, async () => {
       op.quote = parseWaas(
         chainQuoteSchema,
         await this.core.activeCall(state, method, params, [family], {
@@ -579,21 +578,8 @@ export class ChainEngine {
       });
       op.status = 'quoted';
       await this.core.writeOperation(op);
-      return op;
-    } catch (error) {
-      if (isTransientFailure(error)) {
-        op.status = 'preparing';
-        op.quote = undefined;
-        op.reviewId = undefined;
-        op.fee = undefined;
-        op.feeIndex = undefined;
-      } else {
-        op.status = 'failed';
-        op.error = (error as WalletError).code;
-      }
-      await this.core.writeOperation(op);
-      throw error;
-    }
+    });
+    return op;
   }
 
   /** Execute a quoted operation; `reviewId` is checked when given (`send*` omits it). */
@@ -709,19 +695,11 @@ export class ChainEngine {
       ...stored
     };
     await this.core.writeOperation(op);
-    try {
+    await this.core.attempt(op, async () => {
       op.signature = await requestChainSignature(this.core, state, family, request);
       op.verified = true;
       op.status = 'signed';
-    } catch (error) {
-      if (isTransientFailure(error)) op.status = 'preparing';
-      else {
-        op.status = 'failed';
-        op.error = (error as WalletError).code;
-      }
-      await this.core.writeOperation(op);
-      throw error;
-    }
+    });
     await this.core.writeOperation(op);
     return op;
   }
