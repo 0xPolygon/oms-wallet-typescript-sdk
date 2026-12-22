@@ -1,9 +1,11 @@
 import type { Abi, ContractFunctionName } from 'viem';
 
 import type { PreparedHook } from './engine/inputs.js';
+import type { Operations } from './engine/operations.js';
 import type { ResolvedEnvironment } from './environment.js';
 import type { SwapsConfig } from './internal/swapsBridge.js';
 import type { NetworkFamily } from './protocol.js';
+import type { StoredOperationRecord } from './state.js';
 import type { RpcTransport } from './transport.js';
 import type {
   ApprovalMode,
@@ -501,6 +503,28 @@ function buildIndexerFacet(
   });
 }
 
+/** The methods every family's facet has. */
+function familyFacet<Op extends StoredOperationRecord, View extends WalletOperation>(
+  operations: Operations<Op, View>,
+  clock?: () => number
+) {
+  const get = (id: string) => operations.get(id);
+  const status = (txnId: string, skip?: () => boolean) => operations.transactionStatus(txnId, skip);
+  return {
+    execute: (input: ExecuteInput) => operations.execute(input?.idempotencyKey, input?.reviewId),
+    getOperation: get,
+    refreshOperation: (id: string) => operations.refresh(id),
+    waitForOperation: (id: string, options: WaitForOperationOptions) =>
+      waitFor<View>(id, get, (opId, skip) => operations.refresh(opId, skip), options, clock),
+    resolveReconciliation: (input: ResolveReconciliationInput) => operations.resolve(input),
+    listOperations: (options?: ListOperationsOptions) => operations.list(options),
+    getTransactionStatus: (txnId: string) => status(txnId),
+    waitForTransaction: (transaction: TransactionRef, options: WaitForOperationOptions) =>
+      waitForTxn(transaction, status, options, clock),
+    cancel: (input: CancelInput) => operations.cancel(input?.idempotencyKey)
+  };
+}
+
 /** Every facade shape at runtime; the public factories narrow it from their options. */
 type AnyServerWallet = ServerWalletBase<ApprovalMode, boolean> & { readonly swaps?: unknown };
 
@@ -516,6 +540,7 @@ function buildWalletFacade(params: {
   const allowImmediate = approval === 'allow-immediate';
 
   const evmBase: EvmFacetBase = {
+    ...familyFacet(engine.evm.operations, clock),
     prepareTransfer: (input: EvmTransferInput) => engine.evm.prepareEvmTransfer(input),
     prepareCall: <
       const abi extends Abi | readonly unknown[] = Abi,
@@ -523,32 +548,8 @@ function buildWalletFacade(params: {
     >(
       input: EvmCallInput<abi, functionName>
     ) => engine.evm.prepareEvmCall(input),
-    execute: (input: ExecuteInput) =>
-      engine.evm.operations.execute(input?.idempotencyKey, input?.reviewId),
     signMessage: (input: EvmSignMessageInput) =>
-      engine.evm.signEvmMessage(input?.idempotencyKey, input?.chainId, input?.message),
-    getOperation: (id: string) => engine.evm.operations.get(id),
-    refreshOperation: (id: string) => engine.evm.operations.refresh(id),
-    waitForOperation: (id: string, options: WaitForOperationOptions) =>
-      waitFor<EvmOperation>(
-        id,
-        (opId) => engine.evm.operations.get(opId),
-        (opId, skip) => engine.evm.operations.refresh(opId, skip),
-        options,
-        clock
-      ),
-    resolveReconciliation: (input: ResolveReconciliationInput) =>
-      engine.evm.operations.resolve(input),
-    listOperations: (options?: ListOperationsOptions) => engine.evm.operations.list(options),
-    getTransactionStatus: (txnId: string) => engine.evm.operations.transactionStatus(txnId),
-    waitForTransaction: (transaction: TransactionRef, options: WaitForOperationOptions) =>
-      waitForTxn(
-        transaction,
-        (txnId, skip) => engine.evm.operations.transactionStatus(txnId, skip),
-        options,
-        clock
-      ),
-    cancel: (input: CancelInput) => engine.evm.operations.cancel(input?.idempotencyKey)
+      engine.evm.signEvmMessage(input?.idempotencyKey, input?.chainId, input?.message)
   };
   const evmImmediate: EvmImmediateFacet = {
     sendTransfer: async (input: EvmTransferInput & SendHooks<EvmOperation>) =>
@@ -571,33 +572,10 @@ function buildWalletFacade(params: {
   }) as EvmFacet<ApprovalMode, boolean>;
 
   const solanaBase: SolanaFacetBase = {
+    ...familyFacet(engine.chain.solana, clock),
     prepareTransfer: (input: SolanaTransferInput) => engine.chain.prepareSolanaTransfer(input),
-    execute: (input: ExecuteInput) =>
-      engine.chain.solana.execute(input?.idempotencyKey, input?.reviewId),
     signMessage: (input: SolanaSignMessageInput) =>
-      engine.chain.signSolanaMessage(input?.idempotencyKey, input?.message),
-    getOperation: (id: string) => engine.chain.solana.get(id),
-    refreshOperation: (id: string) => engine.chain.solana.refresh(id),
-    waitForOperation: (id: string, options: WaitForOperationOptions) =>
-      waitFor<SolanaOperation>(
-        id,
-        (opId) => engine.chain.solana.get(opId),
-        (opId, skip) => engine.chain.solana.refresh(opId, skip),
-        options,
-        clock
-      ),
-    resolveReconciliation: (input: ResolveReconciliationInput) =>
-      engine.chain.solana.resolve(input),
-    listOperations: (options?: ListOperationsOptions) => engine.chain.solana.list(options),
-    getTransactionStatus: (txnId: string) => engine.chain.solana.transactionStatus(txnId),
-    waitForTransaction: (transaction: TransactionRef, options: WaitForOperationOptions) =>
-      waitForTxn(
-        transaction,
-        (txnId, skip) => engine.chain.solana.transactionStatus(txnId, skip),
-        options,
-        clock
-      ),
-    cancel: (input: CancelInput) => engine.chain.solana.cancel(input?.idempotencyKey)
+      engine.chain.signSolanaMessage(input?.idempotencyKey, input?.message)
   };
   const solanaImmediate: SolanaImmediateFacet = {
     sendTransfer: async (input: SolanaTransferInput & SendHooks<SolanaOperation>) =>
@@ -608,33 +586,11 @@ function buildWalletFacade(params: {
   ) as SolanaFacet<ApprovalMode>;
 
   const tronBase: TronFacetBase = {
+    ...familyFacet(engine.chain.tron, clock),
     prepareTransfer: (input: TronTransferInput) => engine.chain.prepareTronTransfer(input),
     prepareCall: (input: TronCallInput) => engine.chain.prepareTronCall(input),
-    execute: (input: ExecuteInput) =>
-      engine.chain.tron.execute(input?.idempotencyKey, input?.reviewId),
     signMessage: (input: TronSignMessageInput) =>
-      engine.chain.signTronMessage(input?.idempotencyKey, input?.message),
-    getOperation: (id: string) => engine.chain.tron.get(id),
-    refreshOperation: (id: string) => engine.chain.tron.refresh(id),
-    waitForOperation: (id: string, options: WaitForOperationOptions) =>
-      waitFor<TronOperation>(
-        id,
-        (opId) => engine.chain.tron.get(opId),
-        (opId, skip) => engine.chain.tron.refresh(opId, skip),
-        options,
-        clock
-      ),
-    resolveReconciliation: (input: ResolveReconciliationInput) => engine.chain.tron.resolve(input),
-    listOperations: (options?: ListOperationsOptions) => engine.chain.tron.list(options),
-    getTransactionStatus: (txnId: string) => engine.chain.tron.transactionStatus(txnId),
-    waitForTransaction: (transaction: TransactionRef, options: WaitForOperationOptions) =>
-      waitForTxn(
-        transaction,
-        (txnId, skip) => engine.chain.tron.transactionStatus(txnId, skip),
-        options,
-        clock
-      ),
-    cancel: (input: CancelInput) => engine.chain.tron.cancel(input?.idempotencyKey)
+      engine.chain.signTronMessage(input?.idempotencyKey, input?.message)
   };
   const tronImmediate: TronImmediateFacet = {
     sendTransfer: async (input: TronTransferInput & SendHooks<TronOperation>) =>
