@@ -8,6 +8,7 @@ import { IDLE_TIMEOUT_MS, KEY_MESSAGE, SERVICE_TIMEOUT_MS } from '../src/session
 import {
   CONTRACTS,
   FakeBackend,
+  FakeWallet,
   NETWORK,
   OTHER_WALLET,
   RECIPIENT,
@@ -270,7 +271,7 @@ describe('wallet changes', () => {
     expect(order).toEqual(['recover:waiting', 'recover:end', 'balances']);
   });
 
-  it('returns no balances, quotes or delivery status for a wallet that is no longer active', async () => {
+  it('returns no balances or quotes for a wallet that is no longer active', async () => {
     const { privacy, backend, wallet } = setup();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -282,21 +283,15 @@ describe('wallet changes', () => {
       await gate;
       return { fee: 1n, data: {} };
     };
-    backend.deliveryStatus = async () => {
-      await gate;
-      return { status: 'delivered', txnHash: `0x${'ef'.repeat(32)}` };
-    };
 
     const balances = rejection(privacy.getRecoverableBalances());
     const quote = rejection(sendQuote(privacy));
-    const status = rejection(privacy.getDeliveryStatus({ deliveryId: 'delivery-1' }));
     await tick();
     wallet.switchTo(OTHER_WALLET);
     wallet.switchTo(WALLET);
     release();
     expect((await balances).code).toBe('OMS_PRIVACY_WALLET_CHANGED');
     expect((await quote).code).toBe('OMS_PRIVACY_WALLET_CHANGED');
-    expect((await status).code).toBe('OMS_PRIVACY_WALLET_CHANGED');
   });
 });
 
@@ -678,7 +673,7 @@ describe('privateSend', () => {
 
   it('says the delivery may still happen when scheduling is unconfirmed after the deposit, without backend text', async () => {
     const { privacy, backend } = setup();
-    backend.failWith.deliveryStatus = new Error('x');
+    backend.failWith.schedule = new Error('x');
 
     const error = await rejection(privacy.privateSend(await sendQuote(privacy)));
 
@@ -870,7 +865,6 @@ describe('guest sessions', () => {
     for (const call of [
       () => privacy.getRecoverableBalances(),
       () => sendQuote(privacy),
-      () => privacy.getDeliveryStatus({ deliveryId: 'delivery-1' }),
       () => privacy.recover({ network: NETWORK, token: USDC })
     ]) {
       expect((await rejection(call())).code).toBe('OMS_PRIVACY_GUEST_SESSION');
@@ -889,19 +883,54 @@ describe('guest sessions', () => {
   });
 });
 
+describe('delivery status', () => {
+  it('is not held up by an operation on the keys', async () => {
+    const { privacy, backend } = setup();
+    backend.recoverableBalances = () => new Promise(() => {});
+    void privacy.getRecoverableBalances();
+
+    await expect(privacy.getDeliveryStatus({ deliveryId: 'delivery-1' })).resolves.toMatchObject({
+      status: 'delivered'
+    });
+  });
+
+  it.each([
+    ['signed out', (wallet: FakeWallet) => wallet.switchTo(undefined)],
+    ['a guest', (wallet: FakeWallet) => (wallet.session = { auth: { type: 'guest' } })]
+  ])('is read when %s, with no wallet signature and no keys', async (_state, change) => {
+    const { privacy, wallet, signReservedMessage, createBackend } = setup();
+    change(wallet);
+
+    await expect(privacy.getDeliveryStatus({ deliveryId: 'delivery-1' })).resolves.toMatchObject({
+      status: 'delivered'
+    });
+    expect(signReservedMessage).not.toHaveBeenCalled();
+    expect(createBackend).not.toHaveBeenCalled();
+  });
+});
+
 describe('service time limits', () => {
-  it('fails a backend read that never settles and frees the queue', async () => {
+  it.each([
+    { read: 'recoverable balance', stall: 'recoverableBalances' as const },
+    { read: 'delivery status', stall: 'deliveryStatus' as const }
+  ])('fails a $read read that never settles and frees the queue', async ({ stall }) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const { privacy, backend } = setup();
-      backend.deliveryStatus = () => new Promise(() => {});
+      const balances = backend.recoverableBalances.bind(backend);
+      backend[stall] = () => new Promise<never>(() => {});
 
-      const stalled = rejection(privacy.getDeliveryStatus({ deliveryId: 'd1' }));
+      const stalled = rejection(
+        stall === 'deliveryStatus'
+          ? privacy.getDeliveryStatus({ deliveryId: 'd1' })
+          : privacy.getRecoverableBalances()
+      );
       await vi.advanceTimersByTimeAsync(SERVICE_TIMEOUT_MS);
       expect(await stalled).toMatchObject({
         code: 'OMS_PRIVACY_SERVICE_ERROR',
         message: 'The privacy service did not answer in time.'
       });
+      backend.recoverableBalances = balances;
       await expect(privacy.getRecoverableBalances()).resolves.toEqual([]);
     } finally {
       vi.useRealTimers();

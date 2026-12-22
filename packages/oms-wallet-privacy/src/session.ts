@@ -49,7 +49,7 @@ export class ServiceTimeoutError extends Error {
 }
 
 /** `promise`, or a `ServiceTimeoutError` once `SERVICE_TIMEOUT_MS` passes first. */
-function timeLimited<T>(promise: Promise<T>): Promise<T> {
+export function timeLimited<T>(promise: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -106,7 +106,7 @@ export class PrivacySessions {
 
   /**
    * The active Ethereum wallet's address, or a `OMS_PRIVACY_NO_WALLET` error, or
-   * `OMS_PRIVACY_GUEST_SESSION` for a guest. Every operation starts here.
+   * `OMS_PRIVACY_GUEST_SESSION` for a guest. Every operation on the wallet's keys starts here.
    */
   activeAddress(operation: string): Address {
     if (this.oms.wallet.session?.auth.type === 'guest') {
@@ -351,7 +351,6 @@ function withReadTimeLimit(backend: PrivacyBackend): PrivacyBackend {
     privateSend: (params, send) => backend.privateSend(params, send),
     recover: (params) => backend.recover(params),
     recoverableBalances: (chainIds) => timeLimited(backend.recoverableBalances(chainIds)),
-    deliveryStatus: (deliveryId) => timeLimited(backend.deliveryStatus(deliveryId)),
     destroy: () => backend.destroy()
   };
 }

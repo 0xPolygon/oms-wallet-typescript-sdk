@@ -24,6 +24,22 @@ const BASIS_POINTS = 10_000n;
 /** The variable-rate argument the provider's own app passes for private sends. */
 const PRIVATE_SEND_RATE = 25n;
 
+/** A plain request to the provider by delivery ID: no keys, wallet or chain. */
+export async function providerDeliveryStatus(deliveryId: string): Promise<DeliveryStatus> {
+  const { Hinkal } = await loadProvider();
+  const { transactions } = await new Hinkal({ disableCaching: true }).checkSendTransactionStatus(
+    deliveryId
+  );
+  if (transactions.some((tx) => tx.status === 'failed' || tx.status === 'deposit_failed')) {
+    return { status: 'failed' };
+  }
+  if (transactions.length > 0 && transactions.every((tx) => tx.status === 'completed')) {
+    const txnHash = [...transactions].reverse().find((tx) => tx.txHash)?.txHash;
+    return txnHash ? { status: 'delivered', txnHash: txnHash as Hex } : { status: 'delivered' };
+  }
+  return { status: 'pending' };
+}
+
 export const createProviderBackend: CreateBackend = async (params) => {
   const { ethers, prepareFromSignature } = await loadProvider();
   const state: SignerState = { send: undefined };
@@ -155,18 +171,6 @@ class ProviderBackend implements PrivacyBackend {
 
   async recoverableBalances(chainIds: ReadonlyArray<number>): Promise<BackendBalance[]> {
     return flatten(await this.hinkal.getStuckShieldedBalances([...chainIds]));
-  }
-
-  async deliveryStatus(deliveryId: string): Promise<DeliveryStatus> {
-    const { transactions } = await this.hinkal.checkSendTransactionStatus(deliveryId);
-    if (transactions.some((tx) => tx.status === 'failed' || tx.status === 'deposit_failed')) {
-      return { status: 'failed' };
-    }
-    if (transactions.length > 0 && transactions.every((tx) => tx.status === 'completed')) {
-      const txnHash = [...transactions].reverse().find((tx) => tx.txHash)?.txHash;
-      return txnHash ? { status: 'delivered', txnHash: txnHash as Hex } : { status: 'delivered' };
-    }
-    return { status: 'pending' };
   }
 
   async destroy(): Promise<void> {

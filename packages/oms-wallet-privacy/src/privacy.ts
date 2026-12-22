@@ -6,7 +6,7 @@ import type { Network, OMSWallet, OMSWalletExtension } from '@polygonlabs/oms-wa
 
 import { createDefaultStorage } from '@polygonlabs/oms-wallet';
 
-import type { CreateBackend, PrivacyBackend } from './backend.js';
+import type { PrivacyBackend, PrivacyProvider } from './backend.js';
 import type { OMSWalletPrivacyStage } from './errors.js';
 import type { PrivacyContracts } from './networks.js';
 import type { PrivacyQuote, PrivacyQuoteKind } from './quote.js';
@@ -20,10 +20,10 @@ import type {
 
 import { OMSWalletPrivacyError } from './errors.js';
 import { createDepositGuard, erc20Abi } from './guard.js';
-import { createProviderBackend } from './internal/hinkal/backend.js';
+import { createProviderBackend, providerDeliveryStatus } from './internal/hinkal/backend.js';
 import { privacyContracts, privacyNetworks } from './networks.js';
 import { createQuote, quoteInternals } from './quote.js';
-import { PrivacySessions, ServiceTimeoutError } from './session.js';
+import { PrivacySessions, ServiceTimeoutError, timeLimited } from './session.js';
 import { DepositRun } from './transactions.js';
 
 /** How long a quote stays valid. */
@@ -45,22 +45,30 @@ const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 export function privacy(
   options: PrivacyOptions = {}
 ): OMSWalletExtension<{ readonly privacy: PrivacyActions }> {
-  return createPrivacyExtension(createProviderBackend, options);
+  const provider = {
+    createBackend: createProviderBackend,
+    deliveryStatus: providerDeliveryStatus
+  };
+  return createPrivacyExtension(provider, options);
 }
 
-/** Not exported from the package; tests pass a fake backend. */
+/** Not exported from the package; tests pass a fake provider. */
 export function createPrivacyExtension(
-  createBackend: CreateBackend,
+  provider: PrivacyProvider,
   options: PrivacyOptions = {}
 ): OMSWalletExtension<{ readonly privacy: PrivacyActions }> {
   return (oms, context) => {
     const storage = options.storage ?? createDefaultStorage();
-    const sessions = new PrivacySessions(oms, context, storage, createBackend);
-    return { privacy: createPrivacyActions(oms, sessions) };
+    const sessions = new PrivacySessions(oms, context, storage, provider.createBackend);
+    return { privacy: createPrivacyActions(oms, sessions, provider) };
   };
 }
 
-function createPrivacyActions(oms: OMSWallet, sessions: PrivacySessions): PrivacyActions {
+function createPrivacyActions(
+  oms: OMSWallet,
+  sessions: PrivacySessions,
+  provider: PrivacyProvider
+): PrivacyActions {
   const actions: PrivacyActions = {
     networks: privacyNetworks,
 
@@ -214,11 +222,8 @@ function createPrivacyActions(oms: OMSWallet, sessions: PrivacySessions): Privac
       if (typeof deliveryId !== 'string' || deliveryId.trim() === '') {
         throw invalidParams(operation, 'deliveryId is required.');
       }
-      return sessions.run(
-        operation,
-        (backend) =>
-          backendCall(operation, 'delivery', [], () => backend.deliveryStatus(deliveryId)),
-        { read: true }
+      return backendCall(operation, 'delivery', [], () =>
+        timeLimited(provider.deliveryStatus(deliveryId))
       );
     },
 

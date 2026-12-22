@@ -50,7 +50,6 @@ export interface PrivacyBackend {
     beforeSubmit: () => void;
   }): Promise<{ txnHashes: Hex[] }>;
   recoverableBalances(chainIds: ReadonlyArray<number>): Promise<BackendBalance[]>;
-  deliveryStatus(deliveryId: string): Promise<DeliveryStatus>;
   destroy(): Promise<void>;
 }
 
@@ -62,3 +61,9 @@ export interface CreateBackendParams {
 }
 
 export type CreateBackend = (params: CreateBackendParams) => Promise<PrivacyBackend>;
+
+export interface PrivacyProvider {
+  readonly createBackend: CreateBackend;
+  /** Needs only the delivery ID, so it takes no keys, wallet or backend. */
+  deliveryStatus(deliveryId: string): Promise<DeliveryStatus>;
+}

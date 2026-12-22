@@ -148,7 +148,8 @@ export class FakeBackend implements PrivacyBackend {
     approve(USDC, CONTRACTS.sendSpender, total),
     { to: CONTRACTS.pool, data: `${CONTRACTS.depositSelector}00`, value: 0n }
   ];
-  failWith: Partial<Record<keyof PrivacyBackend, Error>> = {};
+  /** `schedule` fails a private send after its deposit calls. */
+  failWith: Partial<Record<keyof PrivacyBackend | 'schedule', Error>> = {};
   destroyed = false;
   readonly calls: string[] = [];
 
@@ -186,7 +187,7 @@ export class FakeBackend implements PrivacyBackend {
       // The real provider wraps or replaces errors from the signer.
       throw new Error('provider internal failure: secret detail');
     }
-    if (this.failWith.deliveryStatus) throw new Error('provider scheduling failure');
+    if (this.failWith.schedule) throw new Error('provider scheduling failure');
     return { deliveryId: 'delivery-1' };
   }
   async recover(params: { to: Address; beforeSubmit: () => void }): Promise<{ txnHashes: Hex[] }> {
@@ -249,9 +250,13 @@ export function setup(options: { backends?: FakeBackend[]; storage?: MemoryStora
     return signAs(wallet.activeWallet?.address as Address | undefined, params.message);
   });
   const context: OMSWalletExtensionContext = { signReservedMessage };
+  const provider = {
+    createBackend,
+    deliveryStatus: (_deliveryId: string) => backends[0]!.deliveryStatus()
+  };
   const oms = { wallet } as unknown as OMSWallet;
   const storage = options.storage ?? new MemoryStorageManager();
-  const { privacy } = createPrivacyExtension(createBackend, { storage })(oms, context);
+  const { privacy } = createPrivacyExtension(provider, { storage })(oms, context);
   return {
     privacy,
     wallet,

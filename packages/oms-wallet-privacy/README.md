@@ -52,8 +52,8 @@ await oms.privacy.recover({ network: Networks.polygon, token: usdc });
 Tokens are addresses; the native token is `0x0000000000000000000000000000000000000000`. Amounts are
 bigints in base units.
 
-Guest sessions (`oms.wallet.signInAsGuest`) cannot use any of it: every call fails with
-`OMS_PRIVACY_GUEST_SESSION` until the guest links an account.
+Guest sessions (`oms.wallet.signInAsGuest`) cannot use it: every call except `getDeliveryStatus`
+fails with `OMS_PRIVACY_GUEST_SESSION` until the guest links an account.
 
 ## What you can do
 

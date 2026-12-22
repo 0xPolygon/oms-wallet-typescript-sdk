@@ -33,9 +33,9 @@ quotes fail the same way instead of returning results for a wallet that is no lo
 A private send deposits `total` into the sender's private balance and pre-authorizes a payment of
 `amount` to the recipient, which the privacy service submits later. `deliveryId` identifies it; treat
 it as private. Check it with `getDeliveryStatus({ deliveryId })` (`pending`, `delivered` or
-`failed`), or pass `waitForDelivery: true` (default timeout 15 minutes). If the status cannot be read
-while waiting, the error still carries the `deliveryId` and transaction IDs: the send went through,
-so do not send it again. If the deposit executed but the service did not confirm the delivery (a
+`failed`), which needs only the ID, not a session or wallet, or pass `waitForDelivery: true`
+(default timeout 15 minutes). If the status cannot be read while waiting, the error still carries the
+`deliveryId` and transaction IDs: the send went through, so do not send it again. If the deposit executed but the service did not confirm the delivery (a
 `delivery`-stage `OMS_PRIVACY_SERVICE_ERROR` without a `deliveryId`), the delivery may still happen:
 do not send it again either.
 
