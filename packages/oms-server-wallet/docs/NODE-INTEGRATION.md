@@ -454,6 +454,8 @@ The wallet service simulates the call while quoting; a call that would revert (f
 
 `wallet.indexer` and `service.indexer` read balances. Indexer balances are **not attested by the wallet service enclave**; use them for display and preflight checks only, never as proof of funds. `wallet.indexer.*` snapshots the initialized address under lock, releases the lock before HTTP I/O, never signs in to the wallet service or creates a wallet (it uses the shared API token), and throws `WALLET_NOT_INITIALIZED` (distinct from a zero balance) if that family has not been created or restored yet.
 
+A network listed in `errors` may be missing balances from `items`: treat what is missing as unknown, not zero.
+
 ## In-memory storage
 
 Pass `storage: 'memory'` (and omit `executor`) to `createServerWallet` or `createServerWalletService` for the full wallet API with nothing to store: no `StateStore`, encryption key or lock. Each handle signs in with its own credential and keeps it, its wallets and its operation records in memory, so handles in different processes run in parallel; calls on one handle run one at a time.

@@ -36,7 +36,7 @@ const rowSchema = z.object({
 const groupSchema = z.object({
   chainId: z.number().int(),
   errorReason: z.string().optional(),
-  results: z.array(rowSchema).optional()
+  results: z.array(rowSchema).nullish()
 });
 const responseSchema = z.object({
   nativeBalances: z.array(groupSchema),
@@ -288,11 +288,10 @@ export class IndexerClient {
     const page = options.page ?? 0;
     if (!Number.isInteger(page) || page < 0 || page > 1000)
       throw new WalletError('INVALID_PAGE', 'Invalid balance page.');
-    const requestedChainIds = options.chainIds
-      ? [...new Set(options.chainIds)]
-      : EVM_NETWORKS.map((c) => c.id);
-    if (!Array.isArray(requestedChainIds) || !requestedChainIds.length)
+    const chainIds = options.chainIds ?? EVM_NETWORKS.map((c) => c.id);
+    if (!Array.isArray(chainIds) || !chainIds.length)
       throw new WalletError('UNSUPPORTED_CHAIN', 'Select one or more configured EVM networks.');
+    const requestedChainIds: number[] = [...new Set<number>(chainIds)];
     for (const id of requestedChainIds) requireChain(id);
     const requestedSet = new Set<number>(requestedChainIds);
 
@@ -315,15 +314,16 @@ export class IndexerClient {
     ] as const) {
       for (const group of groups) {
         if (!requestedSet.has(group.chainId)) continue;
-        if (group.errorReason) {
-          errors.push({ chainId: group.chainId, message: group.errorReason });
-          continue;
-        }
-        if (!group.results) {
+        // A failed network is reported, and any rows it still answered with are kept.
+        if (group.errorReason) errors.push({ chainId: group.chainId, message: group.errorReason });
+        else if (!group.results)
           errors.push({ chainId: group.chainId, message: 'No balance result returned.' });
-          continue;
-        }
-        for (const row of group.results) {
+        for (const row of group.results ?? []) {
+          // An error row need not name the wallet or chain.
+          if (row.errorReason) {
+            errors.push({ chainId: group.chainId, message: row.errorReason });
+            continue;
+          }
           if (
             row.chainId !== group.chainId ||
             row.accountAddress.toLowerCase() !== address.toLowerCase()
@@ -333,14 +333,13 @@ export class IndexerClient {
               'Indexer returned balances for a different wallet or network.',
               502
             );
-          if (row.errorReason) {
-            errors.push({ chainId: group.chainId, message: row.errorReason });
-            continue;
-          }
           if (!native && row.contractType !== 'ERC20') continue;
           const chain = requireChain(row.chainId);
           const amount = row.balance ?? row.balanceWei;
-          if (amount === undefined || (!native && !row.contractAddress))
+          if (
+            amount === undefined ||
+            (!native && !(row.contractAddress && isAddress(row.contractAddress, { strict: false })))
+          )
             throw new WalletError('INVALID_RESPONSE', 'Incomplete token balance response.', 502);
           items.push({
             chainId: row.chainId,
