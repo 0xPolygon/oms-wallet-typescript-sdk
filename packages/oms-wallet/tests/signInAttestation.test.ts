@@ -167,6 +167,35 @@ describe('sign-in attestation', () => {
     expect(wallet.session?.auth.type).toBe(type);
   });
 
+  it.each([
+    ['ListWallets', 'OMS_ATTESTATION_VERIFICATION_FAILED'],
+    ['UseWallet', 'OMS_ATTESTATION_VERIFICATION_FAILED'],
+    ['CreateWallet', 'OMS_WALLET_OUTCOME_UNCONFIRMED'],
+    ['ClaimWallet', 'OMS_WALLET_OUTCOME_UNCONFIRMED']
+  ])('does not take an unattested %s answer', async (method, code) => {
+    const unattested: string[] = [];
+    const { waas } = attestedWaas(unattested);
+    const other = waas.addWallet(waas.emailIdentity('user@example.com'));
+    const wallet = createWallet();
+    await wallet.startEmailAuth({ email: 'user@example.com' });
+    await wallet.completeEmailAuth({
+      code: waas.sentCodes.get('user@example.com')!,
+      walletSelection: 'automatic'
+    });
+    const active = wallet.activeWallet;
+    unattested.push(method);
+
+    const calls: Record<string, () => Promise<unknown>> = {
+      ListWallets: () => wallet.listWallets(),
+      UseWallet: () => wallet.useWallet({ walletId: other.id }),
+      CreateWallet: () => wallet.createWallet(),
+      ClaimWallet: () => wallet.claimWallet({ walletId: other.id })
+    };
+    await expect(calls[method]()).rejects.toMatchObject({ code });
+
+    expect(wallet.activeWallet).toEqual(active);
+  });
+
   it('keeps the email attempt after an attested error such as a wrong code', async () => {
     const { waas } = attestedWaas();
     const wallet = createWallet();

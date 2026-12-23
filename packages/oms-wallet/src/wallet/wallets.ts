@@ -64,7 +64,7 @@ export class Wallets {
   /** Requests an existing wallet by its server-side ID. Does not activate it. */
   async use(at: State, walletId: string): Promise<WalletAccount> {
     const params: UseWalletRequest = { walletId };
-    const response = await this.api.waas(at).useWallet(params);
+    const response = await this.api.auth(at).useWallet(params);
     return fromGeneratedWallet(response.wallet);
   }
 
@@ -78,7 +78,7 @@ export class Wallets {
       WalletOperation.claimWallet,
       walletMayExist('claimed'),
       async (signal) => {
-        const response = await this.api.waas(at).claimWallet(params, undefined, signal);
+        const response = await this.api.auth(at).claimWallet(params, undefined, signal);
         return fromGeneratedWallet(response.wallet);
       }
     );
@@ -94,7 +94,7 @@ export class Wallets {
       WalletOperation.createWallet,
       walletMayExist('created'),
       async (signal) => {
-        const response = await this.api.waas(at).createWallet(params, undefined, signal);
+        const response = await this.api.auth(at).createWallet(params, undefined, signal);
         return fromGeneratedWallet(response.wallet);
       }
     );
@@ -323,7 +323,7 @@ export class Wallets {
     let cursor = startCursor;
     do {
       const request: ListWalletsRequest = cursor ? { page: { cursor } } : {};
-      const response = await this.api.waas(at).listWallets(request);
+      const response = await this.api.auth(at).listWallets(request);
       wallets.push(...response.wallets.map(fromGeneratedWallet));
       cursor = response.page?.cursor || undefined;
     } while (cursor);

@@ -31,8 +31,8 @@ export class WaasApi {
     publishableKey: () => string;
     signers: Record<KeySlot, CredentialSigner | undefined>;
     /**
-     * PCR0s that attest sign-in and wallet import. `null` sends those requests unattested and is
-     * for tests that stub WaaS.
+     * PCR0s for the attested requests. `null` sends those requests unattested and is for tests
+     * that stub WaaS.
      */
     trustedPcr0s: ReadonlyArray<string> | null;
     endorsement?: NonNullable<Parameters<typeof createAttestedFetch>[2]>['endorsement'];
@@ -91,7 +91,7 @@ export class WaasApi {
     return this.client(at, this.fetchesOf(at).signed);
   }
 
-  /** `CommitVerifier`, `CompleteAuth` and linking, attested when possible. */
+  /** Sign-in, linking, and listing, selecting, creating and claiming wallets; attested when possible. */
   auth(at: State): Waas {
     const { attested } = this.fetchesOf(at);
     return attested ? this.client(at, this.observe(at, attested)) : this.waas(at);

@@ -129,7 +129,8 @@ what to do. The three to handle first:
 ## Security
 
 - In browsers, wallet API requests are signed with a non-extractable WebCrypto P-256 key.
-- Sign-in, account linking and wallet import verify an AWS Nitro enclave attestation.
+- Sign-in, account linking, wallet import and wallet listing, selection, creation and claiming
+  verify an AWS Nitro enclave attestation.
 - Stored session data holds wallet and auth metadata, not private key material.
 - Publishable keys are public identifiers. Never put a secret key (`sk_`) in an app.
 - Details: [security model](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet/docs/security.md). To report a vulnerability, see

@@ -114,7 +114,7 @@ export class WalletClientImpl implements WalletClient {
     /** The guest key's signer; required for `signInAsGuest` with a custom `credentialSigner`. */
     guestCredentialSigner?: CredentialSigner;
     /**
-     * PCR0s that attest sign-in and wallet import. `null` sends those requests unattested and is
+     * PCR0s for the attested requests. `null` sends those requests unattested and is
      * for tests that stub WaaS; `OMSWallet` always passes the environment's measurements.
      */
     trustedPcr0s: ReadonlyArray<string> | null;

@@ -7,8 +7,9 @@ unless you provide a custom `StorageManager` or `credentialSigner`.
 
 ## Attestation
 
-Sign-in (email, OIDC ID token, OIDC redirect and guest), account linking and wallet import verify the
-AWS Nitro enclave attestation the wallet service attaches to each response
+Sign-in (email, OIDC ID token, OIDC redirect and guest), account linking, wallet import, and
+listing, selecting, creating and claiming wallets verify the AWS Nitro enclave attestation the wallet
+service attaches to each response
 (`X-Attestation-Document`): the certificate chain, PCR0, freshness, nonce, signature and the binding
 to the request and response. All of them require a `Sequence/2` attestation, which also binds the
 request's signature header. The wallet service ties a new session to the credential that signed the
@@ -22,7 +23,7 @@ there. Staging and Production accept only the release measurements shipped by th
 ## Attestation policy
 
 `attestationPolicy` on `OMSWallet` selects what must accept the enclave's measurement (PCR0), for
-sign-in, account linking and wallet import alike:
+all of those alike:
 
 | `attestationPolicy` | Accepts the enclave when |
 |---|---|
