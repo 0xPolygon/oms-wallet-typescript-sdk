@@ -252,18 +252,21 @@ describe('WalletClient Ethereum transactions', () => {
     });
   });
 
-  it('leaves out the formatted balance of a token whose decimals are unknown', async () => {
+  it.each([
+    ['of a token whose decimals are unknown', undefined, '5000000'],
+    ['that is no whole number', 6, '5.5']
+  ])('leaves out the formatted balance %s', async (_, decimals, balance) => {
     const { waas, wallet } = await setup();
     const fee = evmFee('USDC', '1', 6, USDC);
-    delete (fee.token as { decimals?: number }).decimals;
+    fee.token.decimals = decimals as number;
     stubTransaction(waas, 'PrepareEthereumTransaction', { feeOptions: [fee] });
-    waas.on('GetTokenBalancesDetails', () => evmBalances({ [USDC]: '5000000' }));
+    waas.on('GetTokenBalancesDetails', () => evmBalances({ [USDC]: balance }));
     const selectFeeOption = vi.fn<FeeOptionSelector>((options) => options[0]!.selection);
 
     await send(wallet, { selectFeeOption, waitForStatus: false });
 
     const [option] = selectFeeOption.mock.calls[0]![0];
-    expect(option).toMatchObject({ availableRaw: '5000000' });
+    expect(option).toMatchObject({ availableRaw: balance });
     expect(option!.available).toBeUndefined();
   });
 
@@ -856,11 +859,17 @@ describe('calls on the active wallet itself', () => {
     const { waas, wallet } = await setup(SELF);
     stubTransaction(waas, 'PrepareEthereumTransaction');
 
-    for (const data of [undefined, '0x']) {
+    // An empty string, from a caller without types, is no data either.
+    for (const data of [undefined, '0x', '' as '0x']) {
       await send(wallet, { to: SELF, value: 1n, data, waitForStatus: false });
     }
 
-    expect(waas.requestsOf('Execute')).toHaveLength(2);
+    expect(waas.requestsOf('Execute')).toHaveLength(3);
+    expect(waas.requestsOf('PrepareEthereumTransaction').map(({ body }) => body.data)).toEqual([
+      undefined,
+      '0x',
+      undefined
+    ]);
   });
 });
 

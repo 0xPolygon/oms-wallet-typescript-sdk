@@ -499,7 +499,7 @@ export declare const noSessionMessage = "No active wallet session. Sign in first
  */
 export declare function withKeyHint(message: string, status?: number, code?: number): string;
 export declare function unreadableResponseMessage(status: number | undefined): string;
-/** The failure of a request answered with a non-2xx status and no attestation document. */
+/** The failure of a request answered with a non-2xx status by what may not be WaaS. */
 export declare function unattestedResponseError(status: number): Error;
 /** What a credential signer threw, as the failure to read, create or use a key that it is. */
 export declare function signerFailure(cause: unknown): Error;
@@ -507,8 +507,8 @@ export declare function signerFailure(cause: unknown): Error;
 export declare function runCallback<T>(operation: OMSWalletOperation, callback: () => T | Promise<T>): Promise<T>;
 /**
  * Whether WaaS may have acted on a request that failed with `error`: no answer, a 5xx, or an answer
- * that is unreadable or not proven to be WaaS's. Anything else is a refusal, also a 4xx without an
- * attestation document, which refused the request on its way.
+ * that is unreadable or not proven to be WaaS's. Anything else is a refusal, also a 4xx that is not
+ * WaaS's, which refused the request on its way.
  */
 export declare function isOutcomeUnknown(error: OMSWalletError): boolean;
 /**

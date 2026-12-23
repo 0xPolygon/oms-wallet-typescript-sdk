@@ -121,6 +121,9 @@ export class Access {
               undefined,
               signal
             );
+            if (typeof response.sessionId !== 'string' || !response.expiry) {
+              throw invalidResponseError('AuthorizeRemoteAccess response names no access');
+            }
             return { walletId, sessionId: response.sessionId, expiresAt: response.expiry };
           }
         );

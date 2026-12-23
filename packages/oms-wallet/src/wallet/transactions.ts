@@ -85,8 +85,11 @@ export class Transactions {
       const network = Object.freeze({ ...params.network });
       requireAddressChecksum(params.to, 'to');
       requireWeiValue(params.value);
+      // Empty `data` is no data, to WaaS too.
       const data =
-        'abi' in params ? encodeFunctionData(params as EncodeFunctionDataParameters) : params.data;
+        ('abi' in params
+          ? encodeFunctionData(params as EncodeFunctionDataParameters)
+          : params.data) || undefined;
       const fields = {
         network: requireNetworkId(network).toString(),
         to: params.to,
@@ -124,9 +127,9 @@ export class Transactions {
   sendTronTransaction(params: SendTronTransactionParams): Promise<SendTransactionResponse> {
     const operation = WalletOperation.sendTronTransaction;
     return this.send(operation, WalletType.Tron, params, () => {
-      const { network, maxBurn, data } = params;
-      // `data` is forwarded as given: omitted means a TRX transfer, while any value (even '0x')
-      // makes this a contract call.
+      const { network, maxBurn } = params;
+      // Omitted or empty `data` means a TRX transfer; any other value, '0x' too, a contract call.
+      const data = params.data || undefined;
       const fields = {
         network,
         to: params.to,

@@ -257,6 +257,8 @@ describe('requests that must not be repeated blindly', () => {
     ['an HTTP 503 from WaaS', () => waasErrorResponse('GuardUnavailable')],
     ['an HTTP 502 from a proxy', () => new Response('<html>', { status: 502 })],
     ['an unreadable answer', () => new Response('not json')],
+    ['an answer that is no result', () => new Response('{"message":"ok"}')],
+    ['a redirect', () => new Response(null, { status: 307 })],
     ['PreconditionFailed', () => waasErrorResponse('PreconditionFailed')]
   ] as const;
 
@@ -307,6 +309,44 @@ describe('requests that must not be repeated blindly', () => {
       });
     });
   });
+
+  // The one write sent unattested: only the status of an answer that is not WaaS's says anything.
+  it.each([
+    [403, '<html>', false],
+    [429, '<html>', true],
+    [401, '{"message":"Unauthorized"}', false]
+  ])(
+    'reports an authorization answered HTTP %i by another than WaaS as a failed request',
+    async (status, body, retryable) => {
+      const [, method, run] = writes[3];
+      const { wallet } = await setup(method, () => new Response(body, { status }));
+
+      await expect(run(wallet)).rejects.toMatchObject({
+        code: 'OMS_REQUEST_FAILED',
+        status,
+        retryable,
+        upstreamError: undefined,
+        message: expect.stringContaining(`(HTTP ${status})`)
+      });
+    }
+  );
+
+  it.each([500, 503])(
+    'reports an authorization answered HTTP %i without a WaaS code as an unconfirmed outcome',
+    async (status) => {
+      const [, method, run] = writes[3];
+      const { wallet } = await setup(
+        method,
+        () => new Response('{"message":"Internal server error"}', { status })
+      );
+
+      await expect(run(wallet)).rejects.toMatchObject({
+        code: 'OMS_WALLET_OUTCOME_UNCONFIRMED',
+        status,
+        retryable: false
+      });
+    }
+  );
 
   it.each([
     ['CreateWallet', 'OMS_WALLET_OUTCOME_UNCONFIRMED'],

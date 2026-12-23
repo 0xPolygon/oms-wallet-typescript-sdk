@@ -33,7 +33,7 @@ import {
 import { WalletOperation } from '../operations.js';
 import { inTurn } from '../signedFetch.js';
 import { WalletImportCipherSuite as WalletImportCipherSuiteValues } from '../types/waas.js';
-import { requireList } from '../utils/invalidResponse.js';
+import { invalidResponseError, requireList } from '../utils/invalidResponse.js';
 import {
   toGeneratedNetworkFamily,
   toGeneratedWalletImportCipherSuite
@@ -322,7 +322,11 @@ export class Wallets {
         walletMayExist('imported'),
         async (signal) => {
           const response = await client.importWallet(request, undefined, signal);
-          return fromGeneratedWallet(response.wallet);
+          const wallet = fromGeneratedWallet(response.wallet);
+          if (wallet.type !== params.walletType) {
+            throw invalidResponseError('ImportWallet response names a wallet of another type');
+          }
+          return wallet;
         }
       )
     );

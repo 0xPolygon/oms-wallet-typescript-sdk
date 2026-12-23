@@ -127,6 +127,35 @@ describe('wallet import', () => {
     expect(decrypted).toBe(`0x${'01'.repeat(32)}`);
   });
 
+  it('does not take a wallet of another type for the imported one', async () => {
+    installImportWaas({
+      onImport: () =>
+        attested({
+          wallet: {
+            id: 'wallet-solana',
+            networkFamily: 'solana',
+            address: 'So1',
+            keyOrigin: 'imported'
+          }
+        })
+    });
+    const wallet = await createImportWallet();
+    const active = wallet.activeWallet;
+
+    await expect(
+      wallet.importEncryptedWallet({
+        walletType: 'ethereum',
+        keyMaterial: {
+          keyId: 'key-1',
+          cipherSuite: 'p256-sha256-aes256gcm',
+          encapsulatedKey: 'AQID',
+          ciphertext: 'BAUG'
+        }
+      })
+    ).rejects.toMatchObject({ code: 'OMS_WALLET_OUTCOME_UNCONFIRMED' });
+    expect(wallet.activeWallet).toEqual(active);
+  });
+
   it('erases the private key bytes when no recipient key can be had', async () => {
     const waas = installImportWaas({ publicKey: '', onImport: () => importedWalletResponse() });
     const wallet = await createImportWallet();

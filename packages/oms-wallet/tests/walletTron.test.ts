@@ -107,6 +107,15 @@ describe('WalletClient Tron', () => {
     expect(waas.requestsOf('Execute')[0].body).toEqual({ txnId: 'txn-1' });
   });
 
+  it('sends empty data as a plain TRX transfer, also to the wallet itself', async () => {
+    const { waas, wallet } = await setup();
+    stubPrepare(waas, 'PrepareTronTransaction');
+
+    await sendTrx(wallet, { to: tronWalletAddress, data: '' as '0x', waitForStatus: false });
+
+    expect(waas.requestsOf('PrepareTronTransaction')[0].body).not.toHaveProperty('data');
+  });
+
   it("forwards data: '0x' as a contract call to the payable fallback", async () => {
     const { waas, wallet } = await setup();
     stubPrepare(waas, 'PrepareTronTransaction');

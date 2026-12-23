@@ -244,7 +244,7 @@ function unattestedResponseMessage(status: number): string {
 const unattestedResponsePattern =
   /^(?:fetch\(\): )?The wallet service request failed \(HTTP (\d{3})\)/;
 
-/** The failure of a request answered with a non-2xx status and no attestation document. */
+/** The failure of a request answered with a non-2xx status by what may not be WaaS. */
 export function unattestedResponseError(status: number): Error {
   return new Error(unattestedResponseMessage(status));
 }
@@ -280,13 +280,13 @@ export async function runCallback<T>(
 
 /**
  * Whether WaaS may have acted on a request that failed with `error`: no answer, a 5xx, or an answer
- * that is unreadable or not proven to be WaaS's. Anything else is a refusal, also a 4xx without an
- * attestation document, which refused the request on its way.
+ * that is unreadable or not proven to be WaaS's. Anything else is a refusal, also a 4xx that is not
+ * WaaS's, which refused the request on its way.
  */
 export function isOutcomeUnknown(error: OMSWalletError): boolean {
   if (error.code === 'OMS_ATTESTATION_VERIFICATION_FAILED') return true;
   const unattested = unattestedStatus(error.cause);
-  if (unattested !== undefined) return unattested >= 500;
+  if (unattested !== undefined) return !(unattested >= 400 && unattested < 500);
   const waasCode = error.upstreamError?.service === 'waas' ? Number(error.upstreamError.code) : NaN;
   return !(waasCode >= 0) || (error.status ?? 0) >= 500;
 }

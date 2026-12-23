@@ -252,7 +252,7 @@ function formatTokenAmount(
     const fraction = (raw % divisor).toString().padStart(decimals, '0').replace(/0+$/, '');
     return fraction ? `${whole}.${fraction}` : whole.toString();
   } catch {
-    return value;
+    return undefined;
   }
 }
 

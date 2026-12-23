@@ -198,7 +198,8 @@ describe('sign-in attestation', () => {
     ['ClaimWallet', 200, 'OMS_ATTESTATION_VERIFICATION_FAILED'],
     ['ListWallets', 502, 'OMS_REQUEST_FAILED'],
     ['CreateWallet', 502, 'OMS_WALLET_OUTCOME_UNCONFIRMED'],
-    ['CreateWallet', 403, 'OMS_REQUEST_FAILED']
+    ['CreateWallet', 403, 'OMS_REQUEST_FAILED'],
+    ['CreateWallet', 307, 'OMS_WALLET_OUTCOME_UNCONFIRMED']
   ])('does not take an unattested %s answer with HTTP %i', async (method, status, code) => {
     const unattested: string[] = [];
     const { waas } = attestedWaas(unattested);
