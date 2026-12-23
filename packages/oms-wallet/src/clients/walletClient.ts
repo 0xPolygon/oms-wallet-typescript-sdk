@@ -178,7 +178,9 @@ export class WalletClientImpl implements WalletClient {
       (at) => api.credential(at).getCredential()
     );
     const calls = new WalletCalls(api, this.sessions);
-    this.wallets = new Wallets(api, this.sessions, calls);
+    // Held by guest sign-ins, guest links and a guest's new wallets, in this tab and others.
+    const guestLockName = `oms-wallet-guest-reauth:${storageKeys.scope}`;
+    this.wallets = new Wallets(api, this.sessions, calls, guestLockName);
     this.guest = new Guest(
       api,
       this.sessions,
@@ -186,7 +188,7 @@ export class WalletClientImpl implements WalletClient {
       calls,
       sessionStore,
       guestSigner,
-      `oms-wallet-guest-reauth:${storageKeys.scope}`
+      guestLockName
     );
     this.sessions.renew = (at) => this.guest.renew(at);
     this.auth = new Auth(api, this.sessions, this.wallets, this.guest);

@@ -4,7 +4,7 @@ import { WalletClientImpl } from '../src/clients/walletClient';
 import { Networks } from '../src/networks';
 import { OmsRelayOidcProviders } from '../src/oidc';
 import { MemoryStorageManager } from '../src/storageManager';
-import { WalletType } from '../src/types/waas';
+import { WalletImportCipherSuite, WalletType } from '../src/types/waas';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import {
   MockSigner,
@@ -46,6 +46,7 @@ function createWallet(
     storage?: MemoryStorageManager;
     main?: ClearableSigner;
     guest?: ClearableSigner | null;
+    trustedPcr0s?: string[];
   } = {}
 ) {
   const main = options.main ?? new ClearableSigner(MAIN_CREDENTIAL);
@@ -59,9 +60,19 @@ function createWallet(
     redirectAuthStorage: new MemoryStorageManager(),
     credentialSigner: main,
     guestCredentialSigner: guest,
-    trustedPcr0s: null
+    trustedPcr0s: options.trustedPcr0s ?? null
   });
   return { wallet, main, guest };
+}
+
+/** Starts a guest's Google redirect link and returns the callback URL that completes it. */
+async function startGoogleLink(wallet: WalletClientImpl): Promise<string> {
+  const { authorizationUrl } = await wallet.startOidcRedirectLink({
+    provider: OmsRelayOidcProviders.google,
+    omsRelayReturnUri: 'https://app.example/callback'
+  });
+  const state = new URL(authorizationUrl).searchParams.get('state')!;
+  return `https://app.example/callback?code=google-code&state=${encodeURIComponent(state)}`;
 }
 
 function signedWith(signer: MockSigner): number {
@@ -346,6 +357,48 @@ describe('guest mode', () => {
 
     expect(waas.requestsOf('LinkAndSwitchAccount')[0].body.walletIds).toContain(created.id);
   });
+
+  it.each([
+    ['createWallet', 'CreateWallet'],
+    ['claimWallet', 'ClaimWallet'],
+    ['importEncryptedWallet', 'ImportWallet']
+  ] as const)(
+    'makes a guest %s wait for a link that is listing the wallets',
+    async (call, sent) => {
+      const waas = installWaas();
+      // Import is offered only where WaaS answers are attested.
+      const { wallet } = createWallet({ trustedPcr0s: ['1'.repeat(96)] });
+      await wallet.signInAsGuest();
+      const state = await startGoogleLink(wallet);
+      // The sign-in that lists the guest's wallets, right before they are moved.
+      const listing = holdNext('CompleteAuth');
+      const linked = wallet.completeOidcRedirectLink({ callbackUrl: state }).catch(() => {});
+      await listing.requestSent;
+
+      const calls = {
+        createWallet: () => wallet.createWallet(),
+        claimWallet: () => wallet.claimWallet({ walletId: 'preallocated' }),
+        importEncryptedWallet: () =>
+          wallet.importEncryptedWallet({
+            walletType: WalletType.Ethereum,
+            keyMaterial: {
+              keyId: 'key-1',
+              cipherSuite: WalletImportCipherSuite.P256Sha256Aes256Gcm,
+              encapsulatedKey: 'AQID',
+              ciphertext: 'AQID'
+            }
+          })
+      };
+      const added = calls[call]().catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      listing.release();
+      await Promise.all([linked, added]);
+
+      const methods = waas.methods();
+      expect(methods.lastIndexOf(sent)).toBeGreaterThan(methods.indexOf('LinkAndSwitchAccount'));
+      expect(methods.indexOf('LinkAndSwitchAccount')).toBeGreaterThan(-1);
+    }
+  );
 
   it('makes a guest sign-in wait for a guest link that is running', async () => {
     const waas = installWaas();

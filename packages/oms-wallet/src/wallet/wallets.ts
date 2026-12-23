@@ -31,6 +31,7 @@ import {
   TransportPurpose as GeneratedTransportPurpose
 } from '../generated/waas.gen.js';
 import { WalletOperation } from '../operations.js';
+import { inTurn } from '../signedFetch.js';
 import { WalletImportCipherSuite as WalletImportCipherSuiteValues } from '../types/waas.js';
 import { requireList } from '../utils/invalidResponse.js';
 import {
@@ -59,7 +60,8 @@ export class Wallets {
   constructor(
     private readonly api: WaasApi,
     private readonly sessions: Sessions,
-    private readonly calls: WalletCalls
+    private readonly calls: WalletCalls,
+    private readonly guestLockName: string
   ) {}
 
   /** Requests an existing wallet by its server-side ID. Does not activate it. */
@@ -75,13 +77,15 @@ export class Wallets {
    */
   async claim(at: State, walletId: string): Promise<WalletAccount> {
     const params: ClaimWalletRequest = { walletId };
-    return unconfirmedUnlessRefused(
-      WalletOperation.claimWallet,
-      walletMayExist('claimed'),
-      async (signal) => {
-        const response = await this.api.auth(at).claimWallet(params, undefined, signal);
-        return fromGeneratedWallet(response.wallet);
-      }
+    return this.inGuestTurn(at, () =>
+      unconfirmedUnlessRefused(
+        WalletOperation.claimWallet,
+        walletMayExist('claimed'),
+        async (signal) => {
+          const response = await this.api.auth(at).claimWallet(params, undefined, signal);
+          return fromGeneratedWallet(response.wallet);
+        }
+      )
     );
   }
 
@@ -91,13 +95,15 @@ export class Wallets {
       networkFamily: toGeneratedNetworkFamily(type),
       reference
     };
-    return unconfirmedUnlessRefused(
-      WalletOperation.createWallet,
-      walletMayExist('created'),
-      async (signal) => {
-        const response = await this.api.auth(at).createWallet(params, undefined, signal);
-        return fromGeneratedWallet(response.wallet);
-      }
+    return this.inGuestTurn(at, () =>
+      unconfirmedUnlessRefused(
+        WalletOperation.createWallet,
+        walletMayExist('created'),
+        async (signal) => {
+          const response = await this.api.auth(at).createWallet(params, undefined, signal);
+          return fromGeneratedWallet(response.wallet);
+        }
+      )
     );
   }
 
@@ -310,14 +316,25 @@ export class Wallets {
       keyMaterial,
       reference: params.reference
     };
-    return unconfirmedUnlessRefused(
-      WalletOperation.importWallet,
-      walletMayExist('imported'),
-      async (signal) => {
-        const response = await client.importWallet(request, undefined, signal);
-        return fromGeneratedWallet(response.wallet);
-      }
+    return this.inGuestTurn(at, () =>
+      unconfirmedUnlessRefused(
+        WalletOperation.importWallet,
+        walletMayExist('imported'),
+        async (signal) => {
+          const response = await client.importWallet(request, undefined, signal);
+          return fromGeneratedWallet(response.wallet);
+        }
+      )
     );
+  }
+
+  /**
+   * A guest's upgrade moves the wallets it lists, so a guest gets a new wallet only in turn with it.
+   * A guest sign-in already holds the turn, and its state is no session yet.
+   */
+  private inGuestTurn<T>(at: State, request: () => Promise<T>): Promise<T> {
+    const isGuest = at instanceof Session && at.signIn.auth.type === 'guest';
+    return isGuest ? inTurn(this.guestLockName, undefined, request) : request();
   }
 
   private async listPages(at: State, startCursor?: string): Promise<Array<WalletAccount>> {

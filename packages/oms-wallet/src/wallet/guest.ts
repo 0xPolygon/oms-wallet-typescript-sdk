@@ -315,7 +315,10 @@ export class Guest {
     });
   }
 
-  /** Runs `action` once no other guest sign-in or guest link is running, in this tab or another. */
+  /**
+   * Runs `action` once no other guest sign-in, guest link or guest wallet request is running, in
+   * this tab or another.
+   */
   private inTurn<T>(action: () => Promise<T>): Promise<T> {
     return inTurn(this.lockName, undefined, action);
   }
