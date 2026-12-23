@@ -16,6 +16,7 @@ import { requireAddressChecksum } from './evmAddress.js';
 import { invalidResponseError } from './invalidResponse.js';
 
 export function toGeneratedSmartSessionGrant(grant: SmartSessionGrant, index: number): Grant {
+  requireKnownGrantFields(grant, `grants[${index}]`);
   requireGrantAddressChecksums(grant, `grants[${index}]`);
   switch (grant.kind) {
     case 'nativeTransfer':
@@ -87,6 +88,47 @@ export function toGeneratedSmartSessionGrant(grant: SmartSessionGrant, index: nu
       throw new OMSWalletValidationError({
         message: `Grant kind ${JSON.stringify(grant.kind)} cannot be authorized by this SDK version`
       });
+  }
+}
+
+const constraintFields = ['operation', 'value', 'cumulative'];
+const grantFields: Readonly<Record<Exclude<SmartSessionGrant['kind'], 'unknown'>, string[]>> = {
+  nativeTransfer: ['kind', 'to', 'limit'],
+  erc20Transfer: ['kind', 'token', 'to', 'limit', 'cumulative'],
+  contractCall: ['kind', 'to', 'signature', 'params'],
+  typedDataSign: ['kind', 'domain', 'types', 'primaryType', 'fields', 'maxUses', 'window']
+};
+
+/**
+ * Refuses a field the grant's kind does not have: left out of the request, a misspelled limit or
+ * recipient would authorize more than was asked for.
+ */
+function requireKnownGrantFields(grant: SmartSessionGrant, field: string): void {
+  const check = (value: object | undefined, path: string, known: string[]) => {
+    const unknown = Object.keys(value ?? {}).find((key) => !known.includes(key));
+    if (unknown !== undefined) {
+      throw new OMSWalletValidationError({ message: `${path}.${unknown} is not a grant field` });
+    }
+  };
+  if (grant.kind === 'unknown' || !Object.hasOwn(grantFields, grant.kind)) return;
+  check(grant, field, grantFields[grant.kind]);
+  if (grant.kind === 'contractCall') {
+    grant.params?.forEach((param, i) =>
+      check(param, `${field}.params[${i}]`, ['name', 'type', ...constraintFields])
+    );
+  }
+  if (grant.kind === 'typedDataSign') {
+    check(grant.domain, `${field}.domain`, [
+      'name',
+      'version',
+      'chainId',
+      'verifyingContract',
+      'salt'
+    ]);
+    grant.fields?.forEach((constraint, i) =>
+      check(constraint, `${field}.fields[${i}]`, ['path', ...constraintFields])
+    );
+    check(grant.window, `${field}.window`, ['start', 'duration', 'maxUses']);
   }
 }
 

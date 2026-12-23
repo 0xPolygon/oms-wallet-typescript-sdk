@@ -85,7 +85,7 @@ export class Access {
     return this.calls.run(WalletOperation.getIdToken, undefined, () => {
       const fields = {
         ttlSeconds: params.ttlSeconds,
-        customClaims: jsonCopy(params.customClaims)
+        customClaims: jsonCopy(params.customClaims, 'customClaims')
       };
       return async ({ waas, walletId }) => (await waas.getIDToken({ ...fields, walletId })).idToken;
     });
@@ -106,7 +106,7 @@ export class Access {
     return this.calls.run(operation, WalletType.Ethereum, () => {
       const fields = {
         credentialId: params.credentialId,
-        grants: { entries: jsonCopy(params.grants.map(toGeneratedSmartSessionGrant)) },
+        grants: { entries: jsonCopy(params.grants.map(toGeneratedSmartSessionGrant), 'grants') },
         expiry: params.expiresAt,
         chainId: requireNetworkId(params.network).toString(),
         sessionId: params.sessionId

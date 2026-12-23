@@ -76,6 +76,19 @@ export class WalletCalls {
 }
 
 /** A copy of `value` as it would be sent, so later changes to the caller's objects have no effect. */
-export function jsonCopy<T>(value: T): T {
-  return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
+export function jsonCopy<T>(value: T, field: string): T {
+  if (value === undefined) return value;
+  const paths = new WeakMap<object, string>();
+  const json = JSON.stringify(value, function (this: object, key, item: unknown) {
+    const parent = paths.get(this);
+    const step = Array.isArray(this) ? `[${key}]` : `.${key}`;
+    const path = parent === undefined ? field : parent + step;
+    // JSON would write it as null, which WaaS can read as no limit.
+    if (typeof item === 'number' && !Number.isFinite(item)) {
+      throw new Error(`${path} must be a finite number`);
+    }
+    if (typeof item === 'object' && item !== null) paths.set(item, path);
+    return item;
+  });
+  return JSON.parse(json) as T;
 }

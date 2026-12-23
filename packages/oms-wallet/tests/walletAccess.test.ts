@@ -251,6 +251,71 @@ describe('WalletClient remote access', () => {
     expect(waas.requests).toHaveLength(0);
   });
 
+  it('refuses a grant field it does not know, naming it, before any request', async () => {
+    const { waas, wallet } = await setup();
+    const transfer = { kind: 'nativeTransfer', limit: 1n };
+    const call = { kind: 'contractCall', to: ADDRESS_2, signature: 'mint(address to)' };
+    const typed = { kind: 'typedDataSign', domain: { chainId: 137 }, types: {}, primaryType: 'X' };
+    const constraint = { operation: 'equal', value: '1' };
+    const window = { start: EXPIRES_AT, duration: 60, maxUses: 1 };
+    const cases: Array<[object, string]> = [
+      [{ ...transfer, recipient: ADDRESS_1 }, 'recipient'],
+      [{ kind: 'erc20Transfer', token: ADDRESS_2, limit: 1n, cummulative: true }, 'cummulative'],
+      [{ ...call, param: [] }, 'param'],
+      [
+        { ...call, params: [{ ...constraint, name: 'to', type: 'uint8', op: 'x' }] },
+        'params[0].op'
+      ],
+      [{ ...typed, maxUse: 1 }, 'maxUse'],
+      [{ ...typed, domain: { chainId: 137, contract: ADDRESS_1 } }, 'domain.contract'],
+      [{ ...typed, fields: [{ ...constraint, path: 'a', total: true }] }, 'fields[0].total'],
+      [{ ...typed, window: { ...window, uses: 1 } }, 'window.uses']
+    ];
+
+    for (const [grant, field] of cases) {
+      await expect(wallet.authorizeRemoteAccess(authorizeParams([grant]))).rejects.toMatchObject({
+        code: 'OMS_VALIDATION_ERROR',
+        message: `grants[0].${field} is not a grant field`
+      });
+    }
+    expect(waas.requests).toHaveLength(0);
+  });
+
+  it('refuses a number JSON would turn into null, naming it, before any request', async () => {
+    const { waas, wallet } = await setup();
+    const typed = { kind: 'typedDataSign', domain: { chainId: 137 }, types: {}, primaryType: 'X' };
+    const window = { start: EXPIRES_AT, duration: Number.POSITIVE_INFINITY, maxUses: 1 };
+    const cases: Array<[() => Promise<unknown>, string]> = [
+      [
+        () => wallet.authorizeRemoteAccess(authorizeParams([{ ...typed, maxUses: Number.NaN }])),
+        'grants[0].typedDataSign.maxUses'
+      ],
+      [
+        () => wallet.authorizeRemoteAccess(authorizeParams([{ ...typed, window }])),
+        'grants[0].typedDataSign.window.duration'
+      ],
+      [() => wallet.getIdToken({ customClaims: { quota: Number.NaN } }), 'customClaims.quota'],
+      [
+        () =>
+          wallet.callContract({
+            network: Networks.polygon,
+            contractAddress: ADDRESS_2,
+            method: 'mint',
+            args: [{ type: 'uint256', value: Number.NaN }]
+          }),
+        'args[0].value'
+      ]
+    ];
+
+    for (const [call, field] of cases) {
+      await expect(call()).rejects.toMatchObject({
+        code: 'OMS_VALIDATION_ERROR',
+        message: `${field} must be a finite number`
+      });
+    }
+    expect(waas.requests).toHaveLength(0);
+  });
+
   it('sends every grant kind in its v1.3.0 wire shape', async () => {
     const { waas, wallet } = await setup();
     waas.on('AuthorizeRemoteAccess', () =>

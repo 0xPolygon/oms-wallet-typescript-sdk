@@ -155,7 +155,7 @@ export class Transactions {
         network,
         contract: params.contractAddress,
         method: params.method,
-        args: jsonCopy(params.args),
+        args: jsonCopy(params.args, 'args'),
         mode: toGeneratedTransactionMode(TransactionMode.Native),
         maxBurn: tronMaxBurnRequest(maxBurn)
       };
@@ -182,7 +182,7 @@ export class Transactions {
         network: requireNetworkId(network).toString(),
         contract: params.contractAddress,
         method: params.method,
-        args: jsonCopy(params.args),
+        args: jsonCopy(params.args, 'args'),
         mode: toGeneratedTransactionMode(params.mode ?? TransactionMode.Relayer)
       };
       requireAddressChecksum(fields.contract, 'contractAddress');
