@@ -343,7 +343,11 @@ export class EngineCore {
     const delays = this.config.executeResendDelaysMs ?? [1000, 2000, 4000];
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const result = parseWaas(schema, await this.call(state, 'Execute', params, access));
+        // A resend takes API access again: the gateway may have refused the first token.
+        const result = parseWaas(
+          schema,
+          await this.call(state, 'Execute', params, attempt === 0 ? access : undefined)
+        );
         op.status = result.status === 'quoted' ? 'unknown' : result.status;
         if (result.txnHash) op.txnHash = result.txnHash;
         break;

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { UpstreamError, WalletError, describeOperation } from '@polygonlabs/oms-server-wallet-sdk';
 
 import { sdkHarness, EVM_TRANSFER } from './helpers.js';
+import type { ApiAccess } from '../src/apiAccess.js';
 
 async function editStored(
   store: ReturnType<typeof sdkHarness>['store'],
@@ -105,6 +106,34 @@ describe('EVM execution settlement', () => {
     expect(op.status).toBe('pending');
     expect(executes).toHaveLength(2);
     expect(executes[1]).toEqual(executes[0]);
+  });
+
+  it('takes API access again for each resend, in case the gateway refused the token', async () => {
+    const h = sdkHarness();
+    const prepared = await h.client.evm.prepareTransfer({
+      idempotencyKey: 'resend-token-1',
+      ...EVM_TRANSFER
+    });
+    let token = 'token-1';
+    h.remote.authorize = async () => ({ projectId: 'prj_test', token });
+    const request = h.remote.request.bind(h.remote);
+    const sent: string[] = [];
+    h.remote.request = async (method, body, credential, access?: ApiAccess) => {
+      if (method === 'Execute') {
+        sent.push((access ?? (await h.remote.authorize())).token);
+        if (sent.length === 1) {
+          token = 'token-2';
+          throw new WalletError('UPSTREAM_UNAVAILABLE', 'The gateway refused the token.', 502);
+        }
+      }
+      return request(method, body, credential);
+    };
+    const op = await h.client.evm.execute({
+      idempotencyKey: 'resend-token-1',
+      reviewId: prepared.reviewId!
+    });
+    expect(op.status).toBe('pending');
+    expect(sent).toEqual(['token-1', 'token-2']);
   });
 
   it('does not take a refusal after an earlier send as proof nothing was sent', async () => {
