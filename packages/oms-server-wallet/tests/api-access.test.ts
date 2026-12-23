@@ -138,6 +138,26 @@ describe('bearer requests', () => {
     expect(source.rejected).toEqual(['test-token']);
   });
 
+  it('never follows a redirect from the wallet service', async () => {
+    const fetcher = vi.fn<typeof fetch>(
+      async () =>
+        new Response(null, { status: 307, headers: { Location: 'https://other.example' } })
+    );
+    const transport = new WaasTransport(
+      new StaticAccess(),
+      environment,
+      { allowDebugEnclave: true },
+      fetcher
+    );
+    const credential = await generateCredential();
+    credential.nonce = '1';
+    await expect(transport.request('ListWallets', {}, credential)).rejects.toMatchObject({
+      code: 'UPSTREAM_REDIRECT'
+    });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[0][1]?.redirect).toBe('manual');
+  });
+
   it('sends indexer calls with the bearer token and drops a refused one', async () => {
     let headers: Headers | undefined;
     const source = new StaticAccess();
