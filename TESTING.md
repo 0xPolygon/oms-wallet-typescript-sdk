@@ -6,15 +6,14 @@ How testing works in this repo. `AGENTS.md` points here so agents know how to ve
 > to that package, and SDK-scoped scripts (`test`, `test:types`, `test:watch`, `check:public-api`,
 > `generate:api`, `check:api`) run either from inside `packages/oms-wallet` or from the repo root with
 > `pnpm --filter @polygonlabs/oms-wallet <script>`. The root `pnpm test` runs the release-helper unit
-> tests, then every workspace package's `test` script (SDK, connector, smart-session example, Privy
-> import Worker).
+> tests, then every workspace package's `test` script.
 
 ## Frameworks & tools
 
 - **Test runner:** [Vitest](https://vitest.dev/) v4+
 - **Type tests:** `tsc --noEmit` via `test:types` (compile-time API assertions in `type-tests/`)
 - **Packaged API check:** TypeScript AST comparison of built declarations with a committed public API baseline
-- **No coverage enforcement** currently — focus is on behavioral correctness
+- **No coverage enforcement** in the core SDK — focus is on behavioral correctness
 - **Environment:** `dotenv` loaded via `vitest.config.ts`; tests run serially (`fileParallelism: false`)
 
 ## Unit tests
