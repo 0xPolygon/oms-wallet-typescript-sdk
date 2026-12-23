@@ -111,7 +111,8 @@ it on chain before treating funds as delivered. For `succeeded`, the receipt's r
 match the quote and its amount is at least the quoted minimum. For `refunded`, the refund belongs to
 this intent, is non-zero, goes to the wallet and is on the origin or destination chain; its token
 and amount are not checked, since a refund can be fee-adjusted or paid on the destination side.
-`'chain-verified'` (a completed recovery) means the SDK read the received amounts on chain itself.
+`'chain-verified'` (a completed recovery) means the SDK read the received amounts on chain itself,
+from one successful receipt: it is not a finality check.
 
 ## 3. Persistence & alarm scheduling contract
 
