@@ -59,6 +59,8 @@ type SendOptions = Pick<
 /** What one kind of send adds to the pipeline. */
 interface Send {
   network: Network | SolanaNetwork | TronNetwork;
+  /** The contract the transaction calls, or the token it moves; a native transfer has none. */
+  contract?: string;
   prepare: (waas: Waas, walletId: string) => Promise<PrepareResponse>;
 }
 
@@ -93,6 +95,7 @@ export class Transactions {
       };
       return {
         network,
+        contract: data === undefined || data === '0x' ? undefined : fields.to,
         prepare: (waas, walletId) => waas.prepareEthereumTransaction({ ...fields, walletId })
       };
     });
@@ -111,6 +114,7 @@ export class Transactions {
       };
       return {
         network,
+        contract: fields.asset,
         prepare: (waas, walletId) => waas.prepareSolanaTransfer({ ...fields, walletId })
       };
     });
@@ -132,6 +136,7 @@ export class Transactions {
       };
       return {
         network,
+        contract: data === undefined ? undefined : fields.to,
         prepare: async (waas, walletId) => {
           const prepared = await waas.prepareTronTransaction({ ...fields, walletId });
           requireTronMaxBurnFits(prepared, maxBurn);
@@ -155,6 +160,7 @@ export class Transactions {
       };
       return {
         network,
+        contract: fields.contract,
         prepare: async (waas, walletId) => {
           requireContractMethodName(fields.method);
           const prepared = await waas.prepareTronContractCall({ ...fields, walletId });
@@ -182,6 +188,7 @@ export class Transactions {
       requireArgAddressChecksums(fields.args);
       return {
         network,
+        contract: fields.contract,
         prepare: async (waas, walletId) => {
           requireContractMethodName(fields.method);
           return waas.prepareEthereumContractCall({ ...fields, walletId });
@@ -220,7 +227,11 @@ export class Transactions {
         statusPolling: params.statusPolling && Object.freeze({ ...params.statusPolling }),
         onPrepared: params.onPrepared
       };
-      const { network, prepare } = read();
+      const { network, contract, prepare } = read();
+      // Such a call would act on the wallet's own contract.
+      if (address && contract?.toLowerCase() === address.toLowerCase()) {
+        throw new Error("A contract call to the wallet's own address is not allowed");
+      }
       // Invalid options fail before anything is prepared.
       if (options.waitForStatus !== false) requirePollingOptions(options.statusPolling);
       return async ({ at, waas, walletId }) => {
@@ -314,14 +325,15 @@ export class Transactions {
     fallbackStatus: ExecuteResponse['status'],
     options: TransactionStatusPollingOptions = {}
   ): Promise<PolledStatus> {
-    const deadline = Date.now() + (options.timeoutMs ?? POLL_TIMEOUT_MS);
+    // A monotonic clock: the device's may be set while this waits.
+    const deadline = performance.now() + (options.timeoutMs ?? POLL_TIMEOUT_MS);
     let lastStatus: TransactionStatusResponse = {
       status: fromGeneratedTransactionStatus(fallbackStatus)
     };
     let completedPolls = 0;
 
     do {
-      if (completedPolls > 0 && Date.now() >= deadline) {
+      if (completedPolls > 0 && performance.now() >= deadline) {
         return { response: lastStatus, resolution: 'timed-out' };
       }
       lastStatus = await this.lookUp(at, txnId);
@@ -337,7 +349,7 @@ export class Transactions {
         completedPolls < (options.fastPollCount ?? FAST_POLL_COUNT)
           ? (options.fastIntervalMs ?? FAST_POLL_INTERVAL_MS)
           : (options.intervalMs ?? POLL_INTERVAL_MS);
-      const remainingMs = deadline - Date.now();
+      const remainingMs = deadline - performance.now();
       if (remainingMs <= 0) {
         return { response: lastStatus, resolution: 'timed-out' };
       }

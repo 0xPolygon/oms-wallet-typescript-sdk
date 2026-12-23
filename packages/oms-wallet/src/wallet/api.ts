@@ -6,7 +6,12 @@ import type { KeySlot, State } from './state.js';
 
 import { createAttestedFetch } from '../attestedFetch.js';
 import { Waas, WaasPublic } from '../generated/waas.gen.js';
-import { createDeadlineFetch, createSerialFetch, createSignedFetch } from '../signedFetch.js';
+import {
+  createDeadlineFetch,
+  createSerialFetch,
+  createSignedFetch,
+  redirectPolicy
+} from '../signedFetch.js';
 
 /** One key's signed requests: as they are, and attested when the environment has trusted PCR0s. */
 interface SignedFetches {
@@ -73,6 +78,7 @@ export class WaasApi {
     this.public = new WaasPublic(this.walletApiUrl, async (input, init) =>
       globalThis.fetch(input, {
         ...init,
+        redirect: redirectPolicy(),
         headers: {
           ...(init?.headers as Record<string, string> | undefined),
           'Api-Key': params.publishableKey()

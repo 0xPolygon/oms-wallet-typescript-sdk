@@ -328,3 +328,52 @@ describe('requests that must not be repeated blindly', () => {
     });
   });
 });
+
+describe('redirects', () => {
+  // Cloudflare Workers refuse `redirect: 'error'` while building the request.
+  class WorkersRequest {
+    constructor(_url: string, init?: RequestInit) {
+      if (init?.redirect === 'error') throw new TypeError('Invalid redirect value');
+    }
+  }
+
+  it.each([
+    ['error', globalThis.Request],
+    ['manual', WorkersRequest]
+  ])('are never followed: WaaS requests are sent with %s', async (redirect, request) => {
+    vi.stubGlobal('Request', request);
+    const waas = new FakeWaas();
+    const fetchMock = waas.install();
+    waas.on('IsValidMessageSignature', () => jsonResponse({ isValid: true }));
+    const storage = new MemoryStorageManager();
+    seedSession(storage, {});
+    const wallet = await restoreClient(
+      storage,
+      () =>
+        new WalletClientImpl({
+          publishableKey: 'publishable-key',
+          projectId: 'project-id',
+          environment: testEnvironment(),
+          storage,
+          redirectAuthStorage: new MemoryStorageManager(),
+          credentialSigner: new MockSigner(),
+          trustedPcr0s: ['1'.repeat(96)]
+        })
+    );
+
+    await wallet.isValidMessageSignature({
+      network: Networks.polygon,
+      message: 'hello',
+      signature: '0xsig'
+    });
+    // Signed; the fake holds no credential for the seeded session, so it is refused.
+    await wallet.listWallets().catch(() => {});
+
+    expect(waas.methods()).toEqual(
+      expect.arrayContaining(['ListWallets', 'IsValidMessageSignature'])
+    );
+    for (const [, init] of fetchMock.mock.calls) {
+      expect((init as RequestInit).redirect).toBe(redirect);
+    }
+  });
+});

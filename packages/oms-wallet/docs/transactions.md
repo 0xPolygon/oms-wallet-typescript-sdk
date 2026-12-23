@@ -89,6 +89,9 @@ const tx = await omsWallet.wallet.callContract({
 Pass the function name only (`'transfer'`, not `'transfer(address,uint256)'`). The wallet service
 builds the signature from the `args` types, and the SDK rejects a full signature locally.
 
+A contract call or token transfer on the active wallet's own address is rejected before any request,
+also when `sendTransaction` carries `data`. A plain native transfer to the wallet itself is allowed.
+
 ## Status
 
 `sendTransaction` and `callContract` prepare and execute the transaction, then poll the wallet API for

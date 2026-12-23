@@ -3,7 +3,8 @@
 In browsers, wallet API requests are signed with a non-extractable WebCrypto P-256 credential.
 Persisted session data contains wallet and auth metadata only; the browser credential stays managed
 by WebCrypto. Outside a browser, session metadata and the default signer's key are kept in memory
-unless you provide a custom `StorageManager` or `credentialSigner`.
+unless you provide a custom `StorageManager` or `credentialSigner`. Wallet API requests never follow
+redirects.
 
 ## Attestation
 

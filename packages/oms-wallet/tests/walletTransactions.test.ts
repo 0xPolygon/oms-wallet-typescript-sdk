@@ -371,6 +371,18 @@ describe('WalletClient Ethereum transactions', () => {
     if (!polling) expect(waas.requestsOf('TransactionStatus')).toHaveLength(1);
   });
 
+  it('stops waiting for a status on time when the device clock is set back', async () => {
+    const { waas, wallet } = await setup();
+    stubTransaction(waas, 'PrepareEthereumTransaction', {}, { status: 'pending' });
+    const start = Date.now();
+    let elapsed = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => start - (elapsed += 1_000));
+
+    await expect(
+      send(wallet, { statusPolling: { timeoutMs: 30, intervalMs: 5, fastIntervalMs: 5 } })
+    ).resolves.toMatchObject({ statusResolution: 'timed-out' });
+  });
+
   it.each([
     { timeoutMs: Number.NaN },
     { timeoutMs: -1 },
@@ -752,6 +764,78 @@ describe('WalletClient Execute refused before submission', () => {
       expect(waas.requestsOf('Execute')).toHaveLength(code === '7206' ? 3 : 1);
     }
   );
+});
+
+describe('calls on the active wallet itself', () => {
+  const SELF = CHECKSUMMED_ADDRESSES[0];
+  const TRON_SELF = 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL';
+  const lowerSelf = SELF.toLowerCase() as `0x${string}`;
+
+  it.each<[string, string, string, (wallet: WalletClientImpl) => Promise<unknown>]>([
+    [
+      'sendTransaction with data',
+      SELF,
+      'ethereum',
+      (wallet) =>
+        wallet.sendTransaction({ network: Networks.polygon, to: lowerSelf, data: '0x1234' })
+    ],
+    [
+      'callContract',
+      SELF,
+      'ethereum',
+      (wallet) =>
+        wallet.callContract({
+          network: Networks.polygon,
+          contractAddress: lowerSelf,
+          method: 'totalSupply'
+        })
+    ],
+    [
+      'sendSolanaTransfer',
+      SOL_ADDRESS,
+      'solana',
+      (wallet) => sendSol(wallet, { asset: SOL_ADDRESS })
+    ],
+    [
+      'sendTronTransaction with data',
+      TRON_SELF,
+      'tron',
+      (wallet) =>
+        wallet.sendTronTransaction({ network: TronNetworks.nile, to: TRON_SELF, data: '0x' })
+    ],
+    [
+      'callTronContract',
+      TRON_SELF,
+      'tron',
+      (wallet) =>
+        wallet.callTronContract({
+          network: TronNetworks.nile,
+          contractAddress: TRON_SELF,
+          method: 'totalSupply'
+        })
+    ]
+  ])('refuses %s before any request', async (_, address, type, call) => {
+    const waas = new FakeWaas();
+    waas.install();
+    const wallet = await createWalletWithSession(address, type as WalletType);
+
+    await expect(call(wallet)).rejects.toMatchObject({
+      code: 'OMS_VALIDATION_ERROR',
+      message: "A contract call to the wallet's own address is not allowed"
+    });
+    expect(waas.requests).toEqual([]);
+  });
+
+  it('sends a plain native transfer to the wallet itself', async () => {
+    const { waas, wallet } = await setup(SELF);
+    stubTransaction(waas, 'PrepareEthereumTransaction');
+
+    for (const data of [undefined, '0x']) {
+      await send(wallet, { to: SELF, value: 1n, data, waitForStatus: false });
+    }
+
+    expect(waas.requestsOf('Execute')).toHaveLength(2);
+  });
 });
 
 describe('EVM address checksums', () => {

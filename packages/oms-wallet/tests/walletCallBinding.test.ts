@@ -29,6 +29,7 @@ const addresses = {
 type Family = keyof typeof addresses;
 
 const contract = '0x2222222222222222222222222222222222222222';
+const tronContract = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
 const sendOptions = () => ({ waitForStatus: false, statusPolling: { timeoutMs: 1_000 } });
 
 /** Every send and sign method: its params, a change to all of them, and the request they make. */
@@ -100,7 +101,7 @@ const calls: Array<{
     method: 'PrepareTronTransaction',
     params: () => ({
       network: TronNetworks.nile,
-      to: addresses.tron,
+      to: tronContract,
       value: 1n,
       data: '0x12',
       maxBurn: 1_000_000n,
@@ -115,7 +116,7 @@ const calls: Array<{
     },
     request: {
       network: 'tron:nile',
-      to: addresses.tron,
+      to: tronContract,
       value: '1',
       data: '0x12',
       maxBurn: '1000000'
@@ -128,7 +129,7 @@ const calls: Array<{
     method: 'PrepareTronContractCall',
     params: () => ({
       network: TronNetworks.nile,
-      contractAddress: addresses.tron,
+      contractAddress: tronContract,
       method: 'transfer',
       args: [{ type: 'uint256', value: '1' }],
       maxBurn: 1_000_000n,
@@ -143,7 +144,7 @@ const calls: Array<{
     },
     request: {
       network: 'tron:nile',
-      contract: addresses.tron,
+      contract: tronContract,
       method: 'transfer',
       args: [{ type: 'uint256', value: '1' }],
       maxBurn: '1000000'
