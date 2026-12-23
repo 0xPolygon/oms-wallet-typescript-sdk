@@ -35,7 +35,7 @@ describe('AWS Nitro attestation verification', () => {
     const staleNow = new Date(new Date(fixture.now).getTime() + 6 * 60 * 1_000);
 
     await expect(verifyFixture({ now: staleNow })).rejects.toThrow(
-      'timestamp is outside the accepted freshness window'
+      /timestamp is outside the accepted freshness window: it is 3\d\d s apart, so this device clock may be wrong/
     );
   });
 

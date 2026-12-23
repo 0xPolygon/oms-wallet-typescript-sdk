@@ -89,8 +89,12 @@ export async function verifyAttestationDocument(
   const document = decodeAttestationPayload(signedDocument.payload, decoder);
   const now = params.now ?? new Date();
 
-  if (Math.abs(now.getTime() - document.timestamp) > maxAttestationAgeMs) {
-    throw new Error('WaaS attestation timestamp is outside the accepted freshness window');
+  const ageMs = now.getTime() - document.timestamp;
+  if (Math.abs(ageMs) > maxAttestationAgeMs) {
+    throw new Error(
+      'WaaS attestation timestamp is outside the accepted freshness window: it is ' +
+        `${Math.round(Math.abs(ageMs) / 1_000)} s apart, so this device clock may be wrong`
+    );
   }
 
   const policy = params.policy ?? 'pinned';
