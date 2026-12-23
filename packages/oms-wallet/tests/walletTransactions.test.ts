@@ -252,6 +252,21 @@ describe('WalletClient Ethereum transactions', () => {
     });
   });
 
+  it('leaves out the formatted balance of a token whose decimals are unknown', async () => {
+    const { waas, wallet } = await setup();
+    const fee = evmFee('USDC', '1', 6, USDC);
+    delete (fee.token as { decimals?: number }).decimals;
+    stubTransaction(waas, 'PrepareEthereumTransaction', { feeOptions: [fee] });
+    waas.on('GetTokenBalancesDetails', () => evmBalances({ [USDC]: '5000000' }));
+    const selectFeeOption = vi.fn<FeeOptionSelector>((options) => options[0]!.selection);
+
+    await send(wallet, { selectFeeOption, waitForStatus: false });
+
+    const [option] = selectFeeOption.mock.calls[0]![0];
+    expect(option).toMatchObject({ availableRaw: '5000000' });
+    expect(option!.available).toBeUndefined();
+  });
+
   it('lets a custom selector acknowledge a sponsored transaction and executes without a fee option', async () => {
     const { waas, wallet } = await setup();
     stubTransaction(waas, 'PrepareEthereumTransaction', {

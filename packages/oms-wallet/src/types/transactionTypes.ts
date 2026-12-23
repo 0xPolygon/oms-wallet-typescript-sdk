@@ -14,7 +14,9 @@ export type FeeOptionWithBalance = {
   feeOption: FeeOption;
   selection: FeeOptionSelection;
   balance?: TokenBalance;
+  /** The balance in the token's units; absent when its decimals are unknown. */
   available?: string;
+  /** The balance in base units. */
   availableRaw?: string;
   decimals?: number;
 };

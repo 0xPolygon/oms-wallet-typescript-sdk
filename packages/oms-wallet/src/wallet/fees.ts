@@ -240,8 +240,9 @@ function formatTokenAmount(
   value: string | undefined,
   decimals: number | undefined
 ): string | undefined {
+  // Without the token's decimals, base units would read as a formatted amount.
   if (value === undefined || decimals === undefined) {
-    return value;
+    return undefined;
   }
 
   try {
