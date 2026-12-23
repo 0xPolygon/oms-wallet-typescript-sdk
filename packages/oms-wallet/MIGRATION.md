@@ -124,6 +124,20 @@ zero. Code that builds these types itself, such as a test double of `IndexerClie
 falling back if WaaS refuses that suite. Code that calls `getWalletImportRecipientKey` and
 `importEncryptedWallet` itself passes its own `cipherSuite` and is unchanged.
 
+### Other calls and failures that changed
+
+- A contract call or token transfer on the active wallet's own address, including `sendTransaction`
+  with `data`, is refused with `OMS_VALIDATION_ERROR`.
+- `authorizeRemoteAccess` refuses a grant field its kind does not have, and grants, custom claims
+  and contract call `args` refuse `NaN` and `Infinity`.
+- A credential signer that throws fails the call with `OMS_STORAGE_ERROR`. Whatever `onPrepared`,
+  `selectFeeOption`, `assignUrl` or `replaceUrl` throws is an `OMS_VALIDATION_ERROR` with it as
+  `cause`.
+- `listWallets`, `useWallet`, `createWallet` and `claimWallet` verify the enclave attestation, like
+  sign-in.
+- A fee option of a token with unknown decimals has no `available`; use `availableRaw`.
+- WaaS requests do not follow HTTP redirects.
+
 ## 0.4.0
 
 ### Active wallet replaces `walletAddress`
