@@ -132,8 +132,8 @@ await omsWallet.wallet.sendTransaction({
 })
 ```
 
-To store the transaction ID before anything is submitted, pass `onPrepared`. It runs after the
-wallet API prepares the transaction and before `selectFeeOption`; throwing from it stops the
+To store the transaction ID before anything is submitted, pass `onPrepared`; every send and
+contract call takes it. It runs after the wallet API prepares the transaction and before `selectFeeOption`; throwing from it stops the
 transaction. A transaction whose fee is declined has already reported its `txnId`.
 
 ```typescript

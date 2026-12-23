@@ -81,8 +81,8 @@ export type SendTransactionBase = {
   statusPolling?: TransactionStatusPollingOptions;
   /**
    * Called with the transaction ID once the wallet service has prepared it and before it is
-   * executed, so the ID
-   * can be stored before anything is submitted. Throwing or rejecting stops the transaction.
+   * executed, so the ID can be stored before anything is submitted. Throwing or rejecting stops
+   * the transaction.
    */
   onPrepared?: (txnId: string) => void | Promise<void>;
 };
@@ -118,6 +118,8 @@ export type SendSolanaTransferParams = {
   selectFeeOption?: FeeOptionSelector;
   waitForStatus?: boolean;
   statusPolling?: TransactionStatusPollingOptions;
+  /** As `SendTransactionBase.onPrepared`. */
+  onPrepared?: (txnId: string) => void | Promise<void>;
 };
 
 /**
@@ -144,6 +146,8 @@ export type SendTronTransactionParams = {
   selectFeeOption?: FeeOptionSelector;
   waitForStatus?: boolean;
   statusPolling?: TransactionStatusPollingOptions;
+  /** As `SendTransactionBase.onPrepared`. */
+  onPrepared?: (txnId: string) => void | Promise<void>;
 };
 
 /**
@@ -171,4 +175,6 @@ export type CallTronContractParams = {
   selectFeeOption?: FeeOptionSelector;
   waitForStatus?: boolean;
   statusPolling?: TransactionStatusPollingOptions;
+  /** As `SendTransactionBase.onPrepared`. */
+  onPrepared?: (txnId: string) => void | Promise<void>;
 };

@@ -49,6 +49,20 @@ export interface UseSendTransactionResult {
   reset: () => void;
 }
 
+/** `params`, with the transaction ID also reported to the hook. */
+function reportingId<P extends Pick<SendTransactionParams, 'onPrepared'>>(
+  params: P,
+  prepared: (txnId: string) => void
+): P {
+  return {
+    ...params,
+    onPrepared: async (txnId: string) => {
+      prepared(txnId);
+      await params.onPrepared?.(txnId);
+    }
+  };
+}
+
 /**
  * One transaction at a time for each wallet client, across components: a call is refused while one is
  * `pending`, or while the wallet's last one is `unknown`. Reloading the page forgets this.
@@ -69,19 +83,15 @@ export function useSendTransaction(): UseSendTransactionResult {
   const send = useCallback(
     (params: SendTransactionParams) =>
       store.track(owner, (prepared) =>
-        omsWallet.wallet.sendTransaction({
-          ...params,
-          onPrepared: async (txnId) => {
-            prepared(txnId);
-            await params.onPrepared?.(txnId);
-          }
-        })
+        omsWallet.wallet.sendTransaction(reportingId(params, prepared))
       ),
     [omsWallet, store, owner]
   ) as WalletClient['sendTransaction'];
   const callContract = useCallback(
     (params: Parameters<WalletClient['callContract']>[0]) =>
-      store.track(owner, () => omsWallet.wallet.callContract(params)),
+      store.track(owner, (prepared) =>
+        omsWallet.wallet.callContract(reportingId(params, prepared))
+      ),
     [omsWallet, store, owner]
   );
   const reset = useCallback(() => store.reset(owner), [store, owner]);

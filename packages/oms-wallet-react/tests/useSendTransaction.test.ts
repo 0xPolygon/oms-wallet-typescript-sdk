@@ -36,36 +36,50 @@ function setup() {
 }
 
 describe('useSendTransaction', () => {
-  it('is pending with the txnId once prepared, then succeeded', async () => {
-    const { result, wallet } = setup();
-    const execution = deferred<SendTransactionResponse>();
-    wallet.sendTransaction.mockImplementation(async (params: SendTransactionParams) => {
-      await params.onPrepared?.('txn-1');
-      return execution.promise;
-    });
-    const prepared: string[] = [];
+  it.each(['send', 'callContract'] as const)(
+    '%s is pending with the txnId once prepared, then succeeded',
+    async (method) => {
+      const { result, wallet } = setup();
+      const execution = deferred<SendTransactionResponse>();
+      const run = async (params: Pick<SendTransactionParams, 'onPrepared'>) => {
+        await params.onPrepared?.('txn-1');
+        return execution.promise;
+      };
+      wallet.sendTransaction.mockImplementation(run);
+      wallet.callContract.mockImplementation(run);
+      const prepared: string[] = [];
+      const onPrepared = (id: string) => void prepared.push(id);
 
-    let sent!: Promise<SendTransactionResponse>;
-    await act(async () => {
-      sent = result.current.send({ ...transfer, onPrepared: (id) => void prepared.push(id) });
-    });
-    expect(result.current.state).toEqual({ status: 'pending', txnId: 'txn-1' });
-    act(() => result.current.reset());
-    expect(result.current.state.status).toBe('pending');
+      let sent!: Promise<SendTransactionResponse>;
+      await act(async () => {
+        sent =
+          method === 'send'
+            ? result.current.send({ ...transfer, onPrepared })
+            : result.current.callContract({
+                network: Networks.amoy,
+                contractAddress: transfer.to,
+                method: 'mint',
+                onPrepared
+              });
+      });
+      expect(result.current.state).toEqual({ status: 'pending', txnId: 'txn-1' });
+      act(() => result.current.reset());
+      expect(result.current.state.status).toBe('pending');
 
-    await act(async () => {
-      execution.resolve(executed);
-      await sent;
-    });
-    expect(result.current.state).toEqual({
-      status: 'succeeded',
-      txnId: 'txn-1',
-      txnHash: '0xhash'
-    });
-    expect(prepared).toEqual(['txn-1']);
-    act(() => result.current.reset());
-    expect(result.current.state).toEqual({ status: 'idle' });
-  });
+      await act(async () => {
+        execution.resolve(executed);
+        await sent;
+      });
+      expect(result.current.state).toEqual({
+        status: 'succeeded',
+        txnId: 'txn-1',
+        txnHash: '0xhash'
+      });
+      expect(prepared).toEqual(['txn-1']);
+      act(() => result.current.reset());
+      expect(result.current.state).toEqual({ status: 'idle' });
+    }
+  );
 
   it('refuses a second transaction in the same tick', async () => {
     const { result, wallet } = setup();

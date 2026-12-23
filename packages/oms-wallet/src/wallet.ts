@@ -584,6 +584,8 @@ export interface WalletClient {
     selectFeeOption?: FeeOptionSelector;
     waitForStatus?: boolean;
     statusPolling?: TransactionStatusPollingOptions;
+    /** As `SendTransactionBase.onPrepared`. */
+    onPrepared?: (txnId: string) => void | Promise<void>;
   }): Promise<SendTransactionResponse>;
   getTransactionStatus(params: { txnId: string }): Promise<TransactionStatusResponse>;
   inspectRemoteCredential(params: { credentialId: string }): Promise<RemoteCredentialMetadata>;

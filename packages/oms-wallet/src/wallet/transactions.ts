@@ -53,13 +53,12 @@ const POLL_TIMEOUT_MS = 60_000;
 
 type SendOptions = Pick<
   SendSolanaTransferParams,
-  'selectFeeOption' | 'waitForStatus' | 'statusPolling'
+  'selectFeeOption' | 'waitForStatus' | 'statusPolling' | 'onPrepared'
 >;
 
 /** What one kind of send adds to the pipeline. */
 interface Send {
   network: Network | SolanaNetwork | TronNetwork;
-  onPrepared?: (txnId: string) => void | Promise<void>;
   prepare: (waas: Waas, walletId: string) => Promise<PrepareResponse>;
 }
 
@@ -81,7 +80,6 @@ export class Transactions {
     const operation = WalletOperation.sendTransaction;
     return this.send(operation, WalletType.Ethereum, params, () => {
       const network = Object.freeze({ ...params.network });
-      const { onPrepared } = params;
       requireAddressChecksum(params.to, 'to');
       requireWeiValue(params.value);
       const data =
@@ -95,7 +93,6 @@ export class Transactions {
       };
       return {
         network,
-        onPrepared,
         prepare: (waas, walletId) => waas.prepareEthereumTransaction({ ...fields, walletId })
       };
     });
@@ -220,15 +217,16 @@ export class Transactions {
       const options = {
         selectFeeOption: params.selectFeeOption,
         waitForStatus: params.waitForStatus,
-        statusPolling: params.statusPolling && Object.freeze({ ...params.statusPolling })
+        statusPolling: params.statusPolling && Object.freeze({ ...params.statusPolling }),
+        onPrepared: params.onPrepared
       };
-      const { network, onPrepared, prepare } = read();
+      const { network, prepare } = read();
       // Invalid options fail before anything is prepared.
       if (options.waitForStatus !== false) requirePollingOptions(options.statusPolling);
       return async ({ at, waas, walletId }) => {
         const prepared = await prepare(waas, walletId);
         const wallet = { id: walletId, address };
-        return this.execute({ at, operation, wallet, prepared, network, onPrepared, ...options });
+        return this.execute({ at, operation, wallet, prepared, network, ...options });
       };
     });
   }
@@ -245,7 +243,6 @@ export class Transactions {
       wallet: { id: string; address?: string };
       prepared: PrepareResponse;
       network: Send['network'];
-      onPrepared?: Send['onPrepared'];
     }
   ): Promise<SendTransactionResponse> {
     const { at } = params;

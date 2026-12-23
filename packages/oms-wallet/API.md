@@ -248,6 +248,10 @@ claimWallet(params: {
 
 ### `WalletClient.createWallet`
 
+Creates a wallet and makes it the active one. `OMS_WALLET_OUTCOME_UNCONFIRMED` means it may
+have been created: check `listWallets` before trying again. The same holds for `claimWallet`
+and the imports.
+
 ```typescript
 createWallet(params?: {
     walletType?: WalletType;
@@ -362,6 +366,10 @@ inspectRemoteCredential(params: {
 ```
 
 ### `WalletClient.authorizeRemoteAccess`
+
+Gives a remote credential access to the active wallet. `OMS_WALLET_OUTCOME_UNCONFIRMED` means
+the access may have been authorized: call `listAccess` and revoke the entry you do not
+recognise before trying again.
 
 ```typescript
 authorizeRemoteAccess(params: AuthorizeRemoteAccessParams): Promise<AuthorizedRemoteAccess>;
@@ -1588,6 +1596,7 @@ callContract(params: {
     selectFeeOption?: FeeOptionSelector;
     waitForStatus?: boolean;
     statusPolling?: TransactionStatusPollingOptions;
+    onPrepared?: (txnId: string) => void | Promise<void>;
 }): Promise<SendTransactionResponse>;
 ```
 
@@ -1762,6 +1771,7 @@ export type SendSolanaTransferParams = {
     selectFeeOption?: FeeOptionSelector;
     waitForStatus?: boolean;
     statusPolling?: TransactionStatusPollingOptions;
+    onPrepared?: (txnId: string) => void | Promise<void>;
 };
 ```
 
@@ -1782,6 +1792,7 @@ export type SendTronTransactionParams = {
     selectFeeOption?: FeeOptionSelector;
     waitForStatus?: boolean;
     statusPolling?: TransactionStatusPollingOptions;
+    onPrepared?: (txnId: string) => void | Promise<void>;
 };
 ```
 
@@ -1800,6 +1811,7 @@ export type CallTronContractParams = {
     selectFeeOption?: FeeOptionSelector;
     waitForStatus?: boolean;
     statusPolling?: TransactionStatusPollingOptions;
+    onPrepared?: (txnId: string) => void | Promise<void>;
 };
 ```
 
