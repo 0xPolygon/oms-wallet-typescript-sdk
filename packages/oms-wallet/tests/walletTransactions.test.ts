@@ -806,6 +806,17 @@ describe('calls on the active wallet itself', () => {
         })
     ],
     [
+      'callContract without 0x',
+      SELF,
+      'ethereum',
+      (wallet) =>
+        wallet.callContract({
+          network: Networks.polygon,
+          contractAddress: lowerSelf.slice(2) as `0x${string}`,
+          method: 'totalSupply'
+        })
+    ],
+    [
       'sendSolanaTransfer',
       SOL_ADDRESS,
       'solana',

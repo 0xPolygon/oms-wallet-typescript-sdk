@@ -230,7 +230,7 @@ export class Transactions {
       };
       const { network, contract, prepare } = read();
       // Such a call would act on the wallet's own contract.
-      if (address && contract?.toLowerCase() === address.toLowerCase()) {
+      if (address && contract && bareAddress(contract) === bareAddress(address)) {
         throw new Error("A contract call to the wallet's own address is not allowed");
       }
       // Invalid options fail before anything is prepared.
@@ -420,4 +420,9 @@ function requireTronMaxBurnFits(prepared: PrepareResponse, maxBurn: bigint | und
       `WaaS quoted a worst-case burn of ${quoted} sun, above the maxBurn cap of ${maxBurn}; nothing was sent`
     );
   }
+}
+
+/** For comparing addresses: WaaS takes an Ethereum address with or without `0x`, in any case. */
+function bareAddress(address: string): string {
+  return address.toLowerCase().replace(/^0x/, '');
 }

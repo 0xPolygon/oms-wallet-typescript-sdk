@@ -125,11 +125,6 @@ async function isPreconditionFailedResponse(response: Response): Promise<boolean
 }
 
 /**
- * Signs WaaS requests with `signer` and sends them with `send` (the global `fetch` by default).
- * `publishableKey` is read for each request, so a client can move to a rotated key of the same
- * project.
- */
-/**
  * The `redirect` of every WaaS request: a signed request is never sent on to another address.
  * Cloudflare Workers reject 'error'; 'manual' does not follow either.
  */
@@ -142,6 +137,11 @@ export function redirectPolicy(): RequestRedirect {
   }
 }
 
+/**
+ * Signs WaaS requests with `signer` and sends them with `send` (the global `fetch` by default).
+ * `publishableKey` is read for each request, so a client can move to a rotated key of the same
+ * project.
+ */
 export function createSignedFetch(
   publishableKey: string | (() => string),
   signer: CredentialSigner,
