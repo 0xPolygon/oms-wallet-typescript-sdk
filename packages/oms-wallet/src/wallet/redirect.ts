@@ -21,7 +21,7 @@ import type { PendingOidcRedirectAuth, RedirectStore } from './redirectStore.js'
 import type { Sessions } from './sessions.js';
 import type { State } from './state.js';
 
-import { OMSWalletSessionError } from '../errors.js';
+import { OMSWalletSessionError, runCallback } from '../errors.js';
 import { AuthPurpose as GeneratedAuthPurpose } from '../generated/waas.gen.js';
 import { isOmsRelayOidcProvider, resolveOidcProviderConfig } from '../oidc.js';
 import { WalletOperation } from '../operations.js';
@@ -90,7 +90,8 @@ export class OidcRedirects {
 
   /** Starts the redirect and navigates the browser to the provider. */
   signIn(params: SignInWithOidcRedirectParams): Promise<void> {
-    return this.sessions.run(WalletOperation.signInWithOidcRedirect, async () => {
+    const operation = WalletOperation.signInWithOidcRedirect;
+    return this.sessions.run(operation, async () => {
       // Checked here as well so that the error names this operation.
       requireParamsForProvider(params);
       const providerParams = isOmsRelayOidcProvider(params.provider)
@@ -111,7 +112,7 @@ export class OidcRedirects {
         loginHint: params.loginHint
       });
       const assignUrl = params.assignUrl ?? browserAssignUrl();
-      assignUrl(result.authorizationUrl);
+      await runCallback(operation, () => assignUrl(result.authorizationUrl));
     });
   }
 
@@ -323,7 +324,11 @@ export class OidcRedirects {
     this.store.markConsumed(pending);
     try {
       if (params.cleanUrl ?? params.callbackUrl === undefined) {
-        replaceCallbackUrl(callbackUrl, params.replaceUrl);
+        const { replaceUrl } = params;
+        await replaceCallbackUrl(
+          callbackUrl,
+          replaceUrl && ((url) => runCallback(operation, () => replaceUrl(url)))
+        );
       }
       if (callback.error === 'access_denied' || callback.error === 'user_cancelled_authorize') {
         throw new OMSWalletSessionError({
@@ -398,10 +403,13 @@ function validateState(encodedState: string, pending: PendingOidcRedirectAuth): 
   }
 }
 
-function replaceCallbackUrl(callbackUrl: string, replaceUrl?: (url: string) => void): void {
+async function replaceCallbackUrl(
+  callbackUrl: string,
+  replaceUrl?: (url: string) => void | Promise<void>
+): Promise<void> {
   const cleanUrl = cleanOidcCallbackUrl(callbackUrl);
   if (replaceUrl) {
-    replaceUrl(cleanUrl);
+    await replaceUrl(cleanUrl);
     return;
   }
 

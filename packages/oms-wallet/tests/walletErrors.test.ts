@@ -6,7 +6,9 @@ import { MemoryStorageManager } from '../src/storageManager';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import {
   MockSigner,
+  createWalletWithSession,
   jsonResponse,
+  quoteResponse,
   restoreClient,
   seedSession,
   testEnvironment,
@@ -375,5 +377,96 @@ describe('redirects', () => {
     for (const [, init] of fetchMock.mock.calls) {
       expect((init as RequestInit).redirect).toBe(redirect);
     }
+  });
+});
+
+describe('a failing signer', () => {
+  /** What a browser throws when it cannot read or use a stored key. */
+  const broken = () => Promise.reject(new DOMException('The database connection is closing.'));
+
+  async function signedIn() {
+    const waas = new FakeWaas();
+    waas.install();
+    const signer = new MockSigner() as MockSigner & { clear: () => Promise<void> };
+    signer.clear = async () => {};
+    const storage = new MemoryStorageManager();
+    seedSession(storage, {});
+    const wallet = await restoreClient(
+      storage,
+      () =>
+        new WalletClientImpl({
+          publishableKey: 'publishable-key',
+          projectId: 'project-id',
+          environment: testEnvironment(),
+          storage,
+          redirectAuthStorage: new MemoryStorageManager(),
+          credentialSigner: signer,
+          trustedPcr0s: null
+        })
+    );
+    return { waas, signer, wallet };
+  }
+
+  it.each(['hasCredential', 'credentialId', 'nextNonce', 'sign'] as const)(
+    'reports a %s failure as a storage error and sends nothing',
+    async (method) => {
+      const { waas, signer, wallet } = await signedIn();
+      vi.spyOn(signer, method).mockImplementation(broken);
+
+      for (const call of [
+        () => wallet.signMessage({ network: Networks.polygon, message: 'hello' }),
+        () => wallet.createWallet()
+      ]) {
+        const error = await call().catch((caught: unknown) => caught);
+        // Nothing asks for the signer's credential when it has none to report.
+        if (error === undefined) continue;
+        expect(error).toMatchObject({
+          code: 'OMS_STORAGE_ERROR',
+          message: 'Credential signer failed: The database connection is closing.',
+          upstreamError: undefined
+        });
+      }
+      expect(waas.requests).toEqual([]);
+    }
+  );
+
+  it('reports a key that cannot be deleted on sign-out as a storage error', async () => {
+    const { signer, wallet } = await signedIn();
+    signer.clear = broken;
+
+    await expect(wallet.signOut()).rejects.toMatchObject({
+      code: 'OMS_STORAGE_ERROR',
+      operation: 'wallet.signOut'
+    });
+    expect(wallet.session).toBeUndefined();
+  });
+});
+
+describe('a failing app callback', () => {
+  it.each([
+    ['onPrepared', Object.assign(new Error('save failed'), { status: 503 })],
+    ['selectFeeOption', Object.assign(new Error('save failed'), { status: 503 })]
+  ])('reports what %s throws as invalid, with the original as cause', async (name, failure) => {
+    const waas = new FakeWaas();
+    waas.install();
+    waas.on('PrepareEthereumTransaction', () => quoteResponse({ txnId: 'txn-1', sponsored: true }));
+    const wallet = await createWalletWithSession();
+
+    await expect(
+      wallet.sendTransaction({
+        network: Networks.polygon,
+        to: '0x2222222222222222222222222222222222222222',
+        value: 1n,
+        [name]: () => {
+          throw failure;
+        }
+      })
+    ).rejects.toMatchObject({
+      code: 'OMS_VALIDATION_ERROR',
+      message: 'save failed',
+      cause: failure,
+      upstreamError: undefined
+    });
+    expect(waas.requestsOf('Execute')).toHaveLength(0);
   });
 });

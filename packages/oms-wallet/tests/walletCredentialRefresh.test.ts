@@ -1195,9 +1195,12 @@ describe('WalletClient request deadline', () => {
     expect(requestCount(fetchMock, '/SignMessage')).toBe(1);
   });
 
-  it.each(['hang', 'fail'] as const)(
-    'reports an Execute whose signing does not complete (%s) as a request failure',
-    async (signing) => {
+  it.each([
+    ['hang', 'OMS_REQUEST_FAILED'],
+    ['fail', 'OMS_STORAGE_ERROR']
+  ] as const)(
+    'reports an Execute whose signing does not complete (%s) without a txnId: %s',
+    async (signing, code) => {
       vi.useFakeTimers();
       const signer = new ControlledSigner();
       const fetchMock = stubWaas({
@@ -1214,7 +1217,7 @@ describe('WalletClient request deadline', () => {
       const caught = await result;
 
       // Nothing was sent, so the outcome is known.
-      expect(caught).toMatchObject({ code: 'OMS_REQUEST_FAILED', operation: 'wallet.execute' });
+      expect(caught).toMatchObject({ code, operation: 'wallet.execute' });
       expect((caught as { txnId?: string }).txnId).toBeUndefined();
       expect(requestCount(fetchMock, '/Execute')).toBe(0);
     }

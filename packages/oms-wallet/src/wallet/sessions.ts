@@ -218,6 +218,8 @@ export class Sessions {
         }
         if (ending.key === 'clear') await this.keys.main.signer.clear?.();
       }
+    } catch (error) {
+      storageFailure ??= error;
     } finally {
       // Listeners hear of the end once its cleanup is done, so a sign-in they start keeps its new
       // key; a newer change made meanwhile publishes its own.

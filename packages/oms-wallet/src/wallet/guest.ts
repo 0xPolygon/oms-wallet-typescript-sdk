@@ -140,9 +140,9 @@ export class Guest {
       const isGuest =
         at instanceof Session && at.wallet ? at.signIn.auth.type === 'guest' : at.slot === 'guest';
       if (isGuest) await this.sessions.end(at, 'signOut', { operation });
-      // An upgraded guest's key signs the linked account's session; it goes when that session ends.
-      if (this.sessions.current.slot !== 'guest') await this.signer?.clear?.();
       try {
+        // An upgraded guest's key signs the linked account's session; it goes when that session ends.
+        if (this.sessions.current.slot !== 'guest') await this.signer?.clear?.();
         this.store.deleteGuest();
       } catch (error) {
         throw new OMSWalletStorageError({

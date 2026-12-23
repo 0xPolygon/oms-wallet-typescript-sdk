@@ -230,6 +230,29 @@ function requestMessage(error: unknown, upstreamError: OMSWalletUpstreamError | 
 
 const walletOutcomeUnconfirmedErrorName = 'WalletOutcomeUnconfirmed';
 
+/** The message prefix of a signer failure: all that is left of it once `fetch` reports it. */
+const signerFailurePrefix = 'Credential signer failed: ';
+const signerFailureName = 'OMSWalletSignerError';
+
+/** What a credential signer threw, as the failure to read, create or use a key that it is. */
+export function signerFailure(cause: unknown): Error {
+  const failure = new Error(`${signerFailurePrefix}${errorMessage(cause)}`, { cause });
+  failure.name = signerFailureName;
+  return failure;
+}
+
+/** What a callback of the app's threw is the app's: never read as a WaaS or storage failure. */
+export async function runCallback<T>(
+  operation: OMSWalletOperation,
+  callback: () => T | Promise<T>
+): Promise<T> {
+  try {
+    return await callback();
+  } catch (cause) {
+    throw new OMSWalletValidationError({ operation, message: errorMessage(cause), cause });
+  }
+}
+
 /**
  * Whether WaaS may have acted on a request that failed with `error`: no answer, a 5xx, or an answer
  * that is unreadable or not proven to be WaaS's. Anything else is a refusal.
@@ -302,6 +325,11 @@ export function toOMSWalletError(
       cause: error,
       message: attestationErrorMessage
     });
+  }
+
+  const signerMessage = signerFailureMessage(error);
+  if (signerMessage !== undefined) {
+    return new OMSWalletStorageError({ operation, cause: error, message: signerMessage });
   }
 
   const message = requestMessage(error, upstreamError);
@@ -426,6 +454,15 @@ export function isUnauthorizedError(error: unknown): boolean {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function signerFailureMessage(error: unknown): string | undefined {
+  if (error instanceof Error && error.name === signerFailureName) return error.message;
+  const cause = (error as { cause?: unknown } | undefined)?.cause;
+  const prefix = `fetch(): ${signerFailurePrefix}`;
+  return typeof cause === 'string' && cause.startsWith(prefix)
+    ? cause.slice('fetch(): '.length)
+    : undefined;
 }
 
 function attestationVerificationMessage(error: unknown): string | undefined {

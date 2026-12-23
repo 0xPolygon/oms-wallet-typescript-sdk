@@ -72,7 +72,7 @@ import type {
   WalletImportRecipientKey
 } from '../wallet.js';
 
-import { WebCryptoP256CredentialSigner } from '../credentialSigner.js';
+import { guardSigner, WebCryptoP256CredentialSigner } from '../credentialSigner.js';
 import { WalletOperation } from '../operations.js';
 import { createDefaultStorage } from '../storageManager.js';
 import { WalletType } from '../types/waas.js';
@@ -130,13 +130,15 @@ export class WalletClientImpl implements WalletClient {
       storageKeys.redirectAuth
     );
     const usesDefaultSigner = params.credentialSigner === undefined;
-    const mainSigner =
-      params.credentialSigner ?? new WebCryptoP256CredentialSigner(storageKeys.webCryptoCredential);
-    const guestSigner =
+    const mainSigner = guardSigner(
+      params.credentialSigner ?? new WebCryptoP256CredentialSigner(storageKeys.webCryptoCredential)
+    );
+    const rawGuestSigner =
       params.guestCredentialSigner ??
       (usesDefaultSigner
         ? new WebCryptoP256CredentialSigner(storageKeys.webCryptoGuestCredential)
         : undefined);
+    const guestSigner = rawGuestSigner && guardSigner(rawGuestSigner);
     const sessionStore = new SessionStore({
       storage: params.storage ?? createDefaultStorage(),
       keys: storageKeys,

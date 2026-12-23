@@ -17,6 +17,7 @@ import type {
 } from '../types/remoteAccess.js';
 import type { TransactionStatusResponse } from '../types/waas.js';
 
+import { guardSigner } from '../credentialSigner.js';
 import { parsePublishableKey } from '../environment.js';
 import { toOMSWalletError } from '../errors.js';
 import { Waas } from '../generated/waas.gen.js';
@@ -51,14 +52,12 @@ export class RemoteAccessClient {
 
   constructor(params: RemoteAccessClientParams) {
     const { projectId, walletApiUrl } = parsePublishableKey(params.publishableKey);
+    const signer = guardSigner(params.credentialSigner);
     this.#client = new Waas(
       walletApiUrl,
       // One request at a time, so concurrent calls are not rejected for their nonce.
       createDeadlineFetch(
-        createSerialFetch(
-          createSignedFetch(params.publishableKey, params.credentialSigner, projectId),
-          params.credentialSigner
-        )
+        createSerialFetch(createSignedFetch(params.publishableKey, signer, projectId), signer)
       )
     );
   }

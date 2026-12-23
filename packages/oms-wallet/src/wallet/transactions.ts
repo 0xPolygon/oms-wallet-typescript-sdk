@@ -29,7 +29,8 @@ import type { Session } from './state.js';
 import {
   isCredentialEndedError,
   OMSWalletTransactionError,
-  OMSWalletValidationError
+  OMSWalletValidationError,
+  runCallback
 } from '../errors.js';
 import { WalletOperation } from '../operations.js';
 import { TransactionMode, TransactionStatus, WalletType } from '../types/waas.js';
@@ -259,7 +260,7 @@ export class Transactions {
     const { at } = params;
     const { txnId } = params.prepared;
     // Nothing is submitted yet: a callback that throws stops the transaction here.
-    await params.onPrepared?.(txnId);
+    await runCallback(params.operation, () => params.onPrepared?.(txnId));
     const feeOption = await selectFeeOption(this.indexer, {
       operation: params.operation,
       walletAddress: params.wallet.address,

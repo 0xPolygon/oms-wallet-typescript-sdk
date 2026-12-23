@@ -3,6 +3,7 @@ import type { Hex } from 'viem';
 import { keccak256, toBytes } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
+import { signerFailure } from './errors.js';
 import { bytesToHex } from './internal/protocol/encoding.js';
 import { nextWalletNonce } from './internal/protocol/requestSigning.js';
 
@@ -15,6 +16,32 @@ export interface CredentialSigner {
   sign(preimage: string): Promise<string>;
   hasCredential?(): Promise<boolean>;
   clear?(): Promise<void>;
+}
+
+/** `signer`, with whatever it throws reported as a key failure. */
+export function guardSigner(signer: CredentialSigner): CredentialSigner {
+  const guard = async <T>(use: () => Promise<T>): Promise<T> => {
+    try {
+      return await use();
+    } catch (error) {
+      throw signerFailure(error);
+    }
+  };
+  // Read from `signer` at each use: a custom signer may set any of these later.
+  return {
+    get signingAlgorithm() {
+      return signer.signingAlgorithm;
+    },
+    get hasCredential() {
+      return signer.hasCredential && (() => guard(() => signer.hasCredential!()));
+    },
+    get clear() {
+      return signer.clear && (() => guard(() => signer.clear!()));
+    },
+    credentialId: () => guard(() => signer.credentialId()),
+    nextNonce: () => guard(() => signer.nextNonce()),
+    sign: (preimage) => guard(() => signer.sign(preimage))
+  };
 }
 
 interface StoredWebCryptoCredential {

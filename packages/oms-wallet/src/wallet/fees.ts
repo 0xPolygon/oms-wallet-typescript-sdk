@@ -5,7 +5,7 @@ import type { WalletOperation } from '../operations.js';
 import type { FeeOptionWithBalance } from '../types/transactionTypes.js';
 import type { FeeOption, FeeOptionSelection } from '../types/waas.js';
 
-import { OMSWalletValidationError } from '../errors.js';
+import { OMSWalletValidationError, runCallback } from '../errors.js';
 import { TronNetworks } from '../networks.js';
 import { FeeOptionSelector, feeOptionSelection } from '../types/transactionTypes.js';
 import { fromGeneratedFeeOption } from '../utils/waasTypes.js';
@@ -23,7 +23,7 @@ export async function selectFeeOption(
   }
 ): Promise<FeeOptionSelection | undefined> {
   if (params.sponsored) {
-    await params.selectFeeOption?.([]);
+    await runCallback(params.operation, () => params.selectFeeOption?.([]));
     return undefined;
   }
 
@@ -47,7 +47,8 @@ export async function selectFeeOption(
         feeOption,
         selection: feeOptionSelection(feeOption, index)
       }));
-  const selected = await params.selectFeeOption(options);
+  const select = params.selectFeeOption;
+  const selected = await runCallback(params.operation, () => select(options));
   if (!selected) {
     throw new OMSWalletValidationError({
       code: 'OMS_FEE_OPTION_NOT_SELECTED',
