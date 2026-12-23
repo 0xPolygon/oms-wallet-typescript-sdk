@@ -499,20 +499,24 @@ export declare const noSessionMessage = "No active wallet session. Sign in first
  */
 export declare function withKeyHint(message: string, status?: number, code?: number): string;
 export declare function unreadableResponseMessage(status: number | undefined): string;
+/** The failure of a request answered with a non-2xx status and no attestation document. */
+export declare function unattestedResponseError(status: number): Error;
 /** What a credential signer threw, as the failure to read, create or use a key that it is. */
 export declare function signerFailure(cause: unknown): Error;
 /** What a callback of the app's threw is the app's: never read as a WaaS or storage failure. */
 export declare function runCallback<T>(operation: OMSWalletOperation, callback: () => T | Promise<T>): Promise<T>;
 /**
  * Whether WaaS may have acted on a request that failed with `error`: no answer, a 5xx, or an answer
- * that is unreadable or not proven to be WaaS's. Anything else is a refusal.
+ * that is unreadable or not proven to be WaaS's. Anything else is a refusal, also a 4xx without an
+ * attestation document, which refused the request on its way.
  */
 export declare function isOutcomeUnknown(error: OMSWalletError): boolean;
 /**
  * Runs a request that creates a wallet or grants access to one, so must not be repeated blindly. Once
  * it may have left, any failure but a refusal by WaaS fails as `OMS_WALLET_OUTCOME_UNCONFIRMED` with
  * `message`, which says how to find out. `PreconditionFailed` (7206) is no refusal: WaaS stores a
- * wallet before it grants access to it, and that grant can fail with 7206. `send` passes the signal
+ * wallet before it grants access to it, and that grant can fail with 7206. An answer that fails
+ * attestation keeps `OMS_ATTESTATION_VERIFICATION_FAILED`. `send` passes the signal
  * to the request, and reads the answer.
  */
 export declare function unconfirmedUnlessRefused<T>(operation: OMSWalletOperation, message: string, send: (signal: AbortSignal) => Promise<T>): Promise<T>;
