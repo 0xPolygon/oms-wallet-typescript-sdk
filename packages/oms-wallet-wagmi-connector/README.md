@@ -72,11 +72,12 @@ For redirect sign-in such as Google or Apple, complete the SDK redirect callback
 ## Errors
 
 Provider failures are `OMSWalletProviderRpcError`s. A failed send has code `-32603` and the SDK's
-`OMSWalletError` in `data`. The [error contract](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet/docs/error-contracts.md) lists them. The
+`OMSWalletError` in `data` (for a send WaaS reports `failed` without a hash, that response). The [error contract](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet/docs/error-contracts.md) lists them. The
 three to handle first:
 
-- **Unknown outcome** (`OMS_TRANSACTION_EXECUTION_UNCONFIRMED` in the error's `data.code`): do not send again; check
-  `omsWallet.wallet.getTransactionStatus({ txnId })`.
+- **Submitted or unknown outcome** (`OMS_TRANSACTION_EXECUTION_UNCONFIRMED` or
+  `OMS_TRANSACTION_STATUS_LOOKUP_FAILED` in the error's `data.code`): do not send again; check
+  `omsWallet.wallet.getTransactionStatus({ txnId })` with `data.txnId`.
 - **No Ethereum wallet** (code `4100`): sign in, or select an Ethereum wallet. Solana and Tron
   wallets are not supported.
 - **Wrong origin or key** (HTTP 401): check the publishable key and its allowed origins.
@@ -84,6 +85,8 @@ three to handle first:
 ## Security
 
 - The publishable key is public. Never put a secret key in a web app.
+- `eth_signTypedData_v4` refuses typed data whose `domain.verifyingContract` is the connected account
+  and signs any other typed data as given.
 - Any code that can reach the connector can ask the wallet to sign and send while connected. There is
   no confirmation UI unless your app adds one in `selectFeeOption` or before calling wagmi.
 - To report a vulnerability, see [SECURITY.md](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/SECURITY.md).

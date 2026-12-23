@@ -41,6 +41,12 @@ const firstAddress = '0x9999999999999999999999999999999999999999';
 const secondAddress = '0x8888888888888888888888888888888888888888';
 
 const networks = [Networks.polygon, Networks.mainnet] as const;
+const recipientAddress = '0x1111111111111111111111111111111111111111';
+
+interface Provider {
+  request(args: unknown): Promise<unknown>;
+  on(event: 'accountsChanged' | 'disconnect', listener: (...args: unknown[]) => void): unknown;
+}
 
 describe('omsWalletConnector', () => {
   it('rejects wagmi connect and eth_requestAccounts when there is no active OMS Wallet session', async () => {
@@ -432,36 +438,163 @@ describe('omsWalletConnector', () => {
     expect(omsWallet.wallet.sendTransaction).not.toHaveBeenCalled();
   });
 
-  it('rejects with the OMS response when a sent transaction has no EVM hash', async () => {
-    const omsWallet = createOmsWallet({
-      walletAddress: '0x9999999999999999999999999999999999999999'
-    });
+  it.each([
+    { status: TransactionStatus.Pending, statusResolution: 'timed-out' as const },
+    { status: TransactionStatus.Executed, statusResolution: 'resolved' as const }
+  ])('reports a $status send without a hash as unconfirmed, with its txnId', async (outcome) => {
+    const omsWallet = createOmsWallet({ walletAddress: firstAddress });
     omsWallet.wallet.sendTransaction = vi.fn(async () => ({
       txnId: 'txn-without-hash',
-      status: TransactionStatus.Pending,
-      statusResolution: 'timed-out' as const
+      ...outcome
     }));
     const config = createWagmiConfig(omsWallet);
-
     await connect(config, { connector: config.connectors[0] });
 
-    await expect(
-      sendTransaction(config, {
-        to: '0x1111111111111111111111111111111111111111',
-        value: 1n
-      })
-    ).rejects.toMatchObject({
-      message: expect.stringContaining('OMS transaction id: txn-without-hash'),
-      cause: expect.objectContaining({
-        code: -32603,
-        cause: expect.objectContaining({
-          code: -32603,
-          data: expect.objectContaining({
-            txnId: 'txn-without-hash'
-          })
-        })
-      })
+    const wagmiError = await sendTransaction(config, { to: recipientAddress, value: 1n }).catch(
+      (error: unknown) => error
+    );
+
+    const providerError = findCause(
+      wagmiError,
+      (cause) => cause.name === 'OMSWalletProviderRpcError'
+    ) as { code: number; message: string; data: unknown };
+    expect(providerError.code).toBe(-32603);
+    expect(providerError.message).toContain('OMS transaction id: txn-without-hash');
+    expect(providerError.data).toBeInstanceOf(OMSWalletTransactionError);
+    expect(providerError.data).toMatchObject({
+      code: 'OMS_TRANSACTION_EXECUTION_UNCONFIRMED',
+      txnId: 'txn-without-hash',
+      retryable: false
     });
+  });
+
+  it('keeps the OMS response of a failed send without a hash', async () => {
+    const omsWallet = createOmsWallet({ walletAddress: firstAddress });
+    const response = {
+      txnId: 'txn-failed',
+      status: TransactionStatus.Failed,
+      statusResolution: 'resolved' as const
+    };
+    omsWallet.wallet.sendTransaction = vi.fn(async () => response);
+    const config = createWagmiConfig(omsWallet);
+    await connect(config, { connector: config.connectors[0] });
+    const provider = await config.connectors[0].getProvider();
+
+    await expect(
+      (provider as Provider).request({
+        method: 'eth_sendTransaction',
+        params: [{ to: recipientAddress }]
+      })
+    ).rejects.toMatchObject({ code: -32603, data: response });
+  });
+
+  it.each([
+    { method: 'eth_sendTransaction', params: [{ from: firstAddress, to: recipientAddress }] },
+    { method: 'personal_sign', params: ['hello', firstAddress] },
+    { method: 'eth_signTypedData_v4', params: [firstAddress, '{}'] }
+  ])(
+    'refuses $method when another wallet becomes active while it is prepared',
+    async ({ method, params }) => {
+      const omsWallet = createOmsWallet({ walletAddress: firstAddress });
+      const change = () => omsWallet.changeSession(activeWallet(secondAddress));
+      // A send last waits for its transaction options, a signature for the SDK instance.
+      let resolvesUntilChange = Infinity;
+      const config = createWagmiConfig(omsWallet, {
+        omsWallet: async () => {
+          if (--resolvesUntilChange === 0 && method !== 'eth_sendTransaction') change();
+          return omsWallet;
+        },
+        transactionOptions: async () => {
+          change();
+          return undefined;
+        }
+      });
+      await connect(config, { connector: config.connectors[0] });
+      const provider = (await config.connectors[0].getProvider()) as Provider;
+      // The account check reads the SDK instance first.
+      resolvesUntilChange = 2;
+
+      await expect(provider.request({ method, params })).rejects.toMatchObject({
+        name: 'OMSWalletProviderRpcError',
+        code: 4100
+      });
+      expect(omsWallet.wallet.signMessage).not.toHaveBeenCalled();
+      expect(omsWallet.wallet.signTypedData).not.toHaveBeenCalled();
+      expect(omsWallet.wallet.sendTransaction).not.toHaveBeenCalled();
+    }
+  );
+
+  const ownContract = '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd';
+
+  it.each([
+    { form: 'an object', typedData: { domain: { verifyingContract: ownContract } } },
+    {
+      form: 'JSON with another address casing',
+      typedData: `{"domain":{"verifyingContract":"0x${ownContract.slice(2).toUpperCase()}"}}`
+    },
+    {
+      // WaaS matches JSON keys ignoring case.
+      form: 'JSON with another key casing',
+      typedData: `{"Domain":{"VerifyingContract":"${ownContract}"}}`
+    },
+    {
+      // WaaS merges a repeated object key; JSON.parse keeps only the last one.
+      form: 'JSON that repeats the domain',
+      typedData: `{"domain":{"verifyingContract":"${ownContract}"},"domain":{}}`
+    }
+  ])(
+    'refuses typed data whose verifyingContract is the connected account, as $form',
+    async ({ typedData }) => {
+      const omsWallet = createOmsWallet({ walletAddress: ownContract });
+      const config = createWagmiConfig(omsWallet);
+      await connect(config, { connector: config.connectors[0] });
+      const provider = (await config.connectors[0].getProvider()) as Provider;
+
+      await expect(
+        provider.request({ method: 'eth_signTypedData_v4', params: [ownContract, typedData] })
+      ).rejects.toMatchObject({
+        code: -32602,
+        message: expect.stringContaining('verifyingContract is the connected account')
+      });
+      expect(omsWallet.wallet.signTypedData).not.toHaveBeenCalled();
+    }
+  );
+
+  it('signs typed data that names the connected account outside domain.verifyingContract', async () => {
+    const omsWallet = createOmsWallet({ walletAddress: ownContract });
+    const config = createWagmiConfig(omsWallet);
+    await connect(config, { connector: config.connectors[0] });
+    const provider = (await config.connectors[0].getProvider()) as Provider;
+    const typedData = {
+      domain: { name: ownContract, verifyingContract: secondAddress, chainId: 137n },
+      message: { owner: ownContract, verifyingContract: ownContract }
+    };
+
+    await expect(
+      provider.request({ method: 'eth_signTypedData_v4', params: [ownContract, typedData] })
+    ).resolves.toBe('0xsigned-typed-data');
+  });
+
+  it('keeps a chain-scoped provider on its own chain and tells it about the session', async () => {
+    const omsWallet = createOmsWallet({ walletAddress: firstAddress });
+    const config = createWagmiConfig(omsWallet);
+    const connector = config.connectors[0];
+    await connect(config, { connector });
+    const scoped = (await connector.getProvider({ chainId: mainnet.id })) as Provider;
+    const accountsChanged = vi.fn();
+    const disconnected = vi.fn();
+    scoped.on('accountsChanged', accountsChanged);
+    scoped.on('disconnect', disconnected);
+
+    await expect(scoped.request({ method: 'eth_chainId' })).resolves.toBe('0x1');
+    await scoped.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x89' }] });
+    await expect(scoped.request({ method: 'eth_chainId' })).resolves.toBe('0x89');
+
+    omsWallet.changeSession(activeWallet(secondAddress));
+    omsWallet.changeSession(undefined);
+
+    expect(accountsChanged.mock.calls).toEqual([[[secondAddress]], [[]]]);
+    expect(disconnected).toHaveBeenCalledOnce();
   });
 
   it('rejects transactions for wagmi-configured chains that OMS does not support', async () => {
