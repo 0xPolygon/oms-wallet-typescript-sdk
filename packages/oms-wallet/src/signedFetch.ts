@@ -58,10 +58,21 @@ function requireOpenSession(sessionEnded: AbortSignal | undefined): void {
   if (sessionEnded?.aborted) throw new Error(WITHDRAWN_REQUEST_MESSAGE);
 }
 
+/** `fetch` error causes (Node) that leave no connection for the request to travel on. */
+const unreachedCauses: ReadonlySet<unknown> = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ENETUNREACH'
+]);
+
 /** Signals of requests that reached `fetch`: a request whose signal is not here was never sent. */
 const sentRequestSignals = new WeakSet<AbortSignal>();
 
-/** Whether the request made with `signal` reached `fetch`, so WaaS may have received it. */
+/**
+ * Whether the request made with `signal` may have reached WaaS: it was passed to `fetch`, and the
+ * platform does not say that it never left.
+ */
 export function wasRequestSent(signal: AbortSignal): boolean {
   return sentRequestSignals.has(signal);
 }
@@ -158,9 +169,16 @@ export function createSignedFetch(
         });
       }
       if (request.signal) sentRequestSignals.add(request.signal);
+      const offline = globalThis.navigator?.onLine === false;
       const response = await send(input, {
         ...request,
         headers: { ...headers, [WALLET_SIGNATURE_HEADER]: signatureHeader }
+      }).catch((error: unknown) => {
+        const { cause } = (error ?? {}) as { cause?: { code?: unknown } };
+        if (request.signal && (offline || unreachedCauses.has(cause?.code))) {
+          sentRequestSignals.delete(request.signal);
+        }
+        throw error;
       });
       if (
         retry >= MAX_NONCE_RETRIES ||

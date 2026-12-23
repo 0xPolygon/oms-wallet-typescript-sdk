@@ -120,7 +120,8 @@ SDK methods throw `OMSWalletError` subclasses. Branch on `code`. The
 what to do. The three to handle first:
 
 - **Unknown outcome** (`OMS_TRANSACTION_EXECUTION_UNCONFIRMED`, `OMS_WALLET_OUTCOME_UNCONFIRMED`): do
-  not repeat the call. Check `getTransactionStatus({ txnId })` or `listWallets()`.
+  not repeat the call. Check `getTransactionStatus({ txnId })`, `listWallets()` or, for remote
+  access, `listAccess()`.
 - **Session ended** (`OMS_SESSION_EXPIRED`, `OMS_SESSION_MISSING`): sign in again.
 - **Wrong origin or key** (`OMS_VALIDATION_ERROR` when creating `OMSWallet`, or HTTP 401): check the
   publishable key and, for web apps, its allowed origins.

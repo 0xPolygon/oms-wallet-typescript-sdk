@@ -484,6 +484,11 @@ export interface WalletClient {
    * `PendingWalletSelection.claimAndSelectWallet`.
    */
   claimWallet(params: { walletId: string }): Promise<WalletActivationResult>;
+  /**
+   * Creates a wallet and makes it the active one. `OMS_WALLET_OUTCOME_UNCONFIRMED` means it may
+   * have been created: check `listWallets` before trying again. The same holds for `claimWallet`
+   * and the imports.
+   */
   createWallet(params?: {
     walletType?: WalletType;
     reference?: string;
@@ -582,6 +587,11 @@ export interface WalletClient {
   }): Promise<SendTransactionResponse>;
   getTransactionStatus(params: { txnId: string }): Promise<TransactionStatusResponse>;
   inspectRemoteCredential(params: { credentialId: string }): Promise<RemoteCredentialMetadata>;
+  /**
+   * Gives a remote credential access to the active wallet. `OMS_WALLET_OUTCOME_UNCONFIRMED` means
+   * the access may have been authorized: call `listAccess` and revoke the entry you do not
+   * recognise before trying again.
+   */
   authorizeRemoteAccess(params: AuthorizeRemoteAccessParams): Promise<AuthorizedRemoteAccess>;
   listAccess(params?: ListAccessParams): Promise<AccessGrant[]>;
   /** Returns one access page. Pass the previous page's `page.cursor` to continue. */

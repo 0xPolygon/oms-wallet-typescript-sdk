@@ -36,7 +36,9 @@ const attemptEnded: ReadonlySet<OMSWalletErrorCode> = new Set([
   'OMS_CODE_EXPIRED',
   'OMS_SESSION_MISSING',
   'OMS_AUTH_COMMITMENT_CONSUMED',
-  'OMS_ATTESTATION_VERIFICATION_FAILED'
+  'OMS_ATTESTATION_VERIFICATION_FAILED',
+  // The code was accepted and the wallet request that followed may have taken effect.
+  'OMS_WALLET_OUTCOME_UNCONFIRMED'
 ]);
 
 /** Email sign-in in two steps. Call it once, in the component that renders both. */

@@ -24,7 +24,7 @@ import type { Holding, State } from './state.js';
 import {
   OMSWalletSelectionError,
   OMSWalletSessionError,
-  walletOutcomeUnconfirmed
+  unconfirmedUnlessRefused
 } from '../errors.js';
 import {
   KeyFormat as GeneratedKeyFormat,
@@ -44,6 +44,11 @@ import {
   walletImportPlaintext
 } from '../walletImport.js';
 import { Session, isExpired, keyState } from './state.js';
+
+/** How to find out whether a wallet request that may have reached WaaS took effect. */
+function walletMayExist(done: 'created' | 'claimed' | 'imported'): string {
+  return `WaaS may have ${done} the wallet. Before trying again, list the wallets with listWallets, or sign in again if this was a sign-in.`;
+}
 
 /** A pending manual wallet selection, held by its session. */
 export type Offer = Extract<Holding, { kind: 'offer' }>;
@@ -69,13 +74,14 @@ export class Wallets {
    */
   async claim(at: State, walletId: string): Promise<WalletAccount> {
     const params: ClaimWalletRequest = { walletId };
-    const response = await this.api
-      .waas(at)
-      .claimWallet(params)
-      .catch((error: unknown) => {
-        throw walletOutcomeUnconfirmed(error, 'claimed');
-      });
-    return fromGeneratedWallet(response.wallet);
+    return unconfirmedUnlessRefused(
+      WalletOperation.claimWallet,
+      walletMayExist('claimed'),
+      async (signal) => {
+        const response = await this.api.waas(at).claimWallet(params, undefined, signal);
+        return fromGeneratedWallet(response.wallet);
+      }
+    );
   }
 
   /** Requests a new wallet of `type` for the authenticated user. Does not activate it. */
@@ -84,13 +90,14 @@ export class Wallets {
       networkFamily: toGeneratedNetworkFamily(type),
       reference
     };
-    const response = await this.api
-      .waas(at)
-      .createWallet(params)
-      .catch((error: unknown) => {
-        throw walletOutcomeUnconfirmed(error, 'created');
-      });
-    return fromGeneratedWallet(response.wallet);
+    return unconfirmedUnlessRefused(
+      WalletOperation.createWallet,
+      walletMayExist('created'),
+      async (signal) => {
+        const response = await this.api.waas(at).createWallet(params, undefined, signal);
+        return fromGeneratedWallet(response.wallet);
+      }
+    );
   }
 
   /** The wallets of a sign-in response and of every page after it. */
@@ -295,17 +302,20 @@ export class Wallets {
       ),
       ciphertext: requireBase64(params.keyMaterial.ciphertext, 'keyMaterial.ciphertext')
     };
-    const response = await client
-      .importWallet({
-        networkFamily: toGeneratedNetworkFamily(params.walletType),
-        format: GeneratedKeyFormat.PrivateKey,
-        keyMaterial,
-        reference: params.reference
-      })
-      .catch((error: unknown) => {
-        throw walletOutcomeUnconfirmed(error, 'imported');
-      });
-    return fromGeneratedWallet(response.wallet);
+    const request = {
+      networkFamily: toGeneratedNetworkFamily(params.walletType),
+      format: GeneratedKeyFormat.PrivateKey,
+      keyMaterial,
+      reference: params.reference
+    };
+    return unconfirmedUnlessRefused(
+      WalletOperation.importWallet,
+      walletMayExist('imported'),
+      async (signal) => {
+        const response = await client.importWallet(request, undefined, signal);
+        return fromGeneratedWallet(response.wallet);
+      }
+    );
   }
 
   private async listPages(at: State, startCursor?: string): Promise<Array<WalletAccount>> {

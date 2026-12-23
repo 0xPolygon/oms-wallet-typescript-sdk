@@ -1,5 +1,4 @@
 import type { CredentialSigner } from '../credentialSigner.js';
-import type { OMSWalletError } from '../errors.js';
 import type { Account, CompleteAuthResponse } from '../generated/waas.gen.js';
 import type {
   OMSWalletSessionAuth,
@@ -18,6 +17,7 @@ import type { Wallets } from './wallets.js';
 import {
   isCredentialEndedError,
   isOMSWalletError,
+  isOutcomeUnknown,
   isUnauthorizedError,
   OMSWalletSessionError,
   OMSWalletStorageError,
@@ -328,7 +328,10 @@ export class Guest {
       } catch (error) {
         const sdkError = toOMSWalletError(error, operation);
         if (this.sessions.current !== at) throw error;
-        if (!wasRequestSent(signal) || !isUpgradeOutcomeUnknown(sdkError)) {
+        // A commitment an earlier attempt already used may have been used by an upgrade.
+        const unknown =
+          sdkError.code === 'OMS_AUTH_COMMITMENT_CONSUMED' || isOutcomeUnknown(sdkError);
+        if (!wasRequestSent(signal) || !unknown) {
           at.upgrade = undefined;
           throw error;
         }
@@ -445,21 +448,6 @@ export class Guest {
 
 /** Waits before each resend of the `UseWallet` that ends a guest upgrade. */
 const UPGRADE_BIND_BACKOFF_MS = [500, 1500];
-
-/**
- * Whether WaaS may have committed the guest upgrade that failed with `error`: no answer, a 5xx, an
- * answer that is not proven to be WaaS's, or a commitment an earlier attempt already used.
- */
-function isUpgradeOutcomeUnknown(error: OMSWalletError): boolean {
-  if (
-    error.code === 'OMS_AUTH_COMMITMENT_CONSUMED' ||
-    error.code === 'OMS_ATTESTATION_VERIFICATION_FAILED'
-  ) {
-    return true;
-  }
-  const waasCode = error.upstreamError?.service === 'waas' ? Number(error.upstreamError.code) : NaN;
-  return !(waasCode >= 0) || (error.status ?? 0) >= 500;
-}
 
 function guestWalletUnreachable(cause: unknown, operation: WalletOperation): OMSWalletSessionError {
   return new OMSWalletSessionError({

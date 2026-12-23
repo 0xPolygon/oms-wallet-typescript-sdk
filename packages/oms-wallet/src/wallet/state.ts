@@ -42,6 +42,8 @@ export interface EmailCode {
 /** An email sign-in waiting for its code. */
 export interface EmailAttempt extends EmailCode {
   sessionLifetimeSeconds: number;
+  /** WaaS accepted the code. */
+  spent?: boolean;
   completion?: {
     params: EmailAuthCompletionParams;
     promise: Promise<CompleteEmailAuthResult | PendingWalletSelection>;

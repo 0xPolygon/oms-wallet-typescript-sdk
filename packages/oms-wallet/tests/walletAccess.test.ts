@@ -507,11 +507,11 @@ describe('WalletClient Solana wallets', () => {
     }
   ])('classifies wallet responses with $label as invalid responses', async ({ wallet: result }) => {
     const { waas, wallet } = await setup();
-    waas.on('CreateWallet', () => jsonResponse({ wallet: result }));
+    waas.on('UseWallet', () => jsonResponse({ wallet: result }));
 
-    await expect(wallet.createWallet()).rejects.toMatchObject({
+    await expect(wallet.useWallet({ walletId: 'w' })).rejects.toMatchObject({
       code: 'OMS_INVALID_RESPONSE',
-      operation: 'wallet.createWallet'
+      operation: 'wallet.useWallet'
     });
   });
 });

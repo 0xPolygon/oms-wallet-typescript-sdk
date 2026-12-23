@@ -19,7 +19,7 @@ import type { WalletCalls } from './calls.js';
 import type { Sessions } from './sessions.js';
 import type { Session } from './state.js';
 
-import { OMSWalletValidationError } from '../errors.js';
+import { OMSWalletValidationError, unconfirmedUnlessRefused } from '../errors.js';
 import { CredentialType } from '../generated/waas.gen.js';
 import { WalletOperation } from '../operations.js';
 import { WalletType } from '../types/waas.js';
@@ -112,9 +112,20 @@ export class Access {
         sessionId: params.sessionId
       };
       return async ({ at, waas, walletId }) => {
-        const response = await waas.authorizeRemoteAccess({ ...fields, walletId });
+        const authorized = await unconfirmedUnlessRefused(
+          operation,
+          'WaaS may have authorized the access. Before trying again, call listAccess and revoke the entry you do not recognise.',
+          async (signal) => {
+            const response = await waas.authorizeRemoteAccess(
+              { ...fields, walletId },
+              undefined,
+              signal
+            );
+            return { walletId, sessionId: response.sessionId, expiresAt: response.expiry };
+          }
+        );
         await this.calls.requireStill(at, walletId, operation);
-        return { walletId, sessionId: response.sessionId, expiresAt: response.expiry };
+        return authorized;
       };
     });
   }

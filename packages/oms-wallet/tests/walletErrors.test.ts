@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
+import { Networks } from '../src/networks';
 import { MemoryStorageManager } from '../src/storageManager';
 import { FakeWaas } from './fixtures/fakeWaas.js';
-import { MockSigner, jsonResponse, testEnvironment } from './fixtures/helpers.js';
+import {
+  MockSigner,
+  jsonResponse,
+  restoreClient,
+  seedSession,
+  testEnvironment,
+  waasErrorResponse
+} from './fixtures/helpers.js';
 vi.mock('../src/attestedFetch', async (importOriginal) =>
   (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
 );
@@ -177,5 +185,146 @@ describe('WalletClient errors', () => {
       upstreamError: { service: 'waas', name: 'AddressAlreadyImported', code: '7313' }
     });
     expect(wallet.activeWallet?.id).toBe(activeWalletId);
+  });
+});
+
+describe('requests that must not be repeated blindly', () => {
+  const writes = [
+    ['createWallet', 'CreateWallet', (wallet: WalletClientImpl) => wallet.createWallet()],
+    [
+      'claimWallet',
+      'ClaimWallet',
+      (wallet: WalletClientImpl) => wallet.claimWallet({ walletId: 'wallet-2' })
+    ],
+    [
+      'importEncryptedWallet',
+      'ImportWallet',
+      (wallet: WalletClientImpl) =>
+        wallet.importEncryptedWallet({
+          walletType: 'ethereum',
+          keyMaterial: {
+            keyId: 'key-1',
+            cipherSuite: 'p256-sha256-aes256gcm',
+            encapsulatedKey: 'AQID',
+            ciphertext: 'AQID'
+          }
+        })
+    ],
+    [
+      'authorizeRemoteAccess',
+      'AuthorizeRemoteAccess',
+      (wallet: WalletClientImpl) =>
+        wallet.authorizeRemoteAccess({
+          credentialId: '0x' + '22'.repeat(32),
+          network: Networks.amoy,
+          expiresAt: '2099-01-01T00:00:00Z',
+          grants: [{ kind: 'nativeTransfer', limit: 1n }]
+        })
+    ]
+  ] as const;
+
+  /** A session client whose requests of `method` are answered by `answer`, as attested. */
+  async function setup(method: string, answer: () => Response | Promise<Response>) {
+    const waas = new FakeWaas();
+    waas.install();
+    waas.on(method, async () => {
+      const response = await answer();
+      response.headers.set('X-Attestation-Document', 'document');
+      return response;
+    });
+    const storage = new MemoryStorageManager();
+    seedSession(storage);
+    const wallet = await restoreClient(
+      storage,
+      () =>
+        new WalletClientImpl({
+          publishableKey: 'publishable-key',
+          projectId: 'project-id',
+          environment: testEnvironment(),
+          storage,
+          credentialSigner: new MockSigner(),
+          trustedPcr0s: ['1'.repeat(96)]
+        })
+    );
+    return { waas, wallet };
+  }
+
+  const lost = () => Promise.reject(new TypeError('fetch failed'));
+  const unsettled = [
+    ['a lost answer', lost],
+    ['an HTTP 503 from WaaS', () => waasErrorResponse('GuardUnavailable')],
+    ['an HTTP 502 from a proxy', () => new Response('<html>', { status: 502 })],
+    ['an unreadable answer', () => new Response('not json')],
+    ['PreconditionFailed', () => waasErrorResponse('PreconditionFailed')]
+  ] as const;
+
+  describe.each(writes)('%s', (operation, method, run) => {
+    it.each(unsettled)('reports %s as an unconfirmed outcome', async (_label, answer) => {
+      const { wallet } = await setup(method, answer);
+
+      await expect(run(wallet)).rejects.toMatchObject({
+        code: 'OMS_WALLET_OUTCOME_UNCONFIRMED',
+        operation: `wallet.${operation}`,
+        retryable: false,
+        message: expect.stringContaining(
+          method === 'AuthorizeRemoteAccess' ? 'listAccess' : 'listWallets'
+        )
+      });
+    });
+
+    it('reports a refusal by WaaS as what it is', async () => {
+      const { wallet } = await setup(method, () => waasErrorResponse('UsageLimitExceeded'));
+
+      await expect(run(wallet)).rejects.toMatchObject({
+        code: 'OMS_REQUEST_FAILED',
+        status: 429
+      });
+    });
+
+    it.each(['ENOTFOUND', 'ECONNREFUSED'])(
+      'keeps a request that never left (%s) retryable',
+      async (code) => {
+        const { wallet } = await setup(method, () =>
+          Promise.reject(new TypeError('fetch failed', { cause: { code } }))
+        );
+
+        await expect(run(wallet)).rejects.toMatchObject({
+          code: 'OMS_REQUEST_FAILED',
+          retryable: true
+        });
+      }
+    );
+
+    it('keeps a request made offline retryable', async () => {
+      const { wallet } = await setup(method, lost);
+      vi.stubGlobal('navigator', { onLine: false });
+
+      await expect(run(wallet)).rejects.toMatchObject({
+        code: 'OMS_REQUEST_FAILED',
+        retryable: true
+      });
+    });
+  });
+
+  it.each([
+    ['CreateWallet', 'OMS_WALLET_OUTCOME_UNCONFIRMED'],
+    ['ListWallets', 'OMS_REQUEST_FAILED']
+  ])('ends an email attempt whose code was accepted when %s then fails', async (method, code) => {
+    const waas = new FakeWaas();
+    waas.install();
+    waas.walletPageSize = 1;
+    if (method === 'ListWallets') {
+      waas.addWallet(waas.emailIdentity('user@example.com'), { networkFamily: 'solana' });
+      waas.addWallet(waas.emailIdentity('user@example.com'));
+    }
+    waas.loseAnswer(method);
+    const wallet = createWallet();
+    await wallet.startEmailAuth({ email: 'user@example.com' });
+    const answer = { code: waas.sentCodes.get('user@example.com')! };
+
+    await expect(wallet.completeEmailAuth(answer)).rejects.toMatchObject({ code });
+    await expect(wallet.completeEmailAuth(answer)).rejects.toMatchObject({
+      code: 'OMS_SESSION_MISSING'
+    });
   });
 });

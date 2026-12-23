@@ -59,9 +59,13 @@ const label =
 ### Wallet creation is not resent on `PreconditionFailed`
 
 `createWallet`, `claimWallet` and wallet import are no longer resent when WaaS answers
-`PreconditionFailed` (7206), because WaaS may already have stored the wallet. They fail with the new
-`OMS_WALLET_OUTCOME_UNCONFIRMED`; call `listWallets` before trying again. A 7206 on any other request
-that remains after the SDK's resends is now `retryable: true`.
+`PreconditionFailed` (7206), because WaaS may already have stored the wallet.
+
+Those calls and `authorizeRemoteAccess` fail with the new `OMS_WALLET_OUTCOME_UNCONFIRMED`,
+`retryable: false`, whenever WaaS may have acted and did not refuse: a timeout, a lost connection, an
+HTTP 5xx, an unreadable answer or a remaining 7206. Call `listWallets` (or sign in again), or
+`listAccess` for access, before trying again. A 7206 on any other request that remains after the
+SDK's resends is now `retryable: true`.
 
 ### New `WalletClient` methods and error codes
 

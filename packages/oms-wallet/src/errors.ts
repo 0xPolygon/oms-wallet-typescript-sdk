@@ -5,6 +5,7 @@ import {
   isCredentialRefusalCode,
   WaasErrorCode
 } from './internal/protocol/waasErrors.js';
+import { wasRequestSent } from './signedFetch.js';
 
 export const attestationVerificationErrorPrefix = 'WaaS attestation verification failed: ';
 
@@ -230,19 +231,40 @@ function requestMessage(error: unknown, upstreamError: OMSWalletUpstreamError | 
 const walletOutcomeUnconfirmedErrorName = 'WalletOutcomeUnconfirmed';
 
 /**
- * Rethrows a `PreconditionFailed` (7206) answer to `CreateWallet`, `ClaimWallet` or `ImportWallet`
- * as an unconfirmed outcome: WaaS stores the wallet before it grants the caller access, and that
- * grant can fail with 7206, so the wallet may exist.
+ * Whether WaaS may have acted on a request that failed with `error`: no answer, a 5xx, or an answer
+ * that is unreadable or not proven to be WaaS's. Anything else is a refusal.
  */
-export function walletOutcomeUnconfirmed(error: unknown, action: string): unknown {
-  if (isOMSWalletError(error)) return error;
-  if (generatedCodeFromError(error) !== WaasErrorCode.PreconditionFailed) return error;
-  const unconfirmed = new Error(
-    `WaaS may have ${action} the wallet; list the account's wallets before trying again`,
-    { cause: error }
-  );
-  unconfirmed.name = walletOutcomeUnconfirmedErrorName;
-  return unconfirmed;
+export function isOutcomeUnknown(error: OMSWalletError): boolean {
+  if (error.code === 'OMS_ATTESTATION_VERIFICATION_FAILED') return true;
+  const waasCode = error.upstreamError?.service === 'waas' ? Number(error.upstreamError.code) : NaN;
+  return !(waasCode >= 0) || (error.status ?? 0) >= 500;
+}
+
+/**
+ * Runs a request that creates a wallet or grants access to one, so must not be repeated blindly. Once
+ * it may have left, any failure but a refusal by WaaS fails as `OMS_WALLET_OUTCOME_UNCONFIRMED` with
+ * `message`, which says how to find out. `PreconditionFailed` (7206) is no refusal: WaaS stores a
+ * wallet before it grants access to it, and that grant can fail with 7206. `send` passes the signal
+ * to the request, and reads the answer.
+ */
+export async function unconfirmedUnlessRefused<T>(
+  operation: OMSWalletOperation,
+  message: string,
+  send: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const { signal } = new AbortController();
+  try {
+    return await send(signal);
+  } catch (error) {
+    const mayHaveHappened =
+      wasRequestSent(signal) &&
+      (generatedCodeFromError(error) === WaasErrorCode.PreconditionFailed ||
+        isOutcomeUnknown(toOMSWalletError(error, operation)));
+    if (!mayHaveHappened) throw error;
+    const unconfirmed = new Error(message, { cause: error });
+    unconfirmed.name = walletOutcomeUnconfirmedErrorName;
+    throw unconfirmed;
+  }
 }
 
 export function isOMSWalletError(error: unknown): error is OMSWalletError {

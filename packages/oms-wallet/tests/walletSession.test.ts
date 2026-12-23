@@ -1028,7 +1028,7 @@ describe('PendingWalletSelection', () => {
     waas.on('CreateWallet', () => {
       if (failed) return undefined;
       failed = true;
-      throw new Error('network failed');
+      throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
     });
 
     await expect(selection.createAndSelectWallet({ reference: 'fresh' })).rejects.toMatchObject({

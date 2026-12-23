@@ -43,6 +43,8 @@ export interface SignInOptions {
   walletType: WalletFamily;
   walletSelection: WalletSelectionBehavior;
   lifetimeSeconds: number;
+  /** Called once WaaS has accepted the proof, which cannot be sent again. */
+  onProven?: () => void;
 }
 
 /**
@@ -106,7 +108,7 @@ export class Auth {
         this.answerEmailCode(at, attempt, completionParams).catch((error) => {
           const sdkError = toOMSWalletError(error, operation);
           if (at.emailCode === attempt && attempt.completion?.promise === promise) {
-            if (isVerifierSpent(sdkError.code)) at.emailCode = undefined;
+            if (attempt.spent || isVerifierSpent(sdkError.code)) at.emailCode = undefined;
             else attempt.completion = undefined;
           }
           throw sdkError;
@@ -159,11 +161,12 @@ export class Auth {
     at: State,
     method: Method,
     proof: { verifier: string; answer: string },
-    { walletType, walletSelection, lifetimeSeconds }: SignInOptions,
+    { walletType, walletSelection, lifetimeSeconds, onProven }: SignInOptions,
     operation: WalletOperation,
     requireCurrent: () => void
   ): Promise<CompleteWalletAuthResult | PendingWalletSelection> {
     const { response, sent, auth } = await prove(this.api, at, method, proof, lifetimeSeconds);
+    onProven?.();
     requireCurrent();
     const signIn = await signInOf(this.sessions.signer(at.slot), at.slot, response, sent, auth);
     const wallets = await this.wallets.listFrom(at, response);
@@ -308,7 +311,10 @@ export class Auth {
       {
         walletType: params.walletType,
         walletSelection: params.walletSelection,
-        lifetimeSeconds: attempt.sessionLifetimeSeconds
+        lifetimeSeconds: attempt.sessionLifetimeSeconds,
+        onProven: () => {
+          attempt.spent = true;
+        }
       },
       operation,
       requireAttempt
