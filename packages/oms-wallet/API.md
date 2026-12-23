@@ -880,7 +880,8 @@ Why `activeWallet` or `session` changed.
 - `walletChanged`: another wallet of the same sign-in became active, here or in another tab.
 - `expiryUpdated`: `session.expiresAt` moved. Safe to ignore unless you show the expiry.
 - `signedOut`: there is no session any more and it did not expire: `signOut()`, a sign-in
-  started while signed in, or another tab taking over. Not necessarily the user's choice.
+  started while signed in, or another tab taking over. Not necessarily the user's choice. Also
+  reported when a pending wallet selection ends this way.
 - `expired`: the session expired, or the wallet API no longer accepts it.
 
 ```typescript
