@@ -116,7 +116,7 @@ unsubscribe()
 | `signedIn` | A sign-in made a wallet active, here or in another tab |
 | `walletChanged` | Another wallet of the same sign-in became active, here or in another tab |
 | `expiryUpdated` | `session.expiresAt` moved; safe to ignore unless you show it |
-| `signedOut` | There is no session any more and it did not expire: `signOut()`, a new sign-in started while signed in, or another tab taking over. Not necessarily the user's choice; don't redirect away from a sign-in in progress |
+| `signedOut` | There is no session any more and it did not expire: `signOut()`, a new sign-in started while signed in, or another tab taking over. Not necessarily the user's choice; don't redirect away from a sign-in in progress. Also reported when a pending wallet selection ends this way |
 | `expired` | The session expired, or the wallet API no longer accepts it |
 
 A listener added while signed out first receives the last `expired` change, if a session expired

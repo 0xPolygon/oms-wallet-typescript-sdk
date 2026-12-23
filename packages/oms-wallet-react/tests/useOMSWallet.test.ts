@@ -91,6 +91,20 @@ describe('useOMSWallet', () => {
     expect(result.current.pendingWalletSelection).toBeUndefined();
   });
 
+  it('drops a wallet selection that a sign-out or another sign-in ended', async () => {
+    const { wallet, wrapper, activate } = fakeOMSWallet();
+    const selection = { selectWallet: async () => ({ wallet: alice }) };
+    wallet.completeOidcRedirectAuth.mockResolvedValue(
+      selection as unknown as PendingWalletSelection
+    );
+    const { result } = renderHook(() => useOMSWallet(), { wrapper });
+    await waitFor(() => expect(result.current.pendingWalletSelection).toBe(selection));
+
+    act(() => activate(undefined));
+
+    expect(result.current.pendingWalletSelection).toBeUndefined();
+  });
+
   it('stays loading when dismissed before the redirect has completed', async () => {
     const { wallet, wrapper } = fakeOMSWallet();
     const redirect = deferred<unknown>();

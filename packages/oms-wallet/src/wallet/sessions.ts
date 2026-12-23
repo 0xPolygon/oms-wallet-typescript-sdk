@@ -193,6 +193,7 @@ export class Sessions {
     if (this.current !== at) return;
     const ending = ENDINGS[reason];
     const session = at instanceof Session ? at : undefined;
+    const endedSelection = session?.holding.kind === 'offer';
     // A sign-out or new sign-in makes an earlier expiry old news, published or not.
     if (reason === 'signOut') this.events.forgetExpiry();
     let storageFailure: unknown;
@@ -237,7 +238,7 @@ export class Sessions {
                 reason: 'expired',
                 expiredSession: expiredSessionOf(session.signIn, session.wallet, expiredAt)
               }
-            : { reason: 'signedOut' }
+            : { reason: 'signedOut', endedSelection }
         );
       }
     }
@@ -255,6 +256,7 @@ export class Sessions {
     if (this.current !== at) return;
     clearTimeout(at.alarm);
     this.current = new Idle('main', at.ended);
+    this.events.publish({ reason: 'signedOut', endedSelection: true });
   }
 
   /**

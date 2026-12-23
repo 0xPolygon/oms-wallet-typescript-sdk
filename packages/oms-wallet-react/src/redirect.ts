@@ -33,9 +33,10 @@ function createRedirectStore(wallet: WalletClient) {
   const settle = (next: Redirect) => {
     set(next);
     if (!next.error && !next.pendingWalletSelection) return;
-    // A wallet made active later supersedes what the redirect returned.
+    // A wallet made active later supersedes what the redirect returned. A selection also ends with
+    // any other change: a sign-out, a new sign-in or its expiry.
     const stop = wallet.onSessionChange((event) => {
-      if (!event.activeWallet) return;
+      if (!event.activeWallet && !next.pendingWalletSelection) return;
       stop();
       dismiss();
     });

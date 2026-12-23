@@ -58,7 +58,7 @@ WaaS requires each signed request's nonce to be higher than the credential's las
 
 ## Session changes and tabs
 
-Every change of `activeWallet` or `session` is published once through `SessionEvents.publish`, which compares the getters' values with the last published ones (an `expired` change is published even when they did not change, as for a pending wallet selection). Listeners run in a microtask, never during the call that made the change, each with the listeners registered when it happened. `Sessions.end` publishes once its cleanup has finished, and only if no newer change happened meanwhile. The last `expired` change is replayed to listeners added while signed out; `signOut()` and sign-in starts clear it.
+Every change of `activeWallet` or `session` is published once through `SessionEvents.publish`, which compares the getters' values with the last published ones (an `expired` change, and the end of a pending wallet selection, are published even when they did not change). Listeners run in a microtask, never during the call that made the change, each with the listeners registered when it happened. `Sessions.end` publishes once its cleanup has finished, and only if no newer change happened meanwhile. The last `expired` change is replayed to listeners added while signed out; `signOut()` and sign-in starts clear it.
 
 Tabs of one origin share the stored record and the default signer's key. A `storage` event for the session key, or the page becoming visible, runs `Sessions.reconcileOnce`, which reads storage and the signer and never writes them:
 
