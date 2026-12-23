@@ -41,7 +41,9 @@ endorsement header.
 
 A missing, malformed, stale or untrusted attestation, or a `Sequence/1` one, fails with
 `OMS_ATTESTATION_VERIFICATION_FAILED`, as does a missing, malformed or insufficiently signed
-endorsement under the `'council'` and `'both'` policies. Do not retry or send key material after an
+endorsement under the `'council'` and `'both'` policies. A non-2xx answer without an attestation
+document, as from a server that is down, is not one: it is an `OMS_REQUEST_FAILED` with its status,
+and its body is not read. Do not retry or send key material after an
 attestation failure until the SDK trust policy or the backend attestation has been corrected. A
 failed `CompleteAuth` check ends the email attempt, since the code may already have been used; start
 sign-in again.

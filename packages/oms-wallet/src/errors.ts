@@ -234,6 +234,31 @@ const walletOutcomeUnconfirmedErrorName = 'WalletOutcomeUnconfirmed';
 const signerFailurePrefix = 'Credential signer failed: ';
 const signerFailureName = 'OMSWalletSignerError';
 
+/** What a non-2xx answer without an attestation document says: its status only, never its body. */
+function unattestedResponseMessage(status: number): string {
+  const hint = status === 401 || status === 403 ? ` ${publishableKeyHint}` : '';
+  return `The wallet service request failed (HTTP ${status}).${hint}`;
+}
+
+/** Reads the status back from that message. */
+const unattestedResponsePattern =
+  /^(?:fetch\(\): )?The wallet service request failed \(HTTP (\d{3})\)/;
+
+/** The failure of a request answered with a non-2xx status and no attestation document. */
+export function unattestedResponseError(status: number): Error {
+  return new Error(unattestedResponseMessage(status));
+}
+
+/** The status of `unattestedResponseError`, also once `fetch` reports it as its cause. */
+function unattestedStatus(error: unknown): number | undefined {
+  const { message, cause } = (error ?? {}) as { message?: unknown; cause?: unknown };
+  for (const text of [message, cause]) {
+    const status = typeof text === 'string' && unattestedResponsePattern.exec(text)?.[1];
+    if (status) return Number(status);
+  }
+  return undefined;
+}
+
 /** What a credential signer threw, as the failure to read, create or use a key that it is. */
 export function signerFailure(cause: unknown): Error {
   const failure = new Error(`${signerFailurePrefix}${errorMessage(cause)}`, { cause });
@@ -255,10 +280,13 @@ export async function runCallback<T>(
 
 /**
  * Whether WaaS may have acted on a request that failed with `error`: no answer, a 5xx, or an answer
- * that is unreadable or not proven to be WaaS's. Anything else is a refusal.
+ * that is unreadable or not proven to be WaaS's. Anything else is a refusal, also a 4xx without an
+ * attestation document, which refused the request on its way.
  */
 export function isOutcomeUnknown(error: OMSWalletError): boolean {
   if (error.code === 'OMS_ATTESTATION_VERIFICATION_FAILED') return true;
+  const unattested = unattestedStatus(error.cause);
+  if (unattested !== undefined) return unattested >= 500;
   const waasCode = error.upstreamError?.service === 'waas' ? Number(error.upstreamError.code) : NaN;
   return !(waasCode >= 0) || (error.status ?? 0) >= 500;
 }
@@ -267,7 +295,8 @@ export function isOutcomeUnknown(error: OMSWalletError): boolean {
  * Runs a request that creates a wallet or grants access to one, so must not be repeated blindly. Once
  * it may have left, any failure but a refusal by WaaS fails as `OMS_WALLET_OUTCOME_UNCONFIRMED` with
  * `message`, which says how to find out. `PreconditionFailed` (7206) is no refusal: WaaS stores a
- * wallet before it grants access to it, and that grant can fail with 7206. `send` passes the signal
+ * wallet before it grants access to it, and that grant can fail with 7206. An answer that fails
+ * attestation keeps `OMS_ATTESTATION_VERIFICATION_FAILED`. `send` passes the signal
  * to the request, and reads the answer.
  */
 export async function unconfirmedUnlessRefused<T>(
@@ -279,10 +308,12 @@ export async function unconfirmedUnlessRefused<T>(
   try {
     return await send(signal);
   } catch (error) {
+    const failure = toOMSWalletError(error, operation);
     const mayHaveHappened =
       wasRequestSent(signal) &&
+      failure.code !== 'OMS_ATTESTATION_VERIFICATION_FAILED' &&
       (generatedCodeFromError(error) === WaasErrorCode.PreconditionFailed ||
-        isOutcomeUnknown(toOMSWalletError(error, operation)));
+        isOutcomeUnknown(failure));
     if (!mayHaveHappened) throw error;
     const unconfirmed = new Error(message, { cause: error });
     unconfirmed.name = walletOutcomeUnconfirmedErrorName;
@@ -332,6 +363,17 @@ export function toOMSWalletError(
     return new OMSWalletStorageError({ operation, cause: error, message: signerMessage });
   }
 
+  const unattested = unattestedStatus(error);
+  if (unattested !== undefined) {
+    return new OMSWalletRequestError({
+      operation,
+      status: unattested,
+      retryable: unattested === 429 || unattested >= 500,
+      cause: error,
+      message: unattestedResponseMessage(unattested)
+    });
+  }
+
   const message = requestMessage(error, upstreamError);
   // What an error keeps of the upstream failure, unless its branch says otherwise.
   const failure = { operation, upstreamError, cause: error, message };
@@ -346,11 +388,14 @@ export function toOMSWalletError(
   }
 
   if (name === walletOutcomeUnconfirmedErrorName) {
-    const upstream = upstreamErrorFromError((error as Error).cause, upstreamService);
+    const { cause } = error as Error;
+    const unattested = unattestedStatus(cause);
+    const upstream =
+      unattested === undefined ? upstreamErrorFromError(cause, upstreamService) : undefined;
     return new OMSWalletRequestError({
       code: 'OMS_WALLET_OUTCOME_UNCONFIRMED',
       operation,
-      status: upstream?.status,
+      status: unattested ?? upstream?.status,
       retryable: false,
       upstreamError: upstream,
       cause: error,

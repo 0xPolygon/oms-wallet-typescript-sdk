@@ -63,7 +63,8 @@ const label =
 
 Those calls and `authorizeRemoteAccess` fail with the new `OMS_WALLET_OUTCOME_UNCONFIRMED`,
 `retryable: false`, whenever WaaS may have acted and did not refuse: a timeout, a lost connection, an
-HTTP 5xx, an unreadable answer or a remaining 7206. Call `listWallets` (or sign in again), or
+HTTP 5xx, an unreadable answer or a remaining 7206 (an answer that fails attestation stays
+`OMS_ATTESTATION_VERIFICATION_FAILED`). Call `listWallets` (or sign in again), or
 `listAccess` for access, before trying again. A 7206 on any other request that remains after the
 SDK's resends is now `retryable: true`.
 
@@ -135,6 +136,9 @@ falling back if WaaS refuses that suite. Code that calls `getWalletImportRecipie
   `cause`.
 - `listWallets`, `useWallet`, `createWallet` and `claimWallet` verify the enclave attestation, like
   sign-in.
+- A non-2xx answer without an attestation document, as from a server that is down, is an
+  `OMS_REQUEST_FAILED` with its status, `retryable` for 429 and 5xx, not an
+  `OMS_ATTESTATION_VERIFICATION_FAILED`.
 - A fee option of a token with unknown decimals has no `available`; use `availableRaw`.
 - WaaS requests do not follow HTTP redirects.
 

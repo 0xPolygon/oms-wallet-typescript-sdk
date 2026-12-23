@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
+import { publishableKeyHint } from '../src/errors';
 import { verifyAttestationDocument } from '../src/internal/protocol/attestation';
 import { MemoryStorageManager } from '../src/storageManager';
 import { FakeWaas } from './fixtures/fakeWaas.js';
@@ -108,24 +109,47 @@ describe('sign-in attestation', () => {
     expect(waas.requestsOf('CompleteAuth')).toHaveLength(0);
   });
 
-  const missing = 'WaaS response is missing its attestation document';
   it.each([
-    [200, missing],
-    [
-      401,
-      `${missing} (HTTP 401). Check the publishable key and, for web apps, that this origin is in its allowed origins in the OMS Dashboard.`
-    ],
-    [502, `${missing} (HTTP 502). The request failed before it reached the wallet service.`]
-  ])('reports an unattested HTTP %i without trusting its body', async (status, message) => {
-    vi.stubGlobal('fetch', async () => new Response('{"cause":"not proven"}', { status }));
+    [401, false, `HTTP 401). ${publishableKeyHint}`],
+    [429, true, 'HTTP 429).'],
+    [502, true, 'HTTP 502).']
+  ])(
+    'reports an HTTP %i without a document as a failed request, without its body',
+    async (status, retryable, detail) => {
+      vi.stubGlobal('fetch', async () => new Response('{"code":7203}', { status }));
+
+      await expect(
+        createWallet().startEmailAuth({ email: 'user@example.com' })
+      ).rejects.toMatchObject({
+        code: 'OMS_REQUEST_FAILED',
+        status,
+        retryable,
+        upstreamError: undefined,
+        message: `The wallet service request failed (${detail}`
+      });
+    }
+  );
+
+  it('keeps the email attempt when CompleteAuth is answered 502 without a document', async () => {
+    const unattested: string[] = [];
+    const { waas } = attestedWaas(unattested);
+    const wallet = createWallet();
+    await wallet.startEmailAuth({ email: 'user@example.com' });
+    const code = waas.sentCodes.get('user@example.com')!;
+    unattested.push('CompleteAuth');
+    let down = true;
+    waas.on('CompleteAuth', () => (down ? new Response(null, { status: 502 }) : undefined));
+
+    await expect(wallet.completeEmailAuth({ code })).rejects.toMatchObject({
+      code: 'OMS_REQUEST_FAILED',
+      status: 502
+    });
+    down = false;
+    unattested.length = 0;
 
     await expect(
-      createWallet().startEmailAuth({ email: 'user@example.com' })
-    ).rejects.toMatchObject({
-      code: 'OMS_ATTESTATION_VERIFICATION_FAILED',
-      retryable: false,
-      message
-    });
+      wallet.completeEmailAuth({ code, walletSelection: 'automatic' })
+    ).resolves.toBeDefined();
   });
 
   it('ends the email attempt when the CompleteAuth attestation fails', async () => {
@@ -168,11 +192,14 @@ describe('sign-in attestation', () => {
   });
 
   it.each([
-    ['ListWallets', 'OMS_ATTESTATION_VERIFICATION_FAILED'],
-    ['UseWallet', 'OMS_ATTESTATION_VERIFICATION_FAILED'],
-    ['CreateWallet', 'OMS_WALLET_OUTCOME_UNCONFIRMED'],
-    ['ClaimWallet', 'OMS_WALLET_OUTCOME_UNCONFIRMED']
-  ])('does not take an unattested %s answer', async (method, code) => {
+    ['ListWallets', 200, 'OMS_ATTESTATION_VERIFICATION_FAILED'],
+    ['UseWallet', 200, 'OMS_ATTESTATION_VERIFICATION_FAILED'],
+    ['CreateWallet', 200, 'OMS_ATTESTATION_VERIFICATION_FAILED'],
+    ['ClaimWallet', 200, 'OMS_ATTESTATION_VERIFICATION_FAILED'],
+    ['ListWallets', 502, 'OMS_REQUEST_FAILED'],
+    ['CreateWallet', 502, 'OMS_WALLET_OUTCOME_UNCONFIRMED'],
+    ['CreateWallet', 403, 'OMS_REQUEST_FAILED']
+  ])('does not take an unattested %s answer with HTTP %i', async (method, status, code) => {
     const unattested: string[] = [];
     const { waas } = attestedWaas(unattested);
     const other = waas.addWallet(waas.emailIdentity('user@example.com'));
@@ -184,6 +211,8 @@ describe('sign-in attestation', () => {
     });
     const active = wallet.activeWallet;
     unattested.push(method);
+    // A body that would end the session, were it read.
+    if (status !== 200) waas.on(method, () => new Response('{"code":7203}', { status }));
 
     const calls: Record<string, () => Promise<unknown>> = {
       ListWallets: () => wallet.listWallets(),
@@ -191,7 +220,10 @@ describe('sign-in attestation', () => {
       CreateWallet: () => wallet.createWallet(),
       ClaimWallet: () => wallet.claimWallet({ walletId: other.id })
     };
-    await expect(calls[method]()).rejects.toMatchObject({ code });
+    await expect(calls[method]()).rejects.toMatchObject({
+      code,
+      ...(status === 200 ? {} : { status })
+    });
 
     expect(wallet.activeWallet).toEqual(active);
   });

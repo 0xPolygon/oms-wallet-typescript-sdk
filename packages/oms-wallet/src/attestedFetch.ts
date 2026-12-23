@@ -1,7 +1,7 @@
 import type { AttestationVersion } from './internal/protocol/attestation.js';
 import type { AttestationPolicy, EndorsementConfig } from './internal/protocol/endorsement.js';
 
-import { attestationVerificationErrorPrefix, publishableKeyHint } from './errors.js';
+import { attestationVerificationErrorPrefix, unattestedResponseError } from './errors.js';
 import {
   ATTESTATION_BOUND_HEADER,
   ATTESTATION_DOCUMENT_HEADER,
@@ -22,22 +22,15 @@ class AttestationVerificationError extends Error {
   }
 }
 
-/** What an unattested non-2xx response says about itself: its status only, never its body. */
-function statusDetail({ ok, status }: Response): string {
-  if (ok) return '';
-  const next =
-    status === 401 || status === 403
-      ? publishableKeyHint
-      : 'The request failed before it reached the wallet service.';
-  return ` (HTTP ${status}). ${next}`;
-}
-
 /**
  * Verifies the attestation of every response `fetch` returns. `fetch` must be the one that sends the
  * request as it is: a `Sequence/2` attestation binds the request's signature header, so the
  * header checked is the one sent. Verification stops when the request's signal aborts, so a stalled
  * check cannot hold the signed-request queue past the request's deadline. `minimumVersion` is the
  * oldest `user_data` format accepted.
+ *
+ * A non-2xx response without an attestation document fails as a request, its body unread: a server
+ * that is down answers so.
  *
  * `endorsement` selects what trusts the enclave's PCR0; without it the policy is `pinned`, which
  * requires the PCR0 in `trustedPcr0s` and ignores the response's endorsement header.
@@ -64,14 +57,12 @@ export function createAttestedFetch(
     const requestInit = { ...init, headers: requestHeaders };
     const response = await fetch(input, requestInit);
     const signal = init?.signal ?? undefined;
+    const attestationDocument = response.headers.get(ATTESTATION_DOCUMENT_HEADER);
+    if (!attestationDocument && !response.ok) throw unattestedResponseError(response.status);
     try {
       const responseBody = await untilAborted(response.clone().text(), signal);
-      const attestationDocument = response.headers.get(ATTESTATION_DOCUMENT_HEADER);
-      if (!attestationDocument) {
-        throw new Error(
-          `WaaS response is missing its attestation document${statusDetail(response)}`
-        );
-      }
+      if (!attestationDocument)
+        throw new Error('WaaS response is missing its attestation document');
 
       const url = new URL(typeof input === 'string' ? input : input.url);
       await untilAborted(
