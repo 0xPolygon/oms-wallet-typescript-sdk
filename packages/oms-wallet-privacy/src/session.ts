@@ -222,9 +222,6 @@ export class PrivacySessions {
       chainIds: privacyNetworks.map((network) => network.id)
     });
     try {
-      if (backend.address.toLowerCase() !== address.toLowerCase()) {
-        throw new Error('The privacy backend is bound to another address.');
-      }
       const stored = this.storage.get(fingerprintKey(address));
       if (stored !== null && stored !== backend.keyFingerprint) {
         throw new OMSWalletPrivacyError({
@@ -269,8 +266,8 @@ export class PrivacySessions {
         'The wallet returned a signature this package cannot derive keys from. Nothing was sent.'
       );
     }
-    // The extracted key signature alone meets the wallet's threshold, so a valid full signature
-    // means its signer is the wallet's authorized key.
+    // Without the extracted key signature the wallet's threshold cannot be met, so a valid full
+    // signature means its signer is the wallet's authorized key.
     const valid = await this.oms.wallet.isValidMessageSignature({
       network: KEY_NETWORK,
       walletAddress: address,

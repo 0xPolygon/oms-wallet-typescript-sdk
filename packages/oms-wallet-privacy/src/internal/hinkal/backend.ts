@@ -27,9 +27,15 @@ const PRIVATE_SEND_RATE = 25n;
 /** A plain request to the provider by delivery ID: no keys, wallet or chain. */
 export async function providerDeliveryStatus(deliveryId: string): Promise<DeliveryStatus> {
   const { Hinkal } = await loadProvider();
-  const { transactions } = await new Hinkal({ disableCaching: true }).checkSendTransactionStatus(
-    deliveryId
-  );
+  // A client keeps a timer and a balance subscription until it is destroyed.
+  const hinkal = new Hinkal({ disableCaching: true });
+  let transactions;
+  try {
+    ({ transactions } = await hinkal.checkSendTransactionStatus(deliveryId));
+  } finally {
+    // The status is what the caller asked for; a failed cleanup must not replace it.
+    await hinkal.destroy().catch(() => {});
+  }
   if (transactions.some((tx) => tx.status === 'failed' || tx.status === 'deposit_failed')) {
     return { status: 'failed' };
   }
@@ -57,7 +63,7 @@ export const createProviderBackend: CreateBackend = async (params) => {
     { generateProofRemotely: true, disableCaching: true }
   );
   try {
-    return new ProviderBackend(hinkal, state, params.address);
+    return new ProviderBackend(hinkal, state);
   } catch (error) {
     // Nothing else holds the instance yet, so release it here.
     try {
@@ -74,8 +80,7 @@ class ProviderBackend implements PrivacyBackend {
 
   constructor(
     private readonly hinkal: Hinkal<unknown>,
-    private readonly state: SignerState,
-    readonly address: Address
+    private readonly state: SignerState
   ) {
     this.keyFingerprint = sha256(stringToHex(hinkal.getShieldedPublicKey()));
   }

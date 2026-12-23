@@ -137,7 +137,6 @@ export function feeOption(token: Address, value: bigint, available: bigint): Fee
 
 /** A privacy backend whose answers each test can change. */
 export class FakeBackend implements PrivacyBackend {
-  readonly address: Address;
   keyFingerprint = 'fingerprint-1';
   allowance = 0n;
   fee = 7n;
@@ -152,10 +151,6 @@ export class FakeBackend implements PrivacyBackend {
   failWith: Partial<Record<keyof PrivacyBackend | 'schedule', Error>> = {};
   destroyed = false;
   readonly calls: string[] = [];
-
-  constructor(address: Address = WALLET) {
-    this.address = address;
-  }
 
   private check(name: keyof PrivacyBackend): void {
     this.calls.push(name);

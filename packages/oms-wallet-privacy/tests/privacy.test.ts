@@ -116,7 +116,7 @@ describe('setup', () => {
 
   it('tears the backend down when the wallet changes, and sets up again for the new one', async () => {
     const first = new FakeBackend();
-    const second = new FakeBackend(OTHER_WALLET);
+    const second = new FakeBackend();
     const { privacy, wallet, createBackend } = setup({ backends: [first, second] });
 
     await privacy.getRecoverableBalances();
@@ -170,7 +170,7 @@ describe('setup', () => {
 describe('wallet changes', () => {
   it('destroys the old backend once, after the running operation, when two are queued', async () => {
     const first = new FakeBackend();
-    const { privacy, wallet } = setup({ backends: [first, new FakeBackend(OTHER_WALLET)] });
+    const { privacy, wallet } = setup({ backends: [first, new FakeBackend()] });
     const destroy = vi.spyOn(first, 'destroy');
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -196,7 +196,7 @@ describe('wallet changes', () => {
 
   it('signs nothing when the wallet changes before the operation runs', async () => {
     const { privacy, wallet, createBackend, signReservedMessage } = setup({
-      backends: [new FakeBackend(), new FakeBackend(OTHER_WALLET)]
+      backends: [new FakeBackend(), new FakeBackend()]
     });
     const pending = privacy.getRecoverableBalances();
     wallet.activeWallet = { ...wallet.activeWallet!, address: OTHER_WALLET };
@@ -390,7 +390,7 @@ describe('quotes', () => {
 
   it('accepts a quote once, only before it expires, and only for its wallet', async () => {
     const { privacy, wallet } = setup({
-      backends: [new FakeBackend(), new FakeBackend(OTHER_WALLET)]
+      backends: [new FakeBackend(), new FakeBackend()]
     });
     const quote = await sendQuote(privacy);
 

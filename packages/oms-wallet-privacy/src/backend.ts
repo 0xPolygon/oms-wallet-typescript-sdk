@@ -22,7 +22,6 @@ export interface BackendBalance {
  * errors; callers turn them into `OMSWalletPrivacyError` without forwarding their text.
  */
 export interface PrivacyBackend {
-  readonly address: Address;
   /** Identifies the derived private-balance keys without revealing them. */
   readonly keyFingerprint: string;
   /** Throws if the backend would use other contracts than `contracts` on `chainId`. */
