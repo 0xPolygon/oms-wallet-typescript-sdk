@@ -104,6 +104,8 @@ export class OidcRedirects {
               )
           }
         : { provider: params.provider, authorizeParams: params.authorizeParams };
+      // Found before the start, which ends the current session.
+      const assignUrl = params.assignUrl ?? browserAssignUrl();
       const result = await this.startSignIn({
         ...providerParams,
         walletType: params.walletType,
@@ -111,7 +113,6 @@ export class OidcRedirects {
         sessionLifetimeSeconds: params.sessionLifetimeSeconds,
         loginHint: params.loginHint
       });
-      const assignUrl = params.assignUrl ?? browserAssignUrl();
       await runCallback(operation, () => assignUrl(result.authorizationUrl));
     });
   }

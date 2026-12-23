@@ -216,7 +216,14 @@ export class Sessions {
         } else if (ending.key === 'ifOurs' && at.slot === 'main') {
           await this.discardKey('main', session?.signIn.signerCredentialId);
         }
-        if (ending.key === 'clear') await this.keys.main.signer.clear?.();
+        if (ending.key === 'clear') {
+          // Only the session's own key: another tab may have stored a newer sign-in's since.
+          if (session && at.slot === 'main') {
+            await this.discardKey('main', session.signIn.signerCredentialId);
+          } else {
+            await this.keys.main.signer.clear?.();
+          }
+        }
       }
     } catch (error) {
       storageFailure ??= error;

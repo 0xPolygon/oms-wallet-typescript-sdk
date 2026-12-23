@@ -272,6 +272,18 @@ describe('a session that ends on its own', () => {
     expect(sessionChangeReasons(tabA.onSessionChange)).toEqual(['signedOut']);
   });
 
+  it("keeps the key of another tab's newer sign-in when this tab signs out", async () => {
+    const records = stubSerializedIndexedDb();
+    const storage = new MemoryStorageManager();
+    const redirectAuthStorage = new MemoryStorageManager();
+    const tabA = await signedInTab(storage, redirectAuthStorage);
+    const newId = await otherTabSignsIn(redirectAuthStorage);
+
+    await tabA.wallet.signOut();
+
+    expect(records.get(credentialRecordId)?.credentialId).toBe(newId);
+  });
+
   it("keeps the key of another tab's newer sign-in when an expired stored session is replayed", async () => {
     const records = stubSerializedIndexedDb();
     const storage = new MemoryStorageManager();

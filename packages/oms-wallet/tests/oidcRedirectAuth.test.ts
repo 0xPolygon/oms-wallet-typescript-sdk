@@ -519,6 +519,26 @@ describe('WalletClient OIDC redirect auth completion', () => {
     expect(replaceUrl).toHaveBeenCalledWith('https://app.example/login');
   });
 
+  it('keeps the session when the browser convenience has nowhere to navigate', async () => {
+    const { waas, redirectAuthStorage } = setup();
+    const sessionStorage = new MemoryStorageManager();
+    const wallet = await signedInClient('user@example.com', {
+      redirectAuthStorage,
+      sessionStorage
+    });
+    const before = waas.requests.length;
+
+    await expect(
+      wallet.signInWithOidcRedirect({
+        provider: OmsRelayOidcProviders.google,
+        currentUrl: 'https://app.example/login'
+      })
+    ).rejects.toThrow('requires assignUrl outside a browser');
+
+    expect(wallet.session).toBeDefined();
+    expect(waas.requests).toHaveLength(before);
+  });
+
   it('completes with a pending wallet selection that lists only the wallet type', async () => {
     const { waas, redirectAuthStorage } = setup();
     const evm = waas.addWallet(google);
