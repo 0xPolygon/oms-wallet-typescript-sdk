@@ -17,6 +17,7 @@ This document records breaking changes and the steps to migrate between publishe
   Execute record `EXECUTE_REFUSED`.
 - **`PreconditionFailed` on `CreateWallet`** (7206) re-checks the wallet list instead of counting as proof that
   nothing was created, because WaaS may already have stored the wallet.
+- **`swaps.tick` limit.** A `limit` outside 1–10 is refused with `INVALID_PAGE` instead of being clamped.
 
 ## 0.2.0 to 0.3.0
 

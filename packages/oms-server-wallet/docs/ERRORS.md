@@ -89,7 +89,7 @@ during `tick()` or `reconcile()` records its code on the swap. Settlement codes 
 | `INVALID_FEE` | `maxQuotedFee` or `maxBurn` is not a positive amount of sun. | Fix the value. |
 | `INVALID_MESSAGE` | A message is empty, larger than 16,384 UTF-8 bytes, or (on Solana and Tron) contains a lone UTF-16 surrogate. | Fix the message. |
 | `INVALID_TYPED_DATA` | Typed data is malformed, bound to another chain, a Sequence wallet `Calls` authorization, or names the wallet as `verifyingContract`. | Fix the typed data; the last two are refused by design. |
-| `INVALID_PAGE` | Invalid pagination: `listOperations` `status` not `open`/`all` or `limit` outside 1–200, `swaps.list` `limit` outside 1–100, non-integer `swaps.tick` `limit`, balance `page` outside 0–1000, bad `cursor`. | Fix `status`, `limit`, `page` or `cursor`. |
+| `INVALID_PAGE` | Invalid pagination: `listOperations` `status` not `open`/`all` or `limit` outside 1–200, `swaps.list` `limit` outside 1–100, `swaps.tick` `limit` not an integer from 1 to 10, balance `page` outside 0–1000, bad `cursor`. | Fix `status`, `limit`, `page` or `cursor`. |
 | `INVALID_JSON` | A value is not bounded JSON with lossless numbers. | Pass plain JSON; use strings for large integers. |
 | `UNSUPPORTED_CHAIN` | The EVM chain ID is not one the SDK supports. | Use a `SupportedEvmChainId`. |
 | `UNSUPPORTED_NETWORK` | The Solana or Tron network name is not supported. | Use `solana:mainnet`/`solana:devnet` or `tron:mainnet`/`tron:nile`. |

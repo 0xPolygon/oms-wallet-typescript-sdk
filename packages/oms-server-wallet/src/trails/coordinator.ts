@@ -708,18 +708,17 @@ export class TrailsCoordinator {
 
   private tick(limit = 3): Promise<TickSwapsResult> {
     return this.config.primitives.runLocked(async () => {
-      if (!Number.isInteger(limit))
-        throw new WalletError('INVALID_PAGE', 'limit must be an integer.');
+      if (!Number.isInteger(limit) || limit < 1 || limit > 10)
+        throw new WalletError('INVALID_PAGE', 'limit must be an integer between 1 and 10.');
       const { records: active } = await this.activeRecordsLocked();
       const due = active
         .filter((r) => r.action && (r.nextAt ?? 0) <= this.now())
         .sort((a, b) => (a.nextAt ?? 0) - (b.nextAt ?? 0));
-      const batch = Math.max(1, Math.min(limit, 10));
       // A swap deferred to another process wakes up when its grace ends, and does not take a slot.
       const deferred = new Map<string, { version: number; until: number }>();
       let advanced = 0;
       for (const record of due) {
-        if (advanced === batch) break;
+        if (advanced === limit) break;
         try {
           await this.advanceLocked(record);
           advanced++;
