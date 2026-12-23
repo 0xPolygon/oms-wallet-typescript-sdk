@@ -29,7 +29,7 @@ import {
   toGeneratedSmartSessionGrant
 } from '../utils/accessGrant.js';
 import { fromGeneratedAccount, toGeneratedIdentity } from '../utils/accounts.js';
-import { invalidResponseError } from '../utils/invalidResponse.js';
+import { invalidResponseError, requireList } from '../utils/invalidResponse.js';
 import { requireNetworkId } from '../utils/requireInput.js';
 import {
   fromGeneratedAccessGrant,
@@ -246,7 +246,7 @@ export class Access {
     const response = await this.api.waas(at).listAccess(request);
     await this.calls.requireStill(at, walletId, operation);
 
-    const grants = response.credentials.map(fromGeneratedAccessGrant);
+    const grants = requireList(response.credentials, 'credentials').map(fromGeneratedAccessGrant);
     const limit = response.page?.limit;
     const nextCursor = response.page?.cursor || undefined;
     if (limit === undefined && nextCursor === undefined) return { grants };

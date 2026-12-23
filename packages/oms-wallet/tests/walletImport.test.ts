@@ -127,6 +127,20 @@ describe('wallet import', () => {
     expect(decrypted).toBe(`0x${'01'.repeat(32)}`);
   });
 
+  it('erases the private key bytes when no recipient key can be had', async () => {
+    const waas = installImportWaas({ publicKey: '', onImport: () => importedWalletResponse() });
+    const wallet = await createImportWallet();
+    const fill = vi.spyOn(Uint8Array.prototype, 'fill');
+
+    await expect(
+      wallet.importWallet({ type: 'ethereum', privateKey: `0x${'01'.repeat(32)}` })
+    ).rejects.toMatchObject({ message: 'Wallet import recipient-key response is incomplete' });
+
+    // The plaintext of an Ethereum key is its hex text.
+    expect(fill.mock.contexts).toContainEqual(new Uint8Array(66));
+    expect(waas.requestsOf('ImportWallet')).toHaveLength(0);
+  });
+
   it('accepts secp256k1 hex keys for Tron imports and rejects invalid ones', () => {
     const privateKey = `0x${'01'.repeat(32)}`;
 

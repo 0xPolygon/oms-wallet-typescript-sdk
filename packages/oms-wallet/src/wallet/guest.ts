@@ -113,7 +113,7 @@ export class Guest {
       }
       this.sessions.requireCurrent(at, operation);
       this.store.saveGuest({ ...record?.walletIds, [walletType]: wallet.id }, operation);
-      const signIn = await signInOf(signer, at.slot, response, sent, auth);
+      const signIn = signInOf(signer, at.slot, response, sent, auth);
       this.lastLeft = this.sessions.install(
         at,
         signIn,
@@ -162,7 +162,14 @@ export class Guest {
     const { verifier } = await commit(this.api, at, guestMethod, { metadata: {} });
     this.sessions.requireCurrent(at, operation);
     const proof = { verifier, answer: '' };
-    return prove(this.api, at, guestMethod, proof, DEFAULT_SESSION_LIFETIME_SECONDS);
+    return prove(
+      this.api,
+      this.sessions.signer(at.slot),
+      at,
+      guestMethod,
+      proof,
+      DEFAULT_SESSION_LIFETIME_SECONDS
+    );
   }
 
   /**
@@ -195,7 +202,7 @@ export class Guest {
       }
     }
     const signer = this.sessions.signer(at.slot);
-    const signIn = await signInOf(signer, at.slot, response, sent, auth);
+    const signIn = signInOf(signer, at.slot, response, sent, auth);
     let walletId: string;
     let wallet: WalletAccount;
     do {
@@ -349,7 +356,8 @@ export class Guest {
     // Listed now, not when the link started: the guest may have made wallets since. The new sign-in
     // also passes the step-up check.
     const walletIds = await this.refreshGuestSession(at, operation, true);
-    const sent = { sentAt: Date.now(), lifetimeSeconds };
+    const { signerCredentialId } = at.signIn;
+    const sent = { sentAt: Date.now(), lifetimeSeconds, signerCredentialId };
     const signal = new AbortController().signal;
     at.upgrade = { identityType, verifier: proof.verifier, sent, describe };
     let response: CompleteAuthResponse;
@@ -435,7 +443,7 @@ export class Guest {
     walletBound: boolean
   ): Promise<void> {
     const signer = this.sessions.signer(at.slot);
-    const signIn = await signInOf(signer, at.slot, response, sent, auth);
+    const signIn = signInOf(signer, at.slot, response, sent, auth);
     this.sessions.requireCurrent(at, operation);
     // Stored before the wallet is bound, so a page closed now does not restore a guest.
     this.sessions.update(at, { signIn, wallet: at.wallet!, sentAt: sent.sentAt }, operation, null);

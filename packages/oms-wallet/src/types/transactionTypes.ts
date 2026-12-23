@@ -32,7 +32,7 @@ export interface FeeOptionSelector {
 }
 
 // Intentional: merges a `firstAvailable` static onto the FeeOptionSelector function-type name
-// (public API). Kept until a non-breaking refactor; see the type+const alternative in review notes.
+// (public API). Kept until a non-breaking refactor.
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace FeeOptionSelector {
   export const firstAvailable: FeeOptionSelector = (feeOptions) =>

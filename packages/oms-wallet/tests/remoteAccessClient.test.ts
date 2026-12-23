@@ -155,6 +155,20 @@ describe('RemoteAccessClient', () => {
     });
   });
 
+  it('reports a quote without its fee options as an invalid response', async () => {
+    const { waas, client } = setup();
+    waas.on('PrepareEthereumTransaction', () => jsonResponse({ ...quote, feeOptions: undefined }));
+
+    await expect(
+      client.prepareTransaction({
+        walletId: 'wallet-1',
+        sessionId: 'session-1',
+        network: Networks.amoy,
+        to: RECIPIENT
+      })
+    ).rejects.toMatchObject({ code: 'OMS_INVALID_RESPONSE' });
+  });
+
   it('sends Execute again with the same txnId after a broadcast failure', async () => {
     vi.useFakeTimers();
     const { waas, client } = setup();

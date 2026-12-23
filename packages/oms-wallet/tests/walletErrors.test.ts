@@ -470,3 +470,17 @@ describe('a failing app callback', () => {
     expect(waas.requestsOf('Execute')).toHaveLength(0);
   });
 });
+
+describe('an answer without its list', () => {
+  it.each([
+    ['ListWallets', (wallet: WalletClientImpl) => wallet.listWallets()],
+    ['ListAccess', (wallet: WalletClientImpl) => wallet.listAccess()]
+  ])('is an invalid response: %s', async (method, call) => {
+    const waas = new FakeWaas();
+    waas.install();
+    waas.on(method, () => jsonResponse({}));
+    const wallet = await createWalletWithSession();
+
+    await expect(call(wallet)).rejects.toMatchObject({ code: 'OMS_INVALID_RESPONSE' });
+  });
+});

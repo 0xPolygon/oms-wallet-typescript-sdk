@@ -125,11 +125,13 @@ export function commit(
 /** Sends the answer to a committed verifier, which signs the request's key in. */
 export async function prove(
   api: WaasApi,
+  signer: CredentialSigner,
   at: State,
   method: Method,
   { verifier, answer }: { verifier: string; answer: string },
   lifetimeSeconds: number
 ): Promise<{ response: CompleteAuthResponse; sent: CompleteAuthSent; auth: OMSWalletSessionAuth }> {
+  const signerCredentialId = await signer.credentialId();
   const sentAt = Date.now();
   const response = await api.auth(at).completeAuth({
     identityType: method.identityType,
@@ -138,23 +140,24 @@ export async function prove(
     answer,
     lifetime: lifetimeSeconds
   });
-  return { response, sent: { sentAt, lifetimeSeconds }, auth: method.describe(response) };
+  const sent = { sentAt, lifetimeSeconds, signerCredentialId };
+  return { response, sent, auth: method.describe(response) };
 }
 
 /** What a sign-in with `response`, signed by `signer`, makes the session. */
-export async function signInOf(
+export function signInOf(
   signer: CredentialSigner,
   slot: KeySlot,
   response: Pick<CompleteAuthResponse, 'credential'>,
   sent: CompleteAuthSent,
   auth: OMSWalletSessionAuth
-): Promise<SignIn> {
+): SignIn {
   const { expiresAt } = response.credential;
   const expiryCeiling = lifetimeCap(expiresAt, sent);
   return {
     expiresAt,
     auth,
-    signerCredentialId: await signer.credentialId(),
+    signerCredentialId: sent.signerCredentialId,
     signerKeyType: signer.signingAlgorithm,
     ...(expiryCeiling ? { expiryCeiling } : {}),
     ...(slot === 'guest' ? { signerSlot: 'guest' as const } : {})

@@ -57,6 +57,8 @@ export interface EmailLinkAttempt extends EmailCode {
 
 /** When a `CompleteAuth` request was sent (epoch ms) and the session lifetime it requested. */
 export interface CompleteAuthSent {
+  /** The key that signs the request: the one the sign-in it makes is recorded under. */
+  signerCredentialId: string;
   sentAt: number;
   lifetimeSeconds: number;
 }

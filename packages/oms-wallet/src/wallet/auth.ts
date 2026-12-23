@@ -165,10 +165,17 @@ export class Auth {
     operation: WalletOperation,
     requireCurrent: () => void
   ): Promise<CompleteWalletAuthResult | PendingWalletSelection> {
-    const { response, sent, auth } = await prove(this.api, at, method, proof, lifetimeSeconds);
+    const { response, sent, auth } = await prove(
+      this.api,
+      this.sessions.signer(at.slot),
+      at,
+      method,
+      proof,
+      lifetimeSeconds
+    );
     onProven?.();
     requireCurrent();
-    const signIn = await signInOf(this.sessions.signer(at.slot), at.slot, response, sent, auth);
+    const signIn = signInOf(this.sessions.signer(at.slot), at.slot, response, sent, auth);
     const wallets = await this.wallets.listFrom(at, response);
     // CompleteAuth is the only place WaaS reports preallocated wallets; ListWallets omits them.
     const claimableWallets = (response.claimable ?? []).map(fromGeneratedWallet);

@@ -1158,3 +1158,22 @@ describe('PendingWalletSelection', () => {
     await expect(firstImport).resolves.toMatchObject({ wallet: { id: 'wallet-imported' } });
   });
 });
+
+describe('the key a sign-in is recorded under', () => {
+  it('is the one that signed it, even if the signer holds another once WaaS answers', async () => {
+    const waas = installWaas();
+    const signer = new MockSigner();
+    const wallet = createClient({ signer });
+    addEmailWallet(waas, 'user@example.com', 'wallet-1');
+    waas.on('CompleteAuth', () => {
+      signer.setCredential('0x04' + '77'.repeat(64));
+      return undefined;
+    });
+    const selection = await signIn(wallet, waas, { walletSelection: 'manual' });
+
+    await expect(selection.selectWallet({ walletId: 'wallet-1' })).rejects.toMatchObject({
+      code: 'OMS_WALLET_SELECTION_STALE'
+    });
+    expect(waas.requestsOf('UseWallet')).toHaveLength(0);
+  });
+});

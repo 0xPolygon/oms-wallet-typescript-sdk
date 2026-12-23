@@ -31,6 +31,7 @@ import {
 } from '../utils/accessGrant.js';
 import { requireAddressChecksum } from '../utils/evmAddress.js';
 import { executeWithResends } from '../utils/executeResend.js';
+import { requireList } from '../utils/invalidResponse.js';
 import { requireNetworkId, requireWeiValue } from '../utils/requireInput.js';
 import { typedDataJson } from '../utils/typedDataJson.js';
 import {
@@ -109,7 +110,7 @@ export class RemoteAccessClient {
       return {
         txnId: response.txnId,
         status: fromGeneratedTransactionStatus(response.status),
-        feeOptions: response.feeOptions.map(fromGeneratedFeeOption),
+        feeOptions: requireList(response.feeOptions, 'feeOptions').map(fromGeneratedFeeOption),
         sponsored: response.sponsored,
         expiresAt: response.expiresAt
       };

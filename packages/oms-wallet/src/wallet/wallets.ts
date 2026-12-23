@@ -32,6 +32,7 @@ import {
 } from '../generated/waas.gen.js';
 import { WalletOperation } from '../operations.js';
 import { WalletImportCipherSuite as WalletImportCipherSuiteValues } from '../types/waas.js';
+import { requireList } from '../utils/invalidResponse.js';
 import {
   toGeneratedNetworkFamily,
   toGeneratedWalletImportCipherSuite
@@ -102,7 +103,7 @@ export class Wallets {
 
   /** The wallets of a sign-in response and of every page after it. */
   async listFrom(at: State, response: CompleteAuthResponse): Promise<Array<WalletAccount>> {
-    const wallets = response.wallets.map(fromGeneratedWallet);
+    const wallets = requireList(response.wallets, 'wallets').map(fromGeneratedWallet);
     const cursor = response.page?.cursor || undefined;
     return cursor ? wallets.concat(await this.listPages(at, cursor)) : wallets;
   }
@@ -132,13 +133,14 @@ export class Wallets {
     const operation = WalletOperation.importWallet;
     return this.importInto(operation, params.type, async (at) => {
       const privateKey = walletImportPlaintext(params);
-      const recipientKey = await this.requestRecipientKey(
-        at,
-        WalletImportCipherSuiteValues.MlKem768X25519Sha256Aes256Gcm,
-        operation
-      );
+      let recipientKey: WalletImportRecipientKey;
       let encryptedKey: Awaited<ReturnType<typeof sealWalletImportPrivateKey>>;
       try {
+        recipientKey = await this.requestRecipientKey(
+          at,
+          WalletImportCipherSuiteValues.MlKem768X25519Sha256Aes256Gcm,
+          operation
+        );
         encryptedKey = await sealWalletImportPrivateKey(recipientKey.publicKey, privateKey);
       } finally {
         privateKey.fill(0);
@@ -324,7 +326,7 @@ export class Wallets {
     do {
       const request: ListWalletsRequest = cursor ? { page: { cursor } } : {};
       const response = await this.api.auth(at).listWallets(request);
-      wallets.push(...response.wallets.map(fromGeneratedWallet));
+      wallets.push(...requireList(response.wallets, 'wallets').map(fromGeneratedWallet));
       cursor = response.page?.cursor || undefined;
     } while (cursor);
     return wallets;
