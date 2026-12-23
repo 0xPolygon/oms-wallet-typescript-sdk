@@ -18,7 +18,6 @@ import {
   isCredentialEndedError,
   isOMSWalletError,
   isOutcomeUnknown,
-  isUnauthorizedError,
   OMSWalletSessionError,
   OMSWalletStorageError,
   OMSWalletValidationError,
@@ -39,6 +38,11 @@ import { Session, sameCredential } from './state.js';
  * to an account. A guest never gets a replacement wallet: its funds are in the one it has.
  */
 export class Guest {
+  /** The last guest sign-in asked for: an earlier one still waiting for its turn gives way to it. */
+  private lastAsked?: object;
+  /** The state the last guest sign-in left the client in: what the next one may replace. */
+  private lastLeft?: State;
+
   constructor(
     private readonly api: WaasApi,
     private readonly sessions: Sessions,
@@ -52,6 +56,8 @@ export class Guest {
 
   signIn(params: SignInAsGuestParams): Promise<WalletActivationResult> {
     const operation = WalletOperation.signInAsGuest;
+    const asked = (this.lastAsked = {});
+    const calledIn = this.sessions.current;
     return this.sessions.run(operation, async () => {
       const { signer } = this;
       if (!signer) {
@@ -61,44 +67,74 @@ export class Guest {
         });
       }
       const walletType = params.walletType ?? WalletType.Ethereum;
-      const at = await this.sessions.begin(operation, 'guest');
-      try {
-        // Its stored key may be gone since this page loaded it: an upgraded guest signed out, here or
-        // in another tab. The signer then fails once, and creates the next key when asked again.
-        await signer.credentialId().catch(() => signer.credentialId());
-        const record = this.store.loadGuest();
-        const { response, sent, auth } = await this.authenticate(at, operation);
-        this.sessions.requireCurrent(at, operation);
-        const storedWalletId = record?.walletIds[walletType];
-        let wallet: WalletAccount;
-        if (storedWalletId) {
-          // Never a new wallet in its place: the guest's funds are in this one.
-          wallet = await this.wallets.use(at, storedWalletId).catch((error: unknown) => {
-            // Any other failure says nothing about the key: the app can retry the sign-in.
-            throw isWalletNotFoundError(error) ? guestWalletUnreachable(error, operation) : error;
+      // In turn with guest links: a new sign-in must not replace the session one is upgrading.
+      return this.inTurn(async () => {
+        const { current } = this.sessions;
+        // A sign-out or another sign-in asked for while this one waited wins.
+        if (asked !== this.lastAsked || (current !== calledIn && current !== this.lastLeft)) {
+          throw new OMSWalletSessionError({
+            operation,
+            message: 'Wallet session changed while auth was in flight'
           });
-        } else {
-          const owned = (await this.wallets.listFrom(at, response)).find(
-            (candidate) => candidate.type === walletType
-          );
-          wallet = owned
-            ? await this.wallets.use(at, owned.id)
-            : await this.wallets.create(at, walletType);
         }
-        this.sessions.requireCurrent(at, operation);
-        this.store.saveGuest({ ...record?.walletIds, [walletType]: wallet.id }, operation);
-        const signIn = await signInOf(signer, at.slot, response, sent, auth);
-        this.sessions.install(at, signIn, { kind: 'wallet', wallet }, sent.sentAt, operation);
-        return { wallet: { ...wallet } };
-      } catch (error) {
-        if (this.sessions.current === at) at.slot = 'main';
-        throw error;
-      }
+        return this.signInNow(signer, walletType, operation);
+      });
     });
+  }
+
+  private async signInNow(
+    signer: CredentialSigner,
+    walletType: WalletType,
+    operation: WalletOperation
+  ): Promise<WalletActivationResult> {
+    const at = await this.sessions.begin(operation, 'guest');
+    try {
+      // Its stored key may be gone since this page loaded it: an upgraded guest signed out, here or
+      // in another tab. The signer then fails once, and creates the next key when asked again.
+      await signer.credentialId().catch(() => signer.credentialId());
+      const record = this.store.loadGuest();
+      const { response, sent, auth } = await this.authenticate(at, operation);
+      this.sessions.requireCurrent(at, operation);
+      const storedWalletId = record?.walletIds[walletType];
+      let wallet: WalletAccount;
+      if (storedWalletId) {
+        // Never a new wallet in its place: the guest's funds are in this one.
+        wallet = await this.wallets.use(at, storedWalletId).catch((error: unknown) => {
+          // Any other failure says nothing about the key: the app can retry the sign-in.
+          throw isWalletNotFoundError(error) ? guestWalletUnreachable(error, operation) : error;
+        });
+      } else {
+        const owned = (await this.wallets.listFrom(at, response)).find(
+          (candidate) => candidate.type === walletType
+        );
+        wallet = owned
+          ? await this.wallets.use(at, owned.id)
+          : await this.wallets.create(at, walletType);
+      }
+      this.sessions.requireCurrent(at, operation);
+      this.store.saveGuest({ ...record?.walletIds, [walletType]: wallet.id }, operation);
+      const signIn = await signInOf(signer, at.slot, response, sent, auth);
+      this.lastLeft = this.sessions.install(
+        at,
+        signIn,
+        { kind: 'wallet', wallet },
+        sent.sentAt,
+        operation
+      );
+      return { wallet: { ...wallet } };
+    } catch (error) {
+      if (this.sessions.current === at) {
+        at.slot = 'main';
+        this.lastLeft = at;
+      }
+      throw error;
+    }
   }
 
   delete(): Promise<void> {
     const operation = WalletOperation.deleteGuestAccount;
+    // A guest sign-in still waiting for its turn must not make a new guest afterwards.
+    this.lastAsked = undefined;
     return this.sessions.run(operation, async (at) => {
       // A guest session, or a guest sign-in still running. An account's sign-in is left alone.
       const isGuest =
@@ -286,7 +322,6 @@ export class Guest {
     at: Session,
     method: Method,
     proof: { verifier: string; answer: string },
-    walletIds: string[],
     operation: WalletOperation
   ): Promise<boolean> {
     if (at.signIn.auth.type !== 'guest') return false;
@@ -297,7 +332,7 @@ export class Guest {
         return unsettled.verifier === proof.verifier;
       }
       if (at.signIn.auth.type !== 'guest') return false;
-      await this.linkAndSwitch(at, method, proof, walletIds, operation);
+      await this.linkAndSwitch(at, method, proof, operation);
       return true;
     });
   }
@@ -307,54 +342,42 @@ export class Guest {
     at: Session,
     method: Method,
     proof: { verifier: string; answer: string },
-    walletIds: string[],
     operation: WalletOperation
   ): Promise<void> {
     const { identityType, authMode, describe } = method;
     const lifetimeSeconds = DEFAULT_SESSION_LIFETIME_SECONDS;
-    const attempt = async (ids: string[]): Promise<void> => {
-      const sent = { sentAt: Date.now(), lifetimeSeconds };
-      const signal = new AbortController().signal;
-      at.upgrade = { identityType, verifier: proof.verifier, sent, describe };
-      let response: CompleteAuthResponse;
-      try {
-        response = await this.api
-          .auth(at)
-          .linkAndSwitchAccount(
-            { identityType, authMode, ...proof, walletIds: ids, lifetime: lifetimeSeconds },
-            undefined,
-            signal
-          );
-      } catch (error) {
-        const sdkError = toOMSWalletError(error, operation);
-        if (this.sessions.current !== at) throw error;
-        // A commitment an earlier attempt already used may have been used by an upgrade.
-        const unknown =
-          sdkError.code === 'OMS_AUTH_COMMITMENT_CONSUMED' || isOutcomeUnknown(sdkError);
-        if (!wasRequestSent(signal) || !unknown) {
-          at.upgrade = undefined;
-          throw error;
-        }
-        // An answer that failed attestation fails the call; the next attempt asks WaaS again.
-        if (sdkError.code === 'OMS_ATTESTATION_VERIFICATION_FAILED') throw error;
-        if (await this.settleUpgrade(at, operation).catch(() => false)) return;
+    // Listed now, not when the link started: the guest may have made wallets since. The new sign-in
+    // also passes the step-up check.
+    const walletIds = await this.refreshGuestSession(at, operation, true);
+    const sent = { sentAt: Date.now(), lifetimeSeconds };
+    const signal = new AbortController().signal;
+    at.upgrade = { identityType, verifier: proof.verifier, sent, describe };
+    let response: CompleteAuthResponse;
+    try {
+      response = await this.api
+        .auth(at)
+        .linkAndSwitchAccount(
+          { identityType, authMode, ...proof, walletIds, lifetime: lifetimeSeconds },
+          undefined,
+          signal
+        );
+    } catch (error) {
+      const sdkError = toOMSWalletError(error, operation);
+      if (this.sessions.current !== at) throw error;
+      // A commitment an earlier attempt already used may have been used by an upgrade.
+      const unknown =
+        sdkError.code === 'OMS_AUTH_COMMITMENT_CONSUMED' || isOutcomeUnknown(sdkError);
+      if (!wasRequestSent(signal) || !unknown) {
+        at.upgrade = undefined;
         throw error;
       }
-      this.sessions.requireCurrent(at, operation);
-      await this.finishUpgrade(at, response, sent, describe(response), operation, false);
-    };
-    try {
-      await attempt(walletIds);
-    } catch (error) {
-      // A guest sign-in after the upgrade would take the key back from the account.
-      if (this.sessions.current !== at || at.signIn.auth.type !== 'guest') throw error;
-      // A guest sign-in since the link started leaves the other wallets unbound (`Unauthorized`).
-      const needsSignIn =
-        isUnauthorizedError(error) ||
-        toOMSWalletError(error, operation).code === 'OMS_STEP_UP_REQUIRED';
-      if (!needsSignIn) throw error;
-      await attempt(await this.refreshGuestSession(at, operation, true));
+      // An answer that failed attestation fails the call; the next attempt asks WaaS again.
+      if (sdkError.code === 'OMS_ATTESTATION_VERIFICATION_FAILED') throw error;
+      if (await this.settleUpgrade(at, operation).catch(() => false)) return;
+      throw error;
     }
+    this.sessions.requireCurrent(at, operation);
+    await this.finishUpgrade(at, response, sent, describe(response), operation, false);
   }
 
   /**

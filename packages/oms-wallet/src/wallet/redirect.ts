@@ -177,12 +177,6 @@ export class OidcRedirects {
         async (pending, code) => {
           const at = await this.sessions.require(operation);
           const walletIds = pending.linkWalletIds!;
-          if (!walletIds.includes(at.wallet!.id)) {
-            throw new OMSWalletSessionError({
-              operation,
-              message: 'The active wallet changed since the link started'
-            });
-          }
           const proof = { verifier: pending.verifier, answer: code };
           await this.auth.link(at, redirectMethod(pending), proof, walletIds, operation);
           return true;

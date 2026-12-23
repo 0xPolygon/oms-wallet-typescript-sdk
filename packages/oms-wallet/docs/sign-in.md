@@ -225,8 +225,9 @@ the data, which some browsers show as a prompt.
 
 To keep the wallet, link an account with `startEmailLink`/`completeEmailLink`, `linkOidcIdToken`
 or `startOidcRedirectLink`/`completeOidcRedirectLink`. For a guest the link adds the account to
-every wallet the guest owns, including ones it created or imported, replaces the guest on them, and
-switches the session to that account. If one of those wallets cannot be reached, the link fails and
+every wallet the guest owns when the link completes, including ones it created or imported,
+replaces the guest on them, and switches the session to that account. A `signInAsGuest` called while
+a link completes waits for it. If one of those wallets cannot be reached, the link fails and
 the guest is left as it was, so it can be tried again. If the connection drops while the upgrade
 completes, the SDK checks whether it went through and finishes it, or does so when the link is tried
 again. If only selecting the wallet fails, the link call rejects but `session.auth` is already the
@@ -277,7 +278,8 @@ await omsWallet.wallet.completeOidcRedirectLink()
 await omsWallet.wallet.unlinkAccount({ identity: accounts[1].identity })
 ```
 
-The signed-in identity stays signed in after linking. It cannot unlink itself. Unlinking stops an
+Completing a link fails with `OMS_SESSION_MISSING` if another wallet than the one it was started
+for is active. The signed-in identity stays signed in after linking. It cannot unlink itself. Unlinking stops an
 identity from signing in to the wallet again, but a sign-in of it already under way keeps working
 until it ends: to cut it off, unlink first, then revoke each `listAccess()` entry whose `identity`
 is the unlinked one.

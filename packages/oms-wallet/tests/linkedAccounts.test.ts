@@ -108,6 +108,21 @@ describe('linked accounts', () => {
     expect(waas.ownersOf(owned.id)).toHaveLength(1);
   });
 
+  it('refuses an email link once another wallet than the one it was started for is active', async () => {
+    const { waas, wallet } = await signedInWallet();
+    const other = waas.addWallet(waas.emailIdentity('user@example.com'));
+    await wallet.startEmailLink({ email: 'second@example.com' });
+    await wallet.useWallet({ walletId: other.id });
+
+    await expect(
+      wallet.completeEmailLink({ code: waas.sentCodes.get('second@example.com')! })
+    ).rejects.toMatchObject({
+      code: 'OMS_SESSION_MISSING',
+      message: 'The active wallet changed since the link started'
+    });
+    expect(waas.requestsOf('LinkAccount')).toHaveLength(0);
+  });
+
   it('reports a stale sign-in as StepUpRequired', async () => {
     const { waas, wallet } = await signedInWallet();
     waas.fail('CommitVerifier', 'StepUpRequired');

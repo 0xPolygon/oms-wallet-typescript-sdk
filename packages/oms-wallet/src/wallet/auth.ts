@@ -274,7 +274,10 @@ export class Auth {
     });
   }
 
-  /** Adds the proven identity to `walletIds`. A guest's session switches to it instead. */
+  /**
+   * Adds the proven identity to `walletIds`, the wallets the link was started for. A guest's session
+   * switches to it instead, with every wallet the guest has by now.
+   */
   async link(
     at: Session,
     method: Method,
@@ -282,7 +285,13 @@ export class Auth {
     walletIds: string[],
     operation: WalletOperation
   ): Promise<void> {
-    if (await this.guest.upgrade(at, method, proof, walletIds, operation)) return;
+    if (await this.guest.upgrade(at, method, proof, operation)) return;
+    if (!walletIds.includes(at.wallet!.id)) {
+      throw new OMSWalletSessionError({
+        operation,
+        message: 'The active wallet changed since the link started'
+      });
+    }
     const { identityType, authMode } = method;
     await this.api.auth(at).linkAccount({ identityType, authMode, ...proof, walletIds });
   }

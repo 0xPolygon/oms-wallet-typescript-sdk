@@ -43,6 +43,7 @@ function createWallet(): WalletClientImpl {
     environment: testEnvironment(),
     storage: new MemoryStorageManager(),
     credentialSigner: new MockSigner(),
+    guestCredentialSigner: new MockSigner('0x04' + '33'.repeat(64)),
     trustedPcr0s: ['1'.repeat(96)]
   });
 }
@@ -143,6 +144,27 @@ describe('sign-in attestation', () => {
       message: 'No email sign-in in progress. Call startEmailAuth first.'
     });
     expect(waas.requestsOf('CompleteAuth')).toHaveLength(1);
+  });
+
+  it.each([
+    ['LinkAccount', 'an account', 'email'],
+    ['LinkAndSwitchAccount', 'a guest', 'guest']
+  ])('does not take an unattested %s answer when linking from %s', async (method, _, type) => {
+    const { waas } = attestedWaas([method]);
+    const wallet = createWallet();
+    if (type === 'guest') {
+      await wallet.signInAsGuest();
+    } else {
+      await wallet.startEmailAuth({ email: 'user@example.com' });
+      await wallet.completeEmailAuth({ code: waas.sentCodes.get('user@example.com')! });
+    }
+    await wallet.startEmailLink({ email: 'second@example.com' });
+
+    await expect(
+      wallet.completeEmailLink({ code: waas.sentCodes.get('second@example.com')! })
+    ).rejects.toMatchObject({ code: 'OMS_ATTESTATION_VERIFICATION_FAILED' });
+
+    expect(wallet.session?.auth.type).toBe(type);
   });
 
   it('keeps the email attempt after an attested error such as a wrong code', async () => {

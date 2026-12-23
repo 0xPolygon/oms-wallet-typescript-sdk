@@ -2,12 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
 import { Networks } from '../src/networks';
+import { OmsRelayOidcProviders } from '../src/oidc';
 import { MemoryStorageManager } from '../src/storageManager';
 import { WalletType } from '../src/types/waas';
 import { FakeWaas } from './fixtures/fakeWaas.js';
 import {
   MockSigner,
   fakeJwt,
+  holdNext,
   testEnvironment,
   testStorageKeys,
   waasErrorResponse
@@ -54,6 +56,7 @@ function createWallet(
     projectId: 'project-id',
     environment: testEnvironment(),
     storage: options.storage ?? new MemoryStorageManager(),
+    redirectAuthStorage: new MemoryStorageManager(),
     credentialSigner: main,
     guestCredentialSigner: guest,
     trustedPcr0s: null
@@ -309,6 +312,87 @@ describe('guest mode', () => {
     expect(waas.ownersOf(created.id)).toContainEqual(waas.emailIdentity('user@example.com'));
   });
 
+  it('upgrades a wallet created between sending and entering the code', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+    const first = (await wallet.signInAsGuest()).wallet;
+    await wallet.startEmailLink({ email: 'user@example.com' });
+    const created = (await wallet.createWallet({ walletType: WalletType.Solana })).wallet;
+
+    await wallet.completeEmailLink({ code: waas.sentCodes.get('user@example.com')! });
+
+    expect(waas.requestsOf('LinkAndSwitchAccount')[0].body.walletIds).toEqual(
+      expect.arrayContaining([first.id, created.id])
+    );
+    expect(waas.ownersOf(created.id)).toEqual([waas.emailIdentity('user@example.com')]);
+  });
+
+  it('upgrades a wallet created while a redirect link was away', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+    await wallet.signInAsGuest();
+    const { authorizationUrl } = await wallet.startOidcRedirectLink({
+      provider: OmsRelayOidcProviders.google,
+      omsRelayReturnUri: 'https://app.example/callback'
+    });
+    const created = (await wallet.createWallet({ walletType: WalletType.Solana })).wallet;
+    const state = new URL(authorizationUrl).searchParams.get('state')!;
+
+    await expect(
+      wallet.completeOidcRedirectLink({
+        callbackUrl: `https://app.example/callback?code=google-code&state=${encodeURIComponent(state)}`
+      })
+    ).resolves.toBe(true);
+
+    expect(waas.requestsOf('LinkAndSwitchAccount')[0].body.walletIds).toContain(created.id);
+  });
+
+  it('makes a guest sign-in wait for a guest link that is running', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+    const guestWallet = (await wallet.signInAsGuest()).wallet;
+    await wallet.startEmailLink({ email: 'user@example.com' });
+    const upgrade = holdNext('LinkAndSwitchAccount');
+    const linked = wallet.completeEmailLink({ code: waas.sentCodes.get('user@example.com')! });
+    await upgrade.requestSent;
+    const signedIn = wallet.signInAsGuest();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(wallet.session?.auth.type).toBe('guest');
+    expect(wallet.activeWallet?.id).toBe(guestWallet.id);
+
+    upgrade.release();
+
+    await expect(linked).resolves.toBeUndefined();
+    await signedIn.catch(() => {});
+    expect(waas.ownersOf(guestWallet.id)).toContainEqual(waas.emailIdentity('user@example.com'));
+  });
+
+  it('drops a guest sign-in that a sign-out overtook while it waited for its turn', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+    await wallet.signInAsGuest();
+    const signedIn = wallet.signInAsGuest();
+    await wallet.signOut();
+
+    await expect(signedIn).rejects.toMatchObject({ code: 'OMS_SESSION_MISSING' });
+    expect(wallet.session).toBeUndefined();
+  });
+
+  it('completes a guest sign-in asked for while one is running', async () => {
+    const waas = installWaas();
+    const { wallet } = createWallet();
+    const completeAuth = holdNext('CompleteAuth');
+    const first = wallet.signInAsGuest();
+    await completeAuth.requestSent;
+    const second = wallet.signInAsGuest();
+
+    completeAuth.release();
+
+    await first;
+    await expect(second).resolves.toMatchObject({ wallet: { type: WalletType.Ethereum } });
+    expect(waas.requestsOf('CreateWallet')).toHaveLength(1);
+  });
+
   it('fails a guest link when a guest wallet cannot be bound, keeping the guest', async () => {
     const waas = installWaas();
     const storage = new MemoryStorageManager();
@@ -349,13 +433,20 @@ describe('guest mode', () => {
   });
 
   describe('when the answer to an upgrade is lost', () => {
-    async function lostUpgrade({ committed = true } = {}) {
+    /** With `askFails`, the first request that would settle what happened does not get through. */
+    async function lostUpgrade({ committed = true, askFails = false } = {}) {
       const waas = installWaas();
       const storage = new MemoryStorageManager();
       const { wallet } = createWallet({ storage });
       const guestWallet = (await wallet.signInAsGuest()).wallet;
       await wallet.startEmailLink({ email: 'user@example.com' });
       const code = waas.sentCodes.get('user@example.com')!;
+      if (askFails) {
+        waas.on('LinkAndSwitchAccount', () => {
+          waas.failToSend('UseWallet', 1);
+          return undefined;
+        });
+      }
       if (committed) waas.loseAnswer('LinkAndSwitchAccount');
       else waas.on('LinkAndSwitchAccount', () => new Response(null, { status: 502 }));
       const expectUpgraded = async () => {
@@ -377,8 +468,9 @@ describe('guest mode', () => {
     it.each(['completing the same link', 'starting the link'])(
       'finishes it on %s again when WaaS could not be asked at first',
       async (retry) => {
-        const { waas, storage, wallet, code, expectUpgraded } = await lostUpgrade();
-        waas.failToSend('UseWallet', 1);
+        const { waas, storage, wallet, code, expectUpgraded } = await lostUpgrade({
+          askFails: true
+        });
         await expect(wallet.completeEmailLink({ code })).rejects.toMatchObject({
           code: 'OMS_REQUEST_FAILED',
           retryable: true
@@ -419,8 +511,10 @@ describe('guest mode', () => {
     ])(
       'renews the guest after an upgrade that was $upgrade, when asking WaaS $ask',
       async ({ upgrade, ask, session, identity, signIns }) => {
-        const { waas, wallet, code } = await lostUpgrade({ committed: upgrade === 'committed' });
-        waas.failToSend('UseWallet', 1);
+        const { waas, wallet, code } = await lostUpgrade({
+          committed: upgrade === 'committed',
+          askFails: true
+        });
         await wallet.completeEmailLink({ code }).catch(() => {});
         expect(wallet.session?.auth.type).toBe('guest');
         const before = waas.requestsOf('CompleteAuth').length;
@@ -437,8 +531,7 @@ describe('guest mode', () => {
     );
 
     it('reports the guest wallet as unreachable when the page was reloaded before', async () => {
-      const { waas, storage, wallet, code } = await lostUpgrade();
-      waas.failToSend('UseWallet', 1);
+      const { storage, wallet, code } = await lostUpgrade({ askFails: true });
       await wallet.completeEmailLink({ code }).catch(() => {});
 
       const reloaded = createWallet({ storage }).wallet;
@@ -470,8 +563,12 @@ describe('guest mode', () => {
     await wallet.startEmailLink({ email: 'user@example.com' });
     // Past the pauses between the binding retries.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    waas.failToSend('UseWallet', 3);
-    const bindings = waas.requestsOf('UseWallet').length;
+    let bindings = 0;
+    waas.on('LinkAndSwitchAccount', () => {
+      bindings = waas.requestsOf('UseWallet').length;
+      waas.failToSend('UseWallet', 3);
+      return undefined;
+    });
     const reasons: string[] = [];
     wallet.onSessionChange((event) => {
       reasons.push(event.reason);
@@ -487,7 +584,7 @@ describe('guest mode', () => {
     await completing;
 
     expect(wallet.session?.auth.type).toBe('email');
-    await vi.waitFor(() => expect(reasons).toEqual(['signedIn']));
+    await vi.waitFor(() => expect(reasons).toEqual(['expiryUpdated', 'signedIn']));
     await wallet.useWallet({ walletId: guestWallet.id });
     expect(await wallet.listAccounts()).toHaveLength(1);
   });
@@ -497,7 +594,10 @@ describe('guest mode', () => {
     const { wallet } = createWallet();
     await wallet.signInAsGuest();
     await wallet.startEmailLink({ email: 'user@example.com' });
-    waas.fail('UseWallet', 'Unauthorized');
+    waas.on('LinkAndSwitchAccount', () => {
+      waas.fail('UseWallet', 'Unauthorized');
+      return undefined;
+    });
 
     await expect(
       wallet.completeEmailLink({ code: waas.sentCodes.get('user@example.com')! })
