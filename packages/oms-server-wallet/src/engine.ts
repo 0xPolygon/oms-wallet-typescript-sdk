@@ -71,6 +71,7 @@ export class WalletEngine {
           if (
             !local ||
             operationProgress(op) > operationProgress(local) ||
+            supersedesUnsent(op, local) ||
             (op.status === 'executed' &&
               local.status === 'executed' &&
               !!op.txnHash &&
@@ -139,6 +140,19 @@ export class WalletEngine {
 export type LockedEnginePrimitives = ReturnType<WalletEngine['lockedPrimitives']>;
 
 /** How far an operation has got: preparing, quoted, submitting, unknown, pending, settled. */
+/**
+ * Whether `op` holds another worker's quote under the ID of a local attempt that ended unsent, such
+ * as a slower prepare refused after that worker's succeeded.
+ */
+function supersedesUnsent(op: StoredEvmOperation, local: StoredEvmOperation): boolean {
+  return (
+    !local.submitted &&
+    (local.status === 'failed' || local.status === 'expired') &&
+    !!op.quote &&
+    op.quote.txnId !== local.quote?.txnId
+  );
+}
+
 function operationProgress(op: StoredEvmOperation): number {
   switch (op.status) {
     case 'preparing':

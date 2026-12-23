@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { UpstreamError } from '@polygonlabs/oms-server-wallet-sdk';
+
 import { MemoryStore } from './helpers.js';
 import { swapHarness } from './swap-harness.js';
 
@@ -270,6 +272,44 @@ describe('swaps on in-memory handles', () => {
     await Promise.all([a.swaps.tick(), b.swaps.tick()]);
     expect((await h.record()).fundingConfirmed).toBe(true);
     expect(executes(h)).toHaveLength(1);
+    await Promise.all([a.close(), b.close()]);
+  });
+
+  it("keeps another worker's funding quote when its own slower prepare is refused", async () => {
+    const h = await swapHarness();
+    const [a, b] = [await h.ephemeralWorker(), await h.ephemeralWorker()];
+    const q = await a.swaps.quote({ idempotencyKey: 'swap-test-0001', ...h.fixture.input });
+    await a.swaps.confirm({ swapId: q.id, reviewId: q.quote.reviewId });
+    const request = h.waas.remote.request.bind(h.waas.remote);
+    let refuse!: () => void;
+    const refused = new Promise<void>((resolve) => (refuse = resolve));
+    let started!: () => void;
+    const preparing = new Promise<void>((resolve) => (started = resolve));
+    let prepares = 0;
+    h.waas.remote.request = async (method, body, credential) => {
+      if (method === 'PrepareEthereumTransaction' && ++prepares === 1) {
+        started();
+        await refused;
+        throw new UpstreamError(7200, method);
+      }
+      return request(method, body, credential);
+    };
+
+    h.advance(5001);
+    const slow = b.swaps.tick();
+    await preparing;
+    h.advance(5001);
+    await a.swaps.tick();
+    const { funding } = await h.record();
+    expect(funding).toMatchObject({ status: 'quoted' });
+    refuse();
+    await slow;
+    h.advance(5001);
+    await b.swaps.tick();
+
+    const record = await h.record();
+    expect(record.phase).not.toBe('failed');
+    expect(record.funding?.quote?.txnId).toBe(funding!.quote!.txnId);
     await Promise.all([a.close(), b.close()]);
   });
 
