@@ -145,21 +145,25 @@ describe('omsWalletConnector', () => {
     ).resolves.toBe('0xsigned-typed-data');
 
     const [{ typedData }] = vi.mocked(omsWallet.wallet.signTypedData).mock.calls[0]!;
-    expect(JSON.parse(typedData as string)).toMatchObject({
+    expect(typedData).toMatchObject({
       domain: { name: 'OMS', chainId: 137 },
       primaryType: 'Mail'
     });
+  });
 
-    // A dapp's JSON reaches the SDK as written: parsing it here would round this number.
-    const text = '{"primaryType":"Mail","message":{"amount":9007199254740993}}';
-    const provider = await config.connectors[0].getProvider();
-    await (provider as { request(args: unknown): Promise<unknown> }).request({
-      method: 'eth_signTypedData_v4',
-      params: ['0x9999999999999999999999999999999999999999', text]
-    });
-    expect(omsWallet.wallet.signTypedData).toHaveBeenLastCalledWith({
+  it('signs the object a typed data string parses to', async () => {
+    const omsWallet = createOmsWallet({ walletAddress: firstAddress });
+    const config = createWagmiConfig(omsWallet);
+    await connect(config, { connector: config.connectors[0] });
+    const provider = (await config.connectors[0].getProvider()) as Provider;
+
+    // The repeated key is gone from what is signed.
+    const text = `{"domain":{"verifyingContract":"${firstAddress}"},"domain":{"chainId":137},"message":{"amount":"9007199254740993"}}`;
+    await provider.request({ method: 'eth_signTypedData_v4', params: [firstAddress, text] });
+
+    expect(omsWallet.wallet.signTypedData).toHaveBeenCalledWith({
       network: networks[0],
-      typedData: text
+      typedData: { domain: { chainId: 137 }, message: { amount: '9007199254740993' } }
     });
   });
 
@@ -216,6 +220,12 @@ describe('omsWalletConnector', () => {
       method: 'eth_signTypedData_v4',
       params: [firstAddress, '{'],
       error: { code: -32602, message: 'Typed data must be JSON when passed as a string.' }
+    },
+    {
+      request: 'typed data with a number that parsing would round',
+      method: 'eth_signTypedData_v4',
+      params: [firstAddress, '{"message":{"amount":9007199254740993}}'],
+      error: { code: -32602, message: expect.stringContaining('must be safe integers') }
     },
     {
       request: 'typed data for another account',
@@ -538,9 +548,12 @@ describe('omsWalletConnector', () => {
       typedData: `{"Domain":{"VerifyingContract":"${ownContract}"}}`
     },
     {
-      // WaaS merges a repeated object key; JSON.parse keeps only the last one.
       form: 'JSON that repeats the domain',
-      typedData: `{"domain":{"verifyingContract":"${ownContract}"},"domain":{}}`
+      typedData: `{"domain":{},"domain":{"verifyingContract":"${ownContract}"}}`
+    },
+    {
+      form: 'an object with two casings of the domain',
+      typedData: { domain: {}, Domain: { verifyingContract: ownContract } }
     }
   ])(
     'refuses typed data whose verifyingContract is the connected account, as $form',

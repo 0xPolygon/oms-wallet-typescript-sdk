@@ -134,7 +134,7 @@ export class OMSWalletProvider {
     const omsWallet = await this.#host.getOmsWallet();
     const input = {
       network: this.currentNetwork(),
-      typedData: requireJsonTypedData(typedData)
+      typedData: parseTypedData(typedData)
     };
     if (namesAsVerifyingContract(input.typedData, signer)) {
       throw invalidParams(
@@ -319,56 +319,40 @@ function normalizeMessage(message: unknown): string {
   }
 }
 
-/** A string is checked, not parsed: parsing would round integers above 2^53. */
-function requireJsonTypedData(typedData: unknown): unknown {
-  if (typeof typedData === 'string') {
-    try {
-      JSON.parse(typedData);
-    } catch {
-      throw invalidParams('Typed data must be JSON when passed as a string.');
-    }
+/**
+ * A string is signed as the object it parses to, so what is checked is what is signed. Parsing
+ * rounds a number that is not a safe integer, so one is refused.
+ */
+function parseTypedData(typedData: unknown): unknown {
+  if (typeof typedData !== 'string') return typedData;
+  try {
+    return JSON.parse(typedData, (_key, value: unknown) => {
+      if (typeof value === 'number' && !Number.isSafeInteger(value)) {
+        throw invalidParams(
+          'Typed data numbers must be safe integers; pass any other number as a string.'
+        );
+      }
+      return value;
+    });
+  } catch (error) {
+    if (error instanceof OMSWalletProviderRpcError) throw error;
+    throw invalidParams('Typed data must be JSON when passed as a string.');
   }
-  return typedData;
 }
 
-/**
- * WaaS matches JSON keys ignoring case and merges repeated ones, so every
- * `domain.verifyingContract` in the text counts, not only the one `JSON.parse` would keep.
- */
 function namesAsVerifyingContract(typedData: unknown, account: Address): boolean {
-  const json =
-    typeof typedData === 'string'
-      ? typedData
-      : JSON.stringify(typedData, (_key, value: unknown) =>
-          typeof value === 'bigint' ? value.toString() : value
-        );
-  /** The key of each enclosing object or array. */
-  const path: string[] = [];
-  let key = '';
-  let text = '';
-  for (const [token] of (json ?? '').matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]:,]/g)) {
-    if (token === '{' || token === '[') {
-      path.push(key);
-      key = '';
-    } else if (token === '}' || token === ']') {
-      path.pop();
-    } else if (token === ':') {
-      key = text.toLowerCase();
-    } else if (token === ',') {
-      key = '';
-    } else {
-      text = JSON.parse(token) as string;
-      if (
-        key === 'verifyingcontract' &&
-        path.length === 2 &&
-        path[1] === 'domain' &&
-        text.toLowerCase() === account.toLowerCase()
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return valuesOfKey(typedData, 'domain')
+    .flatMap((domain) => valuesOfKey(domain, 'verifyingcontract'))
+    .some(
+      (contract) => typeof contract === 'string' && contract.toLowerCase() === account.toLowerCase()
+    );
+}
+
+/** WaaS matches JSON keys ignoring case. */
+function valuesOfKey(value: unknown, lowerCaseKey: string): unknown[] {
+  return Object.entries(value ?? {})
+    .filter(([key]) => key.toLowerCase() === lowerCaseKey)
+    .map(([, entry]) => entry);
 }
 
 /**

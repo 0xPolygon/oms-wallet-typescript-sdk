@@ -85,8 +85,9 @@ three to handle first:
 ## Security
 
 - The publishable key is public. Never put a secret key in a web app.
-- `eth_signTypedData_v4` refuses typed data whose `domain.verifyingContract` is the connected account
-  and signs any other typed data as given.
+- `eth_signTypedData_v4` refuses typed data whose `domain.verifyingContract` is the connected
+  account. A JSON string is parsed and the parsed object is signed; a number in it that is not a safe
+  integer is refused, so send it as a string.
 - Any code that can reach the connector can ask the wallet to sign and send while connected. There is
   no confirmation UI unless your app adds one in `selectFeeOption` or before calling wagmi.
 - To report a vulnerability, see [SECURITY.md](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/SECURITY.md).
