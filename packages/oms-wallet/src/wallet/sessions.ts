@@ -74,6 +74,11 @@ export class Sessions {
   renew: (at: Session) => Promise<boolean> = () => Promise.resolve(false);
   private reconciling = false;
   private reconcileAgain = false;
+  /**
+   * Counts sign-outs, sign-in starts and guest deletions, so a guest sign-in waiting for its turn can
+   * tell that a later one replaced it.
+   */
+  signInRequests = 0;
 
   constructor(
     private readonly store: SessionStore,
@@ -193,9 +198,11 @@ export class Sessions {
     if (this.current !== at) return;
     const ending = ENDINGS[reason];
     const session = at instanceof Session ? at : undefined;
-    const endedSelection = session?.holding.kind === 'offer';
     // A sign-out or new sign-in makes an earlier expiry old news, published or not.
-    if (reason === 'signOut') this.events.forgetExpiry();
+    if (reason === 'signOut') {
+      this.signInRequests += 1;
+      this.events.forgetExpiry();
+    }
     let storageFailure: unknown;
     const remove = (action: () => void) => {
       try {
@@ -238,7 +245,7 @@ export class Sessions {
                 reason: 'expired',
                 expiredSession: expiredSessionOf(session.signIn, session.wallet, expiredAt)
               }
-            : { reason: 'signedOut', endedSelection }
+            : { reason: 'signedOut' }
         );
       }
     }
@@ -256,7 +263,6 @@ export class Sessions {
     if (this.current !== at) return;
     clearTimeout(at.alarm);
     this.current = new Idle('main', at.ended);
-    this.events.publish({ reason: 'signedOut', endedSelection: true });
   }
 
   /**

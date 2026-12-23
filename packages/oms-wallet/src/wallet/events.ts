@@ -11,9 +11,7 @@ import type {
  * `walletChanged` when a wallet was active before, and as `signedIn` otherwise.
  */
 export type SessionChange =
-  | { reason: 'activation' | 'signedIn' | 'walletChanged' | 'expiryUpdated' }
-  /** `endedSelection` reports the end of a pending wallet selection, which the views never showed. */
-  | { reason: 'signedOut'; endedSelection?: boolean }
+  | { reason: 'activation' | 'signedIn' | 'walletChanged' | 'expiryUpdated' | 'signedOut' }
   | { reason: 'expired'; expiredSession: OMSWalletExpiredSession };
 
 export interface SessionViews {
@@ -64,8 +62,8 @@ export class SessionEvents {
   }
 
   /**
-   * Publishes a change to the listeners registered now. Every change except `expired` and the end of
-   * a pending selection is published only when the views differ. Call it after the state changed; listeners run later, never during
+   * Publishes a change to the listeners registered now. Every change except `expired` is published
+   * only when the views differ. Call it after the state changed; listeners run later, never during
    * the caller.
    */
   publish(change: SessionChange): void {
@@ -74,8 +72,7 @@ export class SessionEvents {
     // An expiry is published even when nothing changes (a pending wallet selection expiring), but
     // never over an active session.
     const isExpiry = change.reason === 'expired' && !activeWallet;
-    const unchanged = previous.activeWallet === activeWallet && previous.session === session;
-    if (unchanged && !isExpiry && !(change.reason === 'signedOut' && change.endedSelection)) return;
+    if (!isExpiry && previous.activeWallet === activeWallet && previous.session === session) return;
     this.published = { activeWallet, session };
 
     let event: OMSWalletSessionChangeEvent;

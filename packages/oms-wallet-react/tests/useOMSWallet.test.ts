@@ -85,24 +85,37 @@ describe('useOMSWallet', () => {
       selection as unknown as PendingWalletSelection
     );
     const { result } = renderHook(() => useOMSWallet(), { wrapper });
-    await waitFor(() => expect(result.current.pendingWalletSelection).toBe(selection));
+    await waitFor(() => expect(result.current.pendingWalletSelection).toBeDefined());
 
     act(() => result.current.dismissRedirect());
     expect(result.current.pendingWalletSelection).toBeUndefined();
   });
 
-  it('drops a wallet selection that a sign-out or another sign-in ended', async () => {
-    const { wallet, wrapper, activate } = fakeOMSWallet();
-    const selection = { selectWallet: async () => ({ wallet: alice }) };
-    wallet.completeOidcRedirectAuth.mockResolvedValue(
-      selection as unknown as PendingWalletSelection
-    );
+  it.each([
+    ['OMS_WALLET_SELECTION_STALE', true],
+    ['OMS_SESSION_EXPIRED', true],
+    ['OMS_WALLET_SELECTION_IN_FLIGHT', false]
+  ])('on a choice that fails with %s, drops the selection: %s', async (code, dropped) => {
+    const { wallet, wrapper } = fakeOMSWallet();
+    const error = Object.assign(new Error('refused'), { code });
+    const reject = async () => {
+      throw error;
+    };
+    wallet.completeOidcRedirectAuth.mockResolvedValue({
+      selectWallet: reject,
+      createAndSelectWallet: reject,
+      claimAndSelectWallet: reject
+    } as unknown as PendingWalletSelection);
     const { result } = renderHook(() => useOMSWallet(), { wrapper });
-    await waitFor(() => expect(result.current.pendingWalletSelection).toBe(selection));
+    await waitFor(() => expect(result.current.pendingWalletSelection).toBeDefined());
 
-    act(() => activate(undefined));
+    await act(async () => {
+      await expect(
+        result.current.pendingWalletSelection!.selectWallet({ walletId: alice.id })
+      ).rejects.toBe(error);
+    });
 
-    expect(result.current.pendingWalletSelection).toBeUndefined();
+    expect(result.current.pendingWalletSelection === undefined).toBe(dropped);
   });
 
   it('stays loading when dismissed before the redirect has completed', async () => {

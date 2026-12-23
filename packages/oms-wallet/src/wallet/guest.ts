@@ -38,11 +38,6 @@ import { Session, sameCredential } from './state.js';
  * to an account. A guest never gets a replacement wallet: its funds are in the one it has.
  */
 export class Guest {
-  /** The last guest sign-in asked for: an earlier one still waiting for its turn gives way to it. */
-  private lastAsked?: object;
-  /** The state the last guest sign-in left the client in: what the next one may replace. */
-  private lastLeft?: State;
-
   constructor(
     private readonly api: WaasApi,
     private readonly sessions: Sessions,
@@ -56,8 +51,7 @@ export class Guest {
 
   signIn(params: SignInAsGuestParams): Promise<WalletActivationResult> {
     const operation = WalletOperation.signInAsGuest;
-    const asked = (this.lastAsked = {});
-    const calledIn = this.sessions.current;
+    const request = ++this.sessions.signInRequests;
     return this.sessions.run(operation, async () => {
       const { signer } = this;
       if (!signer) {
@@ -69,9 +63,8 @@ export class Guest {
       const walletType = params.walletType ?? WalletType.Ethereum;
       // In turn with guest links: a new sign-in must not replace the session one is upgrading.
       return this.inTurn(async () => {
-        const { current } = this.sessions;
-        // A sign-out or another sign-in asked for while this one waited wins.
-        if (asked !== this.lastAsked || (current !== calledIn && current !== this.lastLeft)) {
+        // A sign-out, guest deletion or other sign-in asked for while this one waited wins.
+        if (request !== this.sessions.signInRequests) {
           throw new OMSWalletSessionError({
             operation,
             message: 'Wallet session changed while auth was in flight'
@@ -114,19 +107,10 @@ export class Guest {
       this.sessions.requireCurrent(at, operation);
       this.store.saveGuest({ ...record?.walletIds, [walletType]: wallet.id }, operation);
       const signIn = signInOf(signer, at.slot, response, sent, auth);
-      this.lastLeft = this.sessions.install(
-        at,
-        signIn,
-        { kind: 'wallet', wallet },
-        sent.sentAt,
-        operation
-      );
+      this.sessions.install(at, signIn, { kind: 'wallet', wallet }, sent.sentAt, operation);
       return { wallet: { ...wallet } };
     } catch (error) {
-      if (this.sessions.current === at) {
-        at.slot = 'main';
-        this.lastLeft = at;
-      }
+      if (this.sessions.current === at) at.slot = 'main';
       throw error;
     }
   }
@@ -134,7 +118,7 @@ export class Guest {
   delete(): Promise<void> {
     const operation = WalletOperation.deleteGuestAccount;
     // A guest sign-in still waiting for its turn must not make a new guest afterwards.
-    this.lastAsked = undefined;
+    this.sessions.signInRequests += 1;
     return this.sessions.run(operation, async (at) => {
       // A guest session, or a guest sign-in still running. An account's sign-in is left alone.
       const isGuest =

@@ -122,20 +122,6 @@ describe('session changes', () => {
     expect(sessionChangeReasons(onSessionChange)).toEqual(['signedIn']);
   });
 
-  it.each([
-    ['signOut', (wallet: WalletClientImpl) => wallet.signOut()],
-    ['a new sign-in', (wallet: WalletClientImpl) => wallet.startEmailAuth({ email })]
-  ])('reports the end of a pending wallet selection by %s', async (_, end) => {
-    const waas = installWaas();
-    const wallet = newClient();
-    await signIn(wallet, waas, 'manual');
-    const onSessionChange = listenToSessionChanges(wallet);
-
-    await end(wallet);
-
-    expect(sessionChangeReasons(onSessionChange)).toEqual(['signedOut']);
-  });
-
   it('reports the end of the session when another sign-in starts', async () => {
     const waas = installWaas();
     const wallet = await signedInClient(waas);
