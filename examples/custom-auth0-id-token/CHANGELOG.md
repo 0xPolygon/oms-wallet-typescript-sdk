@@ -1,5 +1,12 @@
 # custom-auth0-id-token-example
 
+## 0.0.6
+
+### Patch Changes
+
+- Updated dependencies [[`77c8186`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/commit/77c8186703b3cc72b1cb2de9e7cb1c50721c7013)]:
+  - @polygonlabs/oms-wallet@0.5.2
+
 ## 0.0.5
 
 ### Patch Changes
