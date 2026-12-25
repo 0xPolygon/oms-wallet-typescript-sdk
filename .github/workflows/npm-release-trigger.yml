@@ -82,50 +82,88 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  release:
-    name: Release PR or stage packages
+  # Opens or updates the release PR while there are pending changesets. Versioning needs the workspace
+  # installed, so this job has no npm OIDC and creates the release-bot token only after the install.
+  release-pr:
+    name: Release PR
     if: github.event_name == 'push'
     needs: verify
     runs-on: ubuntu-latest
-    # npm trusted publishing accepts tokens only from this environment, which only master may use.
-    environment: npm-release
     permissions:
-      contents: write
-      pull-requests: write
-      id-token: write # required for npm OIDC trusted publishing
+      contents: read
+    outputs:
+      has-changesets: ${{ steps.changesets.outputs.hasChangesets }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+      # No dependency cache in a job with release credentials, so a poisoned cache cannot reach it.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - run: pnpm install --no-frozen-lockfile --config.link-workspace-packages=true
       - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         id: app-token
         with:
           app-id: ${{ secrets.CHANGESET_RELEASE_BOT_APP_ID }}
           private-key: ${{ secrets.CHANGESET_RELEASE_BOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Create or update the release PR
+        id: changesets
+        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
+        with:
+          title: 'changesets: Release / Deploy'
+          commit: 'release: version packages'
+          commitMode: github-api
+          # Publishes nothing: the stage job does that. Without a publish command, the release PR
+          # would tell maintainers to publish to npm themselves.
+          publish: 'true'
+          createGithubReleases: false
+        env:
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+
+  release:
+    name: Stage packages
+    # Runs once a merged release PR has consumed all changesets.
+    if: github.event_name == 'push' && needs.release-pr.outputs.has-changesets == 'false'
+    needs: [verify, release-pr]
+    runs-on: ubuntu-latest
+    # npm trusted publishing accepts tokens only from this environment, which only master may use.
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write # required for npm OIDC trusted publishing
+    steps:
+      # Only the staging script runs here: no workspace dependencies are installed, built or packed.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ steps.app-token.outputs.token }}
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
-      # No dependency cache in a job with publishing credentials, so a poisoned cache cannot reach it.
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
           registry-url: 'https://registry.npmjs.org'
       - name: Install npm with staged-publishing support
         run: npm install --global npm@11.15.0
-      # Changesets needs the workspace to version packages and open the release PR.
-      - run: pnpm install --no-frozen-lockfile --config.link-workspace-packages=true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-packages
           path: ${{ runner.temp }}/release-packages
-      - name: Create release PR or stage versioned packages
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        id: app-token
+        with:
+          app-id: ${{ secrets.CHANGESET_RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.CHANGESET_RELEASE_BOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Stage versioned packages
         uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
         with:
-          title: 'changesets: Release / Deploy'
-          commit: 'release: version packages'
           commitMode: github-api
-          # When a merged release PR has consumed all changesets, this command stages the tarballs
-          # the verify job packed and checked. Its `New tag:` output lets the action create package
-          # tags and GitHub Releases.
+          # Stages the tarballs the verify job packed and checked. Its `New tag:` output lets the
+          # action create package tags and GitHub Releases.
           publish: node scripts/stage-npm-packages.mjs
           createGithubReleases: true
         env:
