@@ -6,155 +6,99 @@ import type { Network, OMSWallet, OMSWalletExtension } from '@polygonlabs/oms-wa
 
 import { createDefaultStorage } from '@polygonlabs/oms-wallet';
 
-import type { CreateBackend, PrivacyBackend } from './backend.js';
+import type { PrivacyBackend, PrivacyProvider } from './backend.js';
 import type { OMSWalletPrivacyStage } from './errors.js';
 import type { PrivacyContracts } from './networks.js';
-import type { PrivacyQuote, PrivacyQuoteKind } from './quote.js';
+import type { PrivacyQuote } from './quote.js';
 import type {
   DeliveryPollingOptions,
   DeliveryStatus,
   PrivacyActions,
   PrivacyOptions,
-  PrivateBalance
+  RecoverableBalance
 } from './types.js';
 
 import { OMSWalletPrivacyError } from './errors.js';
 import { createDepositGuard, erc20Abi } from './guard.js';
-import { createProviderBackend } from './internal/hinkal/backend.js';
+import { createProviderBackend, providerDeliveryStatus } from './internal/hinkal/backend.js';
 import { privacyContracts, privacyNetworks } from './networks.js';
 import { createQuote, quoteInternals } from './quote.js';
-import { PrivacySessions, ServiceTimeoutError } from './session.js';
+import { PrivacySessions, ServiceTimeoutError, timeLimited } from './session.js';
 import { DepositRun } from './transactions.js';
 
 /** How long a quote stays valid. */
 export const QUOTE_TTL_MS = 5 * 60_000;
 const DEFAULT_DELIVERY_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_DELIVERY_INTERVAL_MS = 3_000;
+/** `setTimeout` treats a longer delay as 1 ms. */
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 /**
  * Adds `oms.privacy` to an `OMSWallet`:
  *
  * ```ts
  * const oms = new OMSWallet({ publishableKey }).extend(privacy());
- * const quote = await oms.privacy.quoteShield({ network: Networks.polygon, token, amount });
- * await oms.privacy.shield(quote);
+ * const quote = await oms.privacy.quotePrivateSend({ network: Networks.polygon, token, amount, to });
+ * await oms.privacy.privateSend(quote);
  * ```
  */
 export function privacy(
   options: PrivacyOptions = {}
 ): OMSWalletExtension<{ readonly privacy: PrivacyActions }> {
-  return createPrivacyExtension(createProviderBackend, options);
+  const provider = {
+    createBackend: createProviderBackend,
+    deliveryStatus: providerDeliveryStatus
+  };
+  return createPrivacyExtension(provider, options);
 }
 
-/** Not exported from the package; tests pass a fake backend. */
+/** Not exported from the package; tests pass a fake provider. */
 export function createPrivacyExtension(
-  createBackend: CreateBackend,
+  provider: PrivacyProvider,
   options: PrivacyOptions = {}
 ): OMSWalletExtension<{ readonly privacy: PrivacyActions }> {
   return (oms, context) => {
     const storage = options.storage ?? createDefaultStorage();
-    const sessions = new PrivacySessions(oms, context, storage, createBackend);
-    return { privacy: createPrivacyActions(oms, sessions) };
+    const sessions = new PrivacySessions(oms, context, storage, provider.createBackend);
+    return { privacy: createPrivacyActions(oms, sessions, provider) };
   };
 }
 
-function createPrivacyActions(oms: OMSWallet, sessions: PrivacySessions): PrivacyActions {
+function createPrivacyActions(
+  oms: OMSWallet,
+  sessions: PrivacySessions,
+  provider: PrivacyProvider
+): PrivacyActions {
   const actions: PrivacyActions = {
     networks: privacyNetworks,
 
-    async getBalances(params = {}) {
-      const operation = 'privacy.getBalances';
+    async getRecoverableBalances(params = {}) {
+      const operation = 'privacy.getRecoverableBalances';
       const networks = (params.networks ?? privacyNetworks).map((network) =>
         requireNetwork(network, operation)
       );
       return sessions.run(
         operation,
         async (backend) => {
-          const chainIds = networks.map((network) => network.id);
-          const [spendable, recoverable] = await backendCall(operation, 'quote', [], async () => {
-            // Both reads settle before the operation leaves the queue, even when one fails.
-            const [spendable, recoverable] = await Promise.allSettled([
-              backend.balances(chainIds),
-              backend.recoverableBalances(chainIds)
-            ]);
-            if (spendable.status === 'rejected') throw spendable.reason;
-            if (recoverable.status === 'rejected') throw recoverable.reason;
-            return [spendable.value, recoverable.value] as const;
-          });
-          const byKey = new Map<
-            string,
-            { network: Network; token: Address; amount: bigint; recoverable: bigint }
-          >();
-          const entry = (chainId: number, token: Address) => {
-            const network = networks.find((candidate) => candidate.id === chainId);
-            if (!network) return undefined;
-            const key = `${chainId}:${token.toLowerCase()}`;
-            let value = byKey.get(key);
-            if (!value) {
-              value = { network, token: getAddress(token), amount: 0n, recoverable: 0n };
-              byKey.set(key, value);
-            }
-            return value;
-          };
-          for (const balance of spendable) {
-            const value = entry(balance.chainId, balance.token);
-            if (value) value.amount += balance.amount;
-          }
+          const recoverable = await backendRead(operation, 'quote', [], () =>
+            backend.recoverableBalances(networks.map((network) => network.id))
+          );
+          const byKey = new Map<string, { network: Network; token: Address; amount: bigint }>();
           for (const balance of recoverable) {
-            const value = entry(balance.chainId, balance.token);
-            if (value) value.recoverable += balance.amount;
+            const network = networks.find((candidate) => candidate.id === balance.chainId);
+            if (!network) continue;
+            const key = `${balance.chainId}:${balance.token.toLowerCase()}`;
+            const value = byKey.get(key) ?? {
+              network,
+              token: getAddress(balance.token),
+              amount: 0n
+            };
+            value.amount += balance.amount;
+            byKey.set(key, value);
           }
           return [...byKey.values()]
-            .filter((balance) => balance.amount > 0n || balance.recoverable > 0n)
-            .map((balance): PrivateBalance => Object.freeze(balance));
-        },
-        { read: true }
-      );
-    },
-
-    async quoteShield(params) {
-      const operation = 'privacy.quoteShield';
-      const network = requireNetwork(params.network, operation);
-      const token = requireAddress(params.token, 'token', operation);
-      const amount = requireAmount(params.amount, operation);
-      const wallet = sessions.activeAddress(operation);
-      return createQuote(
-        {
-          kind: 'shield',
-          network,
-          token,
-          amount,
-          fee: 0n,
-          expiresAt: expiry()
-        },
-        { wallet, backendData: undefined }
-      );
-    },
-
-    async quoteUnshield(params) {
-      const operation = 'privacy.quoteUnshield';
-      const network = requireNetwork(params.network, operation);
-      const token = requireAddress(params.token, 'token', operation);
-      const amount = requireAmount(params.amount, operation);
-      const to = params.to === undefined ? undefined : requireRecipient(params.to, operation);
-      return sessions.run(
-        operation,
-        async (backend, wallet) => {
-          const { fee, data } = await backendCall(operation, 'quote', [], () =>
-            backend.quoteFee({ kind: 'unshield', chainId: network.id, token, amount })
-          );
-          return createQuote(
-            {
-              kind: 'unshield',
-              network,
-              token,
-              amount,
-              fee,
-              to: to ?? wallet,
-              expiresAt: expiry()
-            },
-            { wallet, backendData: data }
-          );
+            .filter((balance) => balance.amount > 0n)
+            .map((balance): RecoverableBalance => Object.freeze(balance));
         },
         { read: true }
       );
@@ -169,8 +113,8 @@ function createPrivacyActions(oms: OMSWallet, sessions: PrivacySessions): Privac
       return sessions.run(
         operation,
         async (backend, wallet) => {
-          const { fee, data } = await backendCall(operation, 'quote', [], () =>
-            backend.quoteFee({ kind: 'privateSend', chainId: network.id, token, amount })
+          const { fee, data } = await backendRead(operation, 'quote', [], () =>
+            backend.quoteFee({ chainId: network.id, token, amount })
           );
           return createQuote(
             { kind: 'privateSend', network, token, amount, fee, to, expiresAt: expiry() },
@@ -181,53 +125,11 @@ function createPrivacyActions(oms: OMSWallet, sessions: PrivacySessions): Privac
       );
     },
 
-    async shield(quote, options = {}) {
-      const operation = 'privacy.shield';
-      return sessions.run(operation, async (backend, wallet, requireCurrent) => {
-        useQuote(quote, 'shield', wallet, operation);
-        const contracts = await checkedContracts(backend, quote.network, operation);
-        const chainId = quote.network.id;
-        const run = new DepositRun(oms, {
-          operation,
-          network: quote.network,
-          wallet,
-          token: quote.token,
-          total: quote.total,
-          guard: createDepositGuard({
-            chainId,
-            token: quote.token,
-            total: quote.total,
-            spender: contracts.pool,
-            pool: contracts.pool,
-            depositSelector: contracts.depositSelector
-          }),
-          options,
-          requireCurrent
-        });
-
-        if (!isNative(quote.token)) {
-          // Leave the allowance at exactly `total`, so the deposit can move no more than that.
-          const allowance = await backendCall(operation, 'approve', run.txnIds, () =>
-            backend.readAllowance(chainId, quote.token, wallet, contracts.pool)
-          );
-          if (allowance !== quote.total) {
-            if (allowance !== 0n) await run.send(approveCall(quote.token, contracts.pool, 0n));
-            await run.send(approveCall(quote.token, contracts.pool, quote.total));
-          }
-        }
-        const deposit = await backendCall(operation, 'deposit', run.txnIds, () =>
-          backend.buildShieldDeposit({ chainId, token: quote.token, amount: quote.amount })
-        );
-        await run.send(deposit);
-        return Object.freeze({ transactions: Object.freeze([...run.transactions]) });
-      });
-    },
-
     async privateSend(quote, options = {}) {
       const operation = 'privacy.privateSend';
       if (options.waitForDelivery) validatePolling(options.deliveryPolling, operation);
       const sent = await sessions.run(operation, async (backend, wallet, requireCurrent) => {
-        const internals = useQuote(quote, 'privateSend', wallet, operation);
+        const internals = useQuote(quote, wallet, operation);
         const contracts = await checkedContracts(backend, quote.network, operation);
         const chainId = quote.network.id;
         const run = new DepositRun(oms, {
@@ -251,7 +153,7 @@ function createPrivacyActions(oms: OMSWallet, sessions: PrivacySessions): Privac
         if (!isNative(quote.token)) {
           // The backend approves exactly `total` when the allowance is lower and skips approving
           // when it is enough, so only a larger allowance must be reset first.
-          const allowance = await backendCall(operation, 'approve', run.txnIds, () =>
+          const allowance = await backendRead(operation, 'approve', run.txnIds, () =>
             backend.readAllowance(chainId, quote.token, wallet, contracts.sendSpender)
           );
           if (allowance > quote.total)
@@ -265,7 +167,7 @@ function createPrivacyActions(oms: OMSWallet, sessions: PrivacySessions): Privac
               chainId,
               token: quote.token,
               amount: quote.amount,
-              to: quote.to!,
+              to: quote.to,
               feeData: internals.backendData
             },
             (call) => run.send(call)
@@ -314,58 +216,13 @@ function createPrivacyActions(oms: OMSWallet, sessions: PrivacySessions): Privac
       return Object.freeze({ ...result, delivery });
     },
 
-    async unshield(quote) {
-      const operation = 'privacy.unshield';
-      return sessions.run(operation, async (backend, wallet, requireCurrent) => {
-        const internals = useQuote(quote, 'unshield', wallet, operation);
-        const chainId = quote.network.id;
-        const balances = await backendCall(operation, 'withdraw', [], () =>
-          backend.balances([chainId])
-        );
-        const available = sumFor(balances, chainId, quote.token);
-        if (available < quote.total) {
-          throw new OMSWalletPrivacyError({
-            code: 'OMS_PRIVACY_INSUFFICIENT_BALANCE',
-            operation,
-            stage: 'withdraw',
-            message: 'The private balance cannot cover the amount and fee.'
-          });
-        }
-        let handedOver = false;
-        const { txnHash } = await backendCall(
-          operation,
-          'withdraw',
-          [],
-          () =>
-            backend.unshield({
-              chainId,
-              token: quote.token,
-              amount: quote.amount,
-              to: quote.to!,
-              feeData: internals.backendData,
-              beforeSubmit: () => {
-                requireCurrent();
-                handedOver = true;
-              }
-            }),
-          withdrawalFailure(() => handedOver)
-        );
-        return Object.freeze({ txnHash });
-      });
-    },
-
     async getDeliveryStatus(params) {
       const operation = 'privacy.getDeliveryStatus';
       const deliveryId = params.deliveryId;
       if (typeof deliveryId !== 'string' || deliveryId.trim() === '') {
         throw invalidParams(operation, 'deliveryId is required.');
       }
-      return sessions.run(
-        operation,
-        (backend) =>
-          backendCall(operation, 'delivery', [], () => backend.deliveryStatus(deliveryId)),
-        { read: true }
-      );
+      return backendRead(operation, 'delivery', [], () => provider.deliveryStatus(deliveryId));
     },
 
     async recover(params) {
@@ -374,7 +231,7 @@ function createPrivacyActions(oms: OMSWallet, sessions: PrivacySessions): Privac
       const token = requireAddress(params.token, 'token', operation);
       return sessions.run(operation, async (backend, wallet, requireCurrent) => {
         const chainId = network.id;
-        const recoverable = await backendCall(operation, 'withdraw', [], () =>
+        const recoverable = await backendRead(operation, 'withdraw', [], () =>
           backend.recoverableBalances([chainId])
         );
         if (sumFor(recoverable, chainId, token) === 0n) {
@@ -461,7 +318,7 @@ async function waitForDelivery(
       });
     }
     if (Date.now() + intervalMs > deadline) throw timedOut();
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    await new Promise((resolve) => setTimeout(resolve, Math.min(intervalMs, MAX_TIMER_DELAY_MS)));
   }
 }
 
@@ -472,7 +329,8 @@ async function beforeDeadline<T>(promise: Promise<T>, deadline: number): Promise
     return await Promise.race([
       promise,
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), Math.max(0, deadline - Date.now()));
+        const delay = Math.min(Math.max(0, deadline - Date.now()), MAX_TIMER_DELAY_MS);
+        timer = setTimeout(() => resolve(undefined), delay);
       })
     ]);
   } finally {
@@ -542,7 +400,7 @@ function requireContracts(network: Network, operation: string): PrivacyContracts
     throw new OMSWalletPrivacyError({
       code: 'OMS_PRIVACY_UNSUPPORTED_NETWORK',
       operation,
-      message: `Private balances are not available on ${network?.name ?? 'this network'}.`
+      message: `Private sends are not available on ${network?.name ?? 'this network'}.`
     });
   }
   return contracts;
@@ -552,7 +410,16 @@ function requireAddress(value: string, name: string, operation: string): Address
   if (typeof value !== 'string' || !isAddress(value, { strict: false })) {
     throw invalidParams(operation, `${name} must be an address.`);
   }
-  return getAddress(value);
+  const address = getAddress(value);
+  // A mixed-case address carries an EIP-55 checksum, which has to match.
+  const digits = value.slice(2);
+  if (/[a-f]/.test(digits) && /[A-F]/.test(digits) && value !== address) {
+    throw invalidParams(
+      operation,
+      `${name} is not a valid address: the checksum of ${value} does not match. Copy the address again from its source.`
+    );
+  }
+  return address;
 }
 
 function requireAmount(amount: bigint, operation: string): bigint {
@@ -562,19 +429,9 @@ function requireAmount(amount: bigint, operation: string): bigint {
 }
 
 /** Checks a quote can run now for `wallet` and marks it used. */
-function useQuote<K extends PrivacyQuoteKind>(
-  quote: PrivacyQuote<K>,
-  kind: K,
-  wallet: Address,
-  operation: string
-) {
+function useQuote(quote: PrivacyQuote<'privateSend'>, wallet: Address, operation: string) {
   const internals = quoteInternals(quote);
-  if (!internals || quote.kind !== kind) {
-    throw invalidParams(
-      operation,
-      `Pass a quote from quote${kind[0]!.toUpperCase()}${kind.slice(1)}.`
-    );
-  }
+  if (!internals) throw invalidParams(operation, 'Pass a quote from quotePrivateSend.');
   const invalid = (message: string) =>
     new OMSWalletPrivacyError({
       code: 'OMS_PRIVACY_QUOTE_INVALID',
@@ -625,11 +482,21 @@ async function backendCall<T>(
   }
 }
 
+/** `backendCall` for a read, which gives up after `SERVICE_TIMEOUT_MS`. */
+function backendRead<T>(
+  operation: string,
+  stage: OMSWalletPrivacyStage,
+  txnIds: ReadonlyArray<string>,
+  read: () => Promise<T>
+): Promise<T> {
+  return backendCall(operation, stage, txnIds, () => timeLimited(read()));
+}
+
 /** For a withdrawal the privacy service submits: whether a failure means it may have been sent. */
 function withdrawalFailure(handedOver: () => boolean): () => string {
   return () =>
     handedOver()
       ? 'The privacy service failed after the withdrawal was handed to it, so it may have been ' +
-        'submitted. Check getBalances before trying again.'
+        'submitted. Check getRecoverableBalances before trying again.'
       : 'The privacy service failed before the withdrawal was submitted.';
 }

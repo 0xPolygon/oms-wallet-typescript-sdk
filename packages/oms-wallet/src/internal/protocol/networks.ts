@@ -24,7 +24,7 @@ export interface EvmNetworkDefinition {
   readonly displayName: string;
 }
 
-/** EVM networks WaaS serves. The client SDK's public `Networks` must list exactly these. */
+/** EVM networks WaaS serves. A new entry also needs a key in the client SDK's public `Networks`. */
 export const EVM_NETWORKS = Object.freeze([
   {
     id: 1,

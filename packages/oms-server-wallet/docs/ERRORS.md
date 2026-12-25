@@ -28,7 +28,7 @@ try {
 
 | Class | `code` | Extra fields |
 | --- | --- | --- |
-| `WalletError` | Any `WalletErrorCode` | `message` (safe to show), `status` |
+| `WalletError` | Any `WalletErrorCode` | `message` (safe to show), `status`, `retryable` |
 | `UpstreamError` | `UPSTREAM_ERROR` | `upstreamCode` (WaaS error code), `method` (WaaS RPC) |
 | `TrailsError` (`/trails`) | `TRAILS_ERROR` | `method`, `httpStatus`, optional `upstreamCode` |
 
@@ -47,6 +47,13 @@ custom `fetch`), each client wraps it with its own code and keeps the original a
 HTTP-style hint: 400 for invalid input, 403 for a typed-data policy refusal, 404 for an unknown ID,
 409 for a state conflict, 500 for untrusted stored state, 502 for an upstream failure and 503 for
 configuration.
+
+`retryable` is `true` when repeating the same call, with the same input and idempotency key, is safe
+and can succeed: `UPSTREAM_UNAVAILABLE`, `INDEXER_UNAVAILABLE`, `CHAIN_READ_FAILED`,
+`INVALID_RESPONSE`, `RESPONSE_TOO_LARGE`, `NO_CREDENTIAL`, `CREATION_UNCERTAIN` (after two minutes),
+and `UPSTREAM_ERROR` with `upstreamCode` 7206 or 7316. Everything else, including Trails failures,
+needs the step in [Codes](#codes) first. When WaaS gives a reason for a refusal, the `UpstreamError`
+message ends with it.
 
 ## Thrown and recorded codes
 
@@ -79,10 +86,10 @@ during `tick()` or `reconcile()` records its code on the swap. Settlement codes 
 | `INVALID_AMOUNT` | An amount is not a base-unit integer in range, or exceeds the token's precision. | Pass base units (see `parseAmount`). |
 | `INVALID_TRANSFER` | A transfer is missing a chain, recipient, asset or positive amount. | Complete the transfer input. |
 | `INVALID_CALL` | A contract call is malformed, targets the wallet itself, or its ABI arguments do not encode. | Fix the call. |
-| `INVALID_FEE` | `maxQuotedFee` is not a positive amount of sun. | Fix `maxQuotedFee`. |
+| `INVALID_FEE` | `maxQuotedFee` or `maxBurn` is not a positive amount of sun. | Fix the value. |
 | `INVALID_MESSAGE` | A message is empty, larger than 16,384 UTF-8 bytes, or (on Solana and Tron) contains a lone UTF-16 surrogate. | Fix the message. |
 | `INVALID_TYPED_DATA` | Typed data is malformed, bound to another chain, a Sequence wallet `Calls` authorization, or names the wallet as `verifyingContract`. | Fix the typed data; the last two are refused by design. |
-| `INVALID_PAGE` | Pagination options are invalid: `listOperations` `status` other than `open`/`all` or `limit` outside 1–200, `swaps.list` `limit` outside 1–100, a balance `page` outside 0–1000, or a malformed `cursor`. | Fix `status`, `limit`, `page` or `cursor`. |
+| `INVALID_PAGE` | Invalid pagination: `listOperations` `status` not `open`/`all` or `limit` outside 1–200, `swaps.list` `limit` outside 1–100, `swaps.tick` `limit` not an integer from 1 to 10, balance `page` outside 0–1000, bad `cursor`. | Fix `status`, `limit`, `page` or `cursor`. |
 | `INVALID_JSON` | A value is not bounded JSON with lossless numbers. | Pass plain JSON; use strings for large integers. |
 | `UNSUPPORTED_CHAIN` | The EVM chain ID is not one the SDK supports. | Use a `SupportedEvmChainId`. |
 | `UNSUPPORTED_NETWORK` | The Solana or Tron network name is not supported. | Use `solana:mainnet`/`solana:devnet` or `tron:mainnet`/`tron:nile`. |
@@ -117,15 +124,15 @@ during `tick()` or `reconcile()` records its code on the swap. Settlement codes 
 | `OPERATION_CANCELLED` | `execute` was called on an operation cancelled with `cancel`; nothing was sent. | Prepare a replacement under a new key if still wanted. |
 | `QUOTE_EXPIRED` | The quote expired before submission, so nothing was sent (`provenUnsent`), or an operator resolved the operation as not broadcast (`operatorResolved`). Also thrown by `swaps.confirm` within 30 seconds of the quote's expiry. | Prepare again under a new key. |
 | `SPONSORSHIP_REQUIRED` | The transaction is not sponsored (and, on Tron, no `maxQuotedFee` allows paying). | Enable sponsorship, or set `maxQuotedFee` on Tron. |
-| `FEE_LIMIT_EXCEEDED` | The quoted Tron fee exceeds `maxQuotedFee`. | Raise `maxQuotedFee` or retry later. |
+| `FEE_LIMIT_EXCEEDED` | The quoted Tron fee exceeds `maxQuotedFee`, or the quote's `maxBurn` exceeds the `maxBurn` cap. Nothing was sent. | Raise the limit or retry later. |
 
 ### Execution and settlement
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `EXECUTE_REFUSED` | WaaS refused `Execute` before claiming the transaction; nothing was sent (`provenUnsent`). | Prepare again if still wanted. |
+| `EXECUTE_REFUSED` | WaaS refused `Execute` before claiming the transaction; nothing was sent (`provenUnsent`). This includes the wallet's guard co-signer refusing (`GuardRejected`, 7315) or being unavailable (`GuardUnavailable`, 7316). | Prepare again if still wanted; after a guard refusal, only once the cause is resolved. |
 | `FEE_ABOVE_QUOTE` | WaaS re-priced the fee above the quote at `Execute`; nothing was sent. | Prepare again. |
-| `SUBMISSION_UNCERTAIN` | `Execute` may have been sent; its outcome is unknown. | Refresh or wait on the same operation; never send a replacement. |
+| `SUBMISSION_UNCERTAIN` | `Execute` may have been sent; its outcome is unknown. Before recording this, the SDK sends `Execute` again with the same `txnId` up to three times (after 1, 2 and 4 seconds) while WaaS gives no verified answer or answers `TransactionBroadcastFailed` (7311); WaaS never executes one `txnId` twice. | Refresh or wait on the same operation; never send a replacement. |
 | `RECONCILIATION_REQUIRED` | Still unconfirmed after the post-expiry grace window. Also thrown by `resolveReconciliation` before that window ends. | Verify out of band, then call `resolveReconciliation` after the quote's `expiresAt` plus two minutes. |
 | `SIGNATURE_INVALID` | WaaS returned a signature that did not verify. | Do not use it; retry or investigate. |
 | `TYPED_DATA_REFUSED` | `signing.authorizeTypedData` did not return `true`, or typed-data signing is not configured. Nothing was signed or recorded. | Treat as a policy refusal; the same key can be retried. |
@@ -136,10 +143,10 @@ during `tick()` or `reconcile()` records its code on the swap. Settlement codes 
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
-| `UPSTREAM_ERROR` | WaaS refused the request (`UpstreamError`; see `upstreamCode`, `method`). | Branch on `upstreamCode` where needed. |
+| `UPSTREAM_ERROR` | WaaS refused the request (`UpstreamError`; see `upstreamCode`, `method`). On a guarded wallet, `prepare*` and signing can answer `GuardRejected` (7315) or `GuardUnavailable` (7316). | Branch on `upstreamCode` where needed: 7316 is transient, 7315 is not. |
 | `UPSTREAM_REDIRECT` | WaaS, the token exchange or Trails answered with a redirect, which is never followed. | Check the endpoint and network path. |
-| `UPSTREAM_UNAVAILABLE` | A WaaS request failed before a verified response was received (network error, timeout, or the gateway refusing the API token, which is then renewed), or the secret-key token exchange failed or returned an unusable token. A transaction is not sent, and a create is not started, when no token could be obtained. | Retry idempotent reads; reconcile mutations before retrying. |
-| `ATTESTATION_FAILED` | A WaaS response failed enclave attestation. | Do not bypass; check `attestation` and the endpoint. |
+| `UPSTREAM_UNAVAILABLE` | A WaaS request failed before a verified response was received (network error, timeout, or the gateway refusing the API token, which is then renewed), or the secret-key token exchange failed or returned an unusable token. A transaction is not sent, and a create is not started, when no token could be obtained. | Repeat the same call with the same input and idempotency key; never use a new key for the same transfer. |
+| `ATTESTATION_FAILED` | A WaaS response failed enclave attestation. | Do not bypass; check `attestation` and the endpoint. If `message` says the timestamp is stale, check the server's clock. |
 | `IDENTITY_MISMATCH` | WaaS authenticated a different identity or credential. | Check the OIDC subject and issuer. |
 | `INVALID_RESPONSE` | WaaS, Trails or the indexer returned a response the SDK does not accept. | Retry later; report if it persists. |
 | `INVALID_METHOD` | An internal WaaS method name was rejected (SDK bug). | Report it. |

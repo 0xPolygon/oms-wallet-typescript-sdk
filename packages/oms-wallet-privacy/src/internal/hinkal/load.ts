@@ -1,13 +1,17 @@
 // The only module that loads the privacy provider. Everything it exposes stays inside
 // `src/internal/hinkal`; see `PrivacyBackend` for what the rest of the package may use.
+import type * as ProviderRootNs from '@hinkal/common';
 import type * as ProviderModuleNs from '@hinkal/common/providers/prepareEthersHinkal';
 import type * as Ethers from 'ethers';
 import type * as NodeModule from 'node:module';
 
 type ProviderModule = typeof ProviderModuleNs;
+type ProviderRoot = typeof ProviderRootNs;
 
 export interface LoadedProvider {
   readonly prepareFromSignature: ProviderModule['prepareEthersHinkalFromSignature'];
+  /** The provider's client class; an unprepared instance holds no keys. */
+  readonly Hinkal: ProviderRoot['Hinkal'];
   /** The ethers instance the provider uses, so our signer is built on the same classes. */
   readonly ethers: typeof Ethers;
 }
@@ -33,8 +37,10 @@ async function load(): Promise<LoadedProvider> {
     const require = createRequire(import.meta.url);
     const providerPath = require.resolve('@hinkal/common/providers/prepareEthersHinkal');
     const provider = require(providerPath) as ProviderModule;
-    const ethers = createRequire(providerPath)('ethers') as typeof Ethers;
-    return { prepareFromSignature: provider.prepareEthersHinkalFromSignature, ethers };
+    const fromProvider = createRequire(providerPath);
+    const { Hinkal } = fromProvider('@hinkal/common') as ProviderRoot;
+    const ethers = fromProvider('ethers') as typeof Ethers;
+    return { prepareFromSignature: provider.prepareEthersHinkalFromSignature, Hinkal, ethers };
   }
   // Parts of the provider use Node's `Buffer` global, which browsers lack. Set it only if absent,
   // so apps need no polyfill of their own.
@@ -44,11 +50,12 @@ async function load(): Promise<LoadedProvider> {
     // Another library may have set it while the import loaded.
     globals.Buffer ??= Buffer;
   }
-  const [provider, ethers] = await Promise.all([
+  const [provider, { Hinkal }, ethers] = await Promise.all([
     import('@hinkal/common/providers/prepareEthersHinkal'),
+    import('@hinkal/common'),
     import('ethers')
   ]);
-  return { prepareFromSignature: provider.prepareEthersHinkalFromSignature, ethers };
+  return { prepareFromSignature: provider.prepareEthersHinkalFromSignature, Hinkal, ethers };
 }
 
 function isNode(): boolean {

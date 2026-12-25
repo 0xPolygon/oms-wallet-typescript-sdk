@@ -53,12 +53,14 @@ export async function requestEvmTypedDataSignature(
   chainId: number,
   typedData: object
 ): Promise<{ signature: string; valid: boolean }> {
+  // The string form: WaaS reads its integers exactly.
+  const json = JSON.stringify(typedData);
   const { signature } = parseWaas(
     evmSignatureSchema,
     await core.activeCall(state, 'SignTypedData', {
       network: String(chainId),
       walletId: state.wallets.evm!.id,
-      typedData
+      typedData: json
     })
   );
   const { isValid } = parseWaas(
@@ -66,7 +68,7 @@ export async function requestEvmTypedDataSignature(
     await core.config.transport.request('IsValidTypedDataSignature', {
       network: String(chainId),
       walletAddress: state.wallets.evm!.address,
-      typedData,
+      typedData: json,
       signature
     })
   );
@@ -167,15 +169,16 @@ export function tronMessageRequest(message: string): ChainSignRequest {
 }
 
 export function tronTypedDataRequest(typedData: object): ChainSignRequest {
+  const json = JSON.stringify(typedData);
   return {
     sign: (wallet) => ({
       method: 'SignTypedData',
-      params: { network: '', walletId: wallet.id, typedData }
+      params: { network: '', walletId: wallet.id, typedData: json }
     }),
     check: (wallet, signature) => ({
       valid: isTronSignature(signature),
       method: 'IsValidTypedDataSignature',
-      params: { networkFamily: 'tron', walletAddress: wallet.address, typedData, signature }
+      params: { networkFamily: 'tron', walletAddress: wallet.address, typedData: json, signature }
     })
   };
 }

@@ -6,11 +6,13 @@ import type {
   Wallet as GeneratedWallet
 } from '../generated/waas.gen.js';
 import type { AccessGrant, RemoteCredentialMetadata } from '../types/accessGrant.js';
+import type { OMSWalletIdentity } from '../types/accounts.js';
 import type { WalletAccount } from '../wallet.js';
 
 import { CredentialType } from '../generated/waas.gen.js';
 import { WalletType } from '../types/waas.js';
 import { fromGeneratedSmartSessionGrant } from './accessGrant.js';
+import { fromGeneratedIdentity } from './accounts.js';
 import { invalidResponseError } from './invalidResponse.js';
 import { fromGeneratedNetworkFamily, fromGeneratedWalletKeyOrigin } from './waasTypes.js';
 
@@ -26,18 +28,9 @@ export function fromGeneratedWallet(wallet: GeneratedWallet | undefined): Wallet
   }
   const type = fromGeneratedNetworkFamily(wallet.networkFamily);
   const keyOrigin = fromGeneratedWalletKeyOrigin(wallet.keyOrigin);
-  if (type === WalletType.Ethereum) {
-    // Checks the shape only; EIP-55 checksum casing is not enforced.
-    if (!isAddress(wallet.address, { strict: false })) {
-      throw invalidResponseError('Ethereum wallet response has an invalid address');
-    }
-    return {
-      id: wallet.id,
-      type,
-      address: wallet.address,
-      reference: wallet.reference,
-      keyOrigin
-    };
+  // Checks the shape only; EIP-55 checksum casing is not enforced.
+  if (type === WalletType.Ethereum && !isAddress(wallet.address, { strict: false })) {
+    throw invalidResponseError('Ethereum wallet response has an invalid address');
   }
   return {
     id: wallet.id,
@@ -45,7 +38,7 @@ export function fromGeneratedWallet(wallet: GeneratedWallet | undefined): Wallet
     address: wallet.address,
     reference: wallet.reference,
     keyOrigin
-  };
+  } as WalletAccount;
 }
 
 export function fromGeneratedAccessGrant(credential: CredentialInfo | undefined): AccessGrant {
@@ -62,7 +55,8 @@ export function fromGeneratedAccessGrant(credential: CredentialInfo | undefined)
       type: 'direct',
       credentialId: credential.credentialId,
       expiresAt: credential.expiresAt,
-      isCaller: credential.isCaller
+      isCaller: credential.isCaller,
+      ...accountableIdentity(credential)
     };
   }
 
@@ -82,8 +76,16 @@ export function fromGeneratedAccessGrant(credential: CredentialInfo | undefined)
     metadata: fromGeneratedRemoteCredentialMetadata(credential.metadata),
     grants: credential.grants.entries.map(fromGeneratedSmartSessionGrant),
     expiresAt: credential.expiresAt,
-    isCaller: credential.isCaller
+    isCaller: credential.isCaller,
+    ...accountableIdentity(credential)
   };
+}
+
+function accountableIdentity(credential: CredentialInfo): { identity?: OMSWalletIdentity } {
+  const identity = credential.identity;
+  return identity && typeof identity.type === 'string' && typeof identity.sub === 'string'
+    ? { identity: fromGeneratedIdentity(identity) }
+    : {};
 }
 
 export function fromGeneratedRemoteCredentialMetadata(

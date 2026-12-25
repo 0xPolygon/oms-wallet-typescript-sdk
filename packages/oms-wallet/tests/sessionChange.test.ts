@@ -2,58 +2,41 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
 import { MemoryStorageManager } from '../src/storageManager';
+import { FakeWaas } from './fixtures/fakeWaas.js';
 import { testWalletAccount } from './fixtures/walletAccount.js';
 import {
   MockSigner,
-  createWalletWithSession,
-  jsonResponse,
+  fakeJwt,
+  holdNext,
   listenToSessionChanges,
+  seedSession,
   sessionChangeReasons,
-  testCredential,
   testEnvironment,
-  testStorageKeys,
-  waasErrorResponse
+  testStorageKeys
 } from './fixtures/helpers.js';
+vi.mock('../src/attestedFetch', async (importOriginal) =>
+  (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
+);
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 const firstAddress = '0x1111111111111111111111111111111111111111';
 const secondAddress = '0x2222222222222222222222222222222222222222';
+const credentialId = '0x04' + '11'.repeat(64);
 const otherCredentialId = '0x04' + '33'.repeat(64);
+const email = 'user@example.com';
 
-function evmWallet(id: string, address: string) {
-  return { id, networkFamily: 'evm', keyOrigin: 'enclave', address };
-}
-
-/** Answers a sign-in with two wallets, and activates whichever wallet is asked for. */
-function stubWaas(handlers: Record<string, () => Response> = {}) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const endpoint = '/' + input.toString().split('/').pop();
-      if (handlers[endpoint]) return handlers[endpoint]();
-      if (endpoint === '/CompleteAuth') {
-        return jsonResponse({
-          identity: { type: 'email', sub: 'user-1' },
-          wallets: [evmWallet('wallet-1', firstAddress), evmWallet('wallet-2', secondAddress)],
-          credential: testCredential()
-        });
-      }
-      if (endpoint === '/UseWallet') {
-        const { walletId } = JSON.parse(init?.body as string);
-        return jsonResponse({
-          wallet: evmWallet(walletId, walletId === 'wallet-1' ? firstAddress : secondAddress)
-        });
-      }
-      if (endpoint === '/CommitVerifier') {
-        return jsonResponse({ verifier: 'verifier-2', challenge: 'challenge-2' });
-      }
-      throw new Error(`Unexpected request: ${endpoint}`);
-    })
-  );
+/** A WaaS where `email` owns wallet-1 and wallet-2. */
+function installWaas(): FakeWaas {
+  const waas = new FakeWaas();
+  waas.install();
+  waas.addWallet(waas.emailIdentity(email), { id: 'wallet-1', address: firstAddress }, email);
+  waas.addWallet(waas.emailIdentity(email), { id: 'wallet-2', address: secondAddress }, email);
+  return waas;
 }
 
 function newClient(storage = new MemoryStorageManager(), signer = new MockSigner()) {
@@ -62,25 +45,36 @@ function newClient(storage = new MemoryStorageManager(), signer = new MockSigner
     projectId: 'project-id',
     environment: testEnvironment(),
     storage,
-    credentialSigner: signer
+    credentialSigner: signer,
+    trustedPcr0s: null
   });
 }
 
-/** Completes an email sign-in, as after `startEmailAuth` sent the code. */
-function signIn(wallet: WalletClientImpl, walletSelection: 'automatic' | 'manual' = 'automatic') {
-  (wallet as any).activeEmailAuthAttempt = {
-    email: 'user@example.com',
-    verifier: 'verifier-1',
-    challenge: 'challenge-1',
-    sessionLifetimeSeconds: 604_800
-  };
-  return wallet.completeEmailAuth({ code: '123456', walletSelection } as any);
+/** Completes an email sign-in; `manual` returns the pending wallet selection. */
+async function signIn(
+  wallet: WalletClientImpl,
+  waas: FakeWaas,
+  walletSelection: 'automatic' | 'manual' = 'automatic'
+): Promise<any> {
+  await wallet.startEmailAuth({ email });
+  return wallet.completeEmailAuth({ code: waas.sentCodes.get(email)!, walletSelection });
 }
 
-/** A session whose expiry has passed, which WaaS reports ended at the next call. */
-function expiredSessionWallet() {
-  stubWaas({ '/GetCredential': () => waasErrorResponse('KeyExpired') });
-  return createWalletWithSession(firstAddress, undefined, { expiresAt: '2000-01-01T00:00:00Z' });
+async function signedInClient(
+  waas: FakeWaas,
+  options: { storage?: MemoryStorageManager; signer?: MockSigner } = {}
+) {
+  const wallet = newClient(options.storage, options.signer);
+  await signIn(wallet, waas);
+  return wallet;
+}
+
+/** A signed-in client whose credential WaaS has ended, so the next call finds the session expired. */
+async function expiredSessionWallet() {
+  const waas = installWaas();
+  const wallet = await signedInClient(waas);
+  waas.expireCredential(credentialId);
+  return wallet;
 }
 
 async function expireNow(wallet: WalletClientImpl) {
@@ -89,54 +83,48 @@ async function expireNow(wallet: WalletClientImpl) {
 
 describe('session changes', () => {
   it('reports each change of the active wallet or session once, with the state after it', async () => {
-    stubWaas();
+    const waas = installWaas();
     const wallet = newClient();
     const onSessionChange = listenToSessionChanges(wallet);
 
-    await signIn(wallet);
+    await signIn(wallet, waas);
     await wallet.useWallet({ walletId: 'wallet-2' });
     // Activating the active wallet again changes nothing.
     await wallet.useWallet({ walletId: 'wallet-2' });
     await wallet.signOut();
     await wallet.signOut();
 
+    const session = {
+      expiresAt: waas.credentialOf(credentialId)!.expiresAt,
+      auth: { type: 'email', email }
+    };
     expect(onSessionChange.mock.calls.map(([event]) => event)).toEqual([
-      {
-        reason: 'signedIn',
-        activeWallet: testWalletAccount('wallet-1', firstAddress),
-        session: {
-          expiresAt: '2099-01-01T00:00:00Z',
-          auth: { type: 'email', email: 'user@example.com' }
-        }
-      },
+      { reason: 'signedIn', activeWallet: testWalletAccount('wallet-1', firstAddress), session },
       {
         reason: 'walletChanged',
         activeWallet: testWalletAccount('wallet-2', secondAddress),
-        session: {
-          expiresAt: '2099-01-01T00:00:00Z',
-          auth: { type: 'email', email: 'user@example.com' }
-        }
+        session
       },
       { reason: 'signedOut', activeWallet: undefined, session: undefined }
     ]);
   });
 
   it('reports a manual sign-in once a wallet is chosen', async () => {
-    stubWaas();
+    const waas = installWaas();
     const wallet = newClient();
     const onSessionChange = listenToSessionChanges(wallet);
 
-    const selection = await signIn(wallet, 'manual');
+    const selection = await signIn(wallet, waas, 'manual');
     await Promise.resolve();
     expect(sessionChangeReasons(onSessionChange)).toEqual([]);
 
-    await (selection as any).selectWallet({ walletId: 'wallet-2' });
+    await selection.selectWallet({ walletId: 'wallet-2' });
     expect(sessionChangeReasons(onSessionChange)).toEqual(['signedIn']);
   });
 
   it('reports the end of the session when another sign-in starts', async () => {
-    stubWaas();
-    const wallet = createWalletWithSession(firstAddress);
+    const waas = installWaas();
+    const wallet = await signedInClient(waas);
     const onSessionChange = listenToSessionChanges(wallet);
 
     await wallet.startEmailAuth({ email: 'other@example.com' });
@@ -145,13 +133,16 @@ describe('session changes', () => {
   });
 
   it('reports nothing for the session restored at construction', async () => {
+    const waas = installWaas();
     const storage = new MemoryStorageManager();
-    createWalletWithSession(firstAddress, undefined, { storage });
-    stubWaas({ '/GetCredential': () => jsonResponse({ credential: testCredential() }) });
+    await signedInClient(waas, { storage });
+    const refreshes = waas.requestsOf('GetCredential').length;
 
     const restored = newClient(storage);
     const onSessionChange = listenToSessionChanges(restored);
-    await vi.waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+    await vi.waitFor(() =>
+      expect(waas.requestsOf('GetCredential').length).toBeGreaterThan(refreshes)
+    );
     await Promise.resolve();
 
     expect(restored.activeWallet?.address).toBe(firstAddress);
@@ -159,28 +150,27 @@ describe('session changes', () => {
   });
 
   it('delivers a change after the call that made it, never during it', async () => {
-    const wallet = newClient();
+    const storage = new MemoryStorageManager();
+    // Past its lifetime cap, so it ends on load and subscribing replays the expiry.
+    seedSession(storage, { expiresAt: '2000-01-01T00:00:00Z' });
+    const wallet = newClient(storage);
     const order: string[] = [];
+
     wallet.onSessionChange(({ reason }) => {
       order.push(reason);
-    });
-
-    (wallet as any).persistSession(testWalletAccount('wallet-1', firstAddress), {
-      expiresAt: '2099-01-01T00:00:00Z',
-      auth: { type: 'email', email: 'user@example.com' },
-      signerCredentialId: '0x04' + '11'.repeat(64),
-      signerKeyType: 'ecdsa-p256-sha256'
     });
     order.push('returned');
     await Promise.resolve();
 
-    expect(order).toEqual(['returned', 'signedIn']);
+    expect(order).toEqual(['returned', 'expired']);
   });
 
   it('delivers changes in order to every listener, including one a listener causes', async () => {
-    stubWaas();
-    const wallet = createWalletWithSession(firstAddress);
+    const waas = installWaas();
+    const wallet = await signedInClient(waas);
+    const order: string[] = [];
     wallet.onSessionChange(({ reason }) => {
+      order.push(reason);
       if (reason === 'walletChanged') void wallet.signOut();
     });
     const second = listenToSessionChanges(wallet);
@@ -190,29 +180,34 @@ describe('session changes', () => {
     await vi.waitFor(() =>
       expect(sessionChangeReasons(second)).toEqual(['walletChanged', 'signedOut'])
     );
+    expect(order).toEqual(['walletChanged', 'signedOut']);
     expect(wallet.activeWallet).toBeUndefined();
   });
 
   it('leaves no state of the old session when a listener signs out right after a sign-in', async () => {
-    stubWaas();
+    const waas = installWaas();
     const wallet = newClient();
     wallet.onSessionChange(({ reason }) => {
       if (reason === 'signedIn') void wallet.signOut();
     });
-    const selection = await signIn(wallet, 'manual');
+    const selection = await signIn(wallet, waas, 'manual');
 
-    await (selection as any).selectWallet({ walletId: 'wallet-1' });
+    await selection.selectWallet({ walletId: 'wallet-1' });
     await vi.waitFor(() => expect(wallet.activeWallet).toBeUndefined());
 
-    expect((wallet as any).activePendingWalletSelection).toBeUndefined();
-    expect((wallet as any).lastCredentialRefreshAt).toBeUndefined();
+    expect(wallet.session).toBeUndefined();
+    // No pending selection is left either: nothing can create a wallet.
+    await expect(wallet.createWallet({ walletType: 'ethereum' })).rejects.toMatchObject({
+      code: 'OMS_SESSION_MISSING'
+    });
   });
 
   it('reports a sign-out only after the signer cleared its key', async () => {
+    const waas = installWaas();
     const signer = new MockSigner();
+    const wallet = await signedInClient(waas, { signer });
     let finishClear!: () => void;
     (signer as any).clear = vi.fn(() => new Promise<void>((resolve) => (finishClear = resolve)));
-    const wallet = createWalletWithSession(firstAddress, undefined, { signer });
     const onSessionChange = listenToSessionChanges(wallet);
 
     const signingOut = wallet.signOut();
@@ -227,8 +222,8 @@ describe('session changes', () => {
   });
 
   it('keeps other listeners and the operation unaffected by a failing listener', async () => {
-    stubWaas();
-    const wallet = createWalletWithSession(firstAddress);
+    const waas = installWaas();
+    const wallet = await signedInClient(waas);
     wallet.onSessionChange(() => {
       throw new Error('listener failed');
     });
@@ -242,8 +237,8 @@ describe('session changes', () => {
   });
 
   it('delivers nothing more to a listener once it unsubscribes, including queued changes', async () => {
-    stubWaas();
-    const wallet = createWalletWithSession(firstAddress);
+    const waas = installWaas();
+    const wallet = await signedInClient(waas);
     const listener = vi.fn();
     const unsubscribe = wallet.onSessionChange(listener);
 
@@ -257,7 +252,7 @@ describe('session changes', () => {
 
   describe('expiry replay', () => {
     it('replays an expiry once to a listener added inside another listener', async () => {
-      const wallet = expiredSessionWallet();
+      const wallet = await expiredSessionWallet();
       const late = vi.fn();
       wallet.onSessionChange(({ reason }) => {
         if (reason === 'expired') wallet.onSessionChange(late);
@@ -274,19 +269,17 @@ describe('session changes', () => {
       ['signing out', (wallet: WalletClientImpl) => wallet.signOut()],
       [
         'starting a sign-in',
-        (wallet: WalletClientImpl) => wallet.startEmailAuth({ email: 'user@example.com' })
+        (wallet: WalletClientImpl) => wallet.startEmailAuth({ email: 'other@example.com' })
       ]
     ])('stops replaying an expiry after %s, which changes nothing else', async (_, act) => {
-      const wallet = expiredSessionWallet();
-      await expireNow(wallet);
-      stubWaas();
-
+      const wallet = await expiredSessionWallet();
       const onSessionChange = listenToSessionChanges(wallet);
+      await expireNow(wallet);
+
       await act(wallet);
       const late = listenToSessionChanges(wallet);
       await new Promise((resolve) => setTimeout(resolve, 0));
 
-      // The first listener got the replay; nothing changed after it, so nothing else.
       expect(sessionChangeReasons(onSessionChange)).toEqual(['expired']);
       expect(late).not.toHaveBeenCalled();
     });
@@ -321,18 +314,26 @@ describe('session changes from other tabs', () => {
   /** Two tabs of one origin: shared storage, and one signing key both see. */
   function twoTabs() {
     const browser = stubBrowserEvents();
-    stubWaas({ '/GetCredential': () => jsonResponse({ credential: testCredential() }) });
+    const waas = installWaas();
     const storage = new MemoryStorageManager();
     const signer = new MockSigner();
     const tabA = newClient(storage, signer);
     const tabB = newClient(storage, signer);
-    return { browser, storage, signer, tabA, tabB, onTabBChange: listenToSessionChanges(tabB) };
+    return {
+      browser,
+      waas,
+      storage,
+      signer,
+      tabA,
+      tabB,
+      onTabBChange: listenToSessionChanges(tabB)
+    };
   }
 
   it("follows another tab's sign-in, wallet switch and sign-out", async () => {
-    const { browser, tabA, tabB, onTabBChange } = twoTabs();
+    const { browser, waas, tabA, tabB, onTabBChange } = twoTabs();
 
-    await signIn(tabA);
+    await signIn(tabA, waas);
     browser.storageChanged();
     await vi.waitFor(() => expect(sessionChangeReasons(onTabBChange)).toEqual(['signedIn']));
     expect(tabB.activeWallet).toEqual(tabA.activeWallet);
@@ -352,8 +353,8 @@ describe('session changes from other tabs', () => {
   });
 
   it("follows another tab's later expiry and ignores an earlier one", async () => {
-    const { browser, storage, tabA, tabB, onTabBChange } = twoTabs();
-    await signIn(tabA);
+    const { browser, waas, storage, tabA, tabB, onTabBChange } = twoTabs();
+    await signIn(tabA, waas);
     browser.storageChanged();
     await vi.waitFor(() => expect(tabB.activeWallet).toBeDefined());
     const writeExpiry = (expiresAt: string) => {
@@ -371,15 +372,31 @@ describe('session changes from other tabs', () => {
     expect(sessionChangeReasons(onTabBChange)).toEqual(['signedIn', 'expiryUpdated']);
   });
 
+  it("still ends at the local expiry after following another tab's wallet switch", async () => {
+    vi.useFakeTimers();
+    const { browser, waas, tabA, tabB, onTabBChange } = twoTabs();
+    await tabA.startEmailAuth({ email, sessionLifetimeSeconds: 600 });
+    await tabA.completeEmailAuth({ code: waas.sentCodes.get(email)! });
+    browser.storageChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    await tabA.useWallet({ walletId: 'wallet-2' });
+    browser.storageChanged();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await vi.advanceTimersByTimeAsync(600_000);
+
+    expect(sessionChangeReasons(onTabBChange)).toEqual(['signedIn', 'walletChanged', 'expired']);
+  });
+
   it('ignores a sign-in whose key this tab does not hold', async () => {
     const browser = stubBrowserEvents();
-    stubWaas();
+    const waas = installWaas();
     const storage = new MemoryStorageManager();
     const tabA = newClient(storage, new MockSigner());
     const tabB = newClient(storage, new MockSigner(otherCredentialId));
     const onTabBChange = listenToSessionChanges(tabB);
 
-    await signIn(tabA);
+    await signIn(tabA, waas);
     browser.storageChanged();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -388,8 +405,8 @@ describe('session changes from other tabs', () => {
   });
 
   it('ends a session that ended on its own in another tab once this tab is shown', async () => {
-    const { browser, signer, tabA, tabB, onTabBChange } = twoTabs();
-    await signIn(tabA);
+    const { browser, waas, signer, tabA, tabB, onTabBChange } = twoTabs();
+    await signIn(tabA, waas);
     browser.storageChanged();
     await vi.waitFor(() => expect(tabB.activeWallet).toBeDefined());
 
@@ -405,11 +422,11 @@ describe('session changes from other tabs', () => {
 
   it('keeps a wallet switch made while a reconcile waited for its signer check', async () => {
     const browser = stubBrowserEvents();
-    stubWaas({ '/GetCredential': () => jsonResponse({ credential: testCredential() }) });
+    const waas = installWaas();
     const storage = new MemoryStorageManager();
     const signer = new MockSigner();
     const tab = newClient(storage, signer);
-    await signIn(tab);
+    await signIn(tab, waas);
     let releaseSignerCheck!: (holdsKey: boolean) => void;
     vi.spyOn(signer, 'hasCredential').mockImplementationOnce(
       () => new Promise((resolve) => (releaseSignerCheck = resolve))
@@ -426,9 +443,92 @@ describe('session changes from other tabs', () => {
     expect(JSON.parse(storage.get(testStorageKeys.session)!).wallet.address).toBe(secondAddress);
   });
 
+  describe('a sign-out another tab has made but this tab has not heard of yet', () => {
+    /** Tab A signed in as a guest, whose key outlives the sign-out tab B then makes. */
+    async function signedOutGuest() {
+      const waas = installWaas();
+      const storage = new MemoryStorageManager();
+      const signer = new MockSigner();
+      const guestSigner = new MockSigner(otherCredentialId);
+      const tab = () =>
+        new WalletClientImpl({
+          publishableKey: 'publishable-key',
+          projectId: 'project-id',
+          environment: testEnvironment(),
+          storage,
+          credentialSigner: signer,
+          guestCredentialSigner: guestSigner,
+          trustedPcr0s: null
+        });
+      const tabA = tab();
+      await tabA.signInAsGuest();
+      const onTabAChange = listenToSessionChanges(tabA);
+      const signOutInTabB = () => tab().signOut();
+      return { waas, storage, tabA, onTabAChange, signOutInTabB };
+    }
+
+    it('is not undone by an expiry read that finishes late', async () => {
+      const { waas, storage, tabA, signOutInTabB } = await signedOutGuest();
+      const read = holdNext('GetCredential');
+      waas.fail('ListWallets', 'Unauthorized');
+
+      // An unexplained 7207 makes the client read the credential.
+      await expect(tabA.listWallets()).rejects.toBeDefined();
+      await read.requestSent;
+      await signOutInTabB();
+      read.release();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(storage.get(testStorageKeys.session)).toBeNull();
+    });
+
+    it('is not undone by a wallet activation', async () => {
+      const { storage, tabA, onTabAChange, signOutInTabB } = await signedOutGuest();
+      await signOutInTabB();
+
+      await expect(tabA.createWallet()).rejects.toMatchObject({ code: 'OMS_SESSION_MISSING' });
+
+      expect(storage.get(testStorageKeys.session)).toBeNull();
+      await vi.waitFor(() => expect(sessionChangeReasons(onTabAChange)).toEqual(['signedOut']));
+    });
+
+    it('is not undone by a guest upgrade that finishes late', async () => {
+      const { storage, tabA, signOutInTabB } = await signedOutGuest();
+      const upgrade = holdNext('LinkAndSwitchAccount');
+      const google = 'https://accounts.google.com';
+
+      const link = tabA
+        .linkOidcIdToken({
+          idToken: fakeJwt({ iss: google, sub: 'google-sub-1', exp: 1_910_000_100 }),
+          issuer: google,
+          audience: 'google-client-id'
+        })
+        .catch((error: unknown) => error);
+      await upgrade.requestSent;
+      await signOutInTabB();
+      upgrade.release();
+
+      expect(await link).toMatchObject({ code: 'OMS_SESSION_MISSING' });
+      expect(storage.get(testStorageKeys.session)).toBeNull();
+    });
+
+    it('is not undone by the guest signing in again', async () => {
+      const { waas, storage, tabA, onTabAChange, signOutInTabB } = await signedOutGuest();
+      await signOutInTabB();
+      waas.expireCredential(otherCredentialId);
+
+      await expect(tabA.listWallets()).rejects.toMatchObject({ code: 'OMS_SESSION_EXPIRED' });
+
+      expect(storage.get(testStorageKeys.session)).toBeNull();
+      expect(waas.requestsOf('CompleteAuth')).toHaveLength(1);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(sessionChangeReasons(onTabAChange)).toEqual(['signedOut']);
+    });
+  });
+
   it('follows a burst of storage events once, writing nothing', async () => {
-    const { browser, storage, tabA, tabB, onTabBChange } = twoTabs();
-    await signIn(tabA);
+    const { browser, waas, storage, tabA, tabB, onTabBChange } = twoTabs();
+    await signIn(tabA, waas);
     const set = vi.spyOn(storage, 'set');
     const remove = vi.spyOn(storage, 'delete');
 

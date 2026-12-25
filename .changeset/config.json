@@ -11,7 +11,8 @@
     [
       "@polygonlabs/oms-wallet",
       "@polygonlabs/oms-wallet-wagmi-connector",
-      "@polygonlabs/oms-wallet-privacy"
+      "@polygonlabs/oms-wallet-privacy",
+      "@polygonlabs/oms-wallet-react"
     ]
   ],
   "linked": [],

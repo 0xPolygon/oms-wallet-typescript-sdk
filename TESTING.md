@@ -6,32 +6,34 @@ How testing works in this repo. `AGENTS.md` points here so agents know how to ve
 > to that package, and SDK-scoped scripts (`test`, `test:types`, `test:watch`, `check:public-api`,
 > `generate:api`, `check:api`) run either from inside `packages/oms-wallet` or from the repo root with
 > `pnpm --filter @polygonlabs/oms-wallet <script>`. The root `pnpm test` runs the release-helper unit
-> tests, then every workspace package's `test` script (SDK, connector, smart-session example, Privy
-> import Worker).
+> tests, then every workspace package's `test` script.
 
 ## Frameworks & tools
 
 - **Test runner:** [Vitest](https://vitest.dev/) v4+
 - **Type tests:** `tsc --noEmit` via `test:types` (compile-time API assertions in `type-tests/`)
 - **Packaged API check:** TypeScript AST comparison of built declarations with a committed public API baseline
-- **No coverage enforcement** currently — focus is on behavioral correctness
+- **No coverage enforcement** in the core SDK — focus is on behavioral correctness
 - **Environment:** `dotenv` loaded via `vitest.config.ts`; tests run serially (`fileParallelism: false`)
 
 ## Unit tests
 
-- **Scope:** SDK behavior with stubbed/mocked network boundaries. Tests assert public wallet/indexer
+- **Scope:** SDK behavior against an in-memory WaaS (`tests/fixtures/fakeWaas.ts`) and other stubbed
+  network boundaries. Tests assert public wallet/indexer
   behavior, request payloads, error mapping, OIDC state handling, pagination, transaction status,
   and type-level API contracts — not internal implementation details.
 - **Location:** `tests/**/*.test.ts` (shared helpers live in `tests/fixtures/` and are not collected as tests)
 - **Run:** `pnpm --filter @polygonlabs/oms-wallet exec vitest run` (or `pnpm --filter @polygonlabs/oms-wallet test`, which runs this then the type tests)
 - **Package tests:** `packages/oms-wallet-wagmi-connector/tests/**/*.ts` run from that package with
   `pnpm --filter @polygonlabs/oms-wallet-wagmi-connector test`
+- **React hooks:** `packages/oms-wallet-react/tests/**/*.test.ts` run in jsdom against a fake of the
+  public core interface (`tests/fake.ts`) with `pnpm --filter @polygonlabs/oms-wallet-react test`
 - **Server SDK:** `packages/oms-server-wallet/tests/**/*.test.ts` run with
   `pnpm --filter @polygonlabs/oms-server-wallet-sdk test`; `test:coverage` enforces its coverage
   thresholds and `test:package` installs the packed archive into a clean consumer. `test:live` is a
   manual, funded acceptance run against Solana devnet and Tron Nile, never part of CI.
 - **Protocol package:** `packages/oms-wallet-protocol/tests/**/*.test.ts` cover the shared WaaS
-  protocol code once (attestation `Sequence/1` and `Sequence/2`, request signing, publishable keys,
+  protocol code once (attestation `Sequence/1` and `Sequence/2`, endorsements, request signing, publishable keys,
   addresses) with `pnpm --filter oms-wallet-protocol test`. The SDK suites test the copies only
   through their public behaviour.
 - **Release helpers:** `scripts/release-common.test.mjs` and `scripts/prepare-npm-snapshot.test.mjs`
@@ -58,6 +60,8 @@ How testing works in this repo. `AGENTS.md` points here so agents know how to ve
 | Verifying a release-affecting change | `pnpm lint && pnpm test && pnpm build && pnpm check:exports` |
 | Changed staged-publishing logic | `pnpm test:release` plus a local `pnpm pack` manifest inspection |
 | Changed SDK behavior | `pnpm --filter @polygonlabs/oms-wallet exec vitest run` |
+| Changed React hooks | `pnpm --filter @polygonlabs/oms-wallet-react test` |
+| Changed React hooks types/build | `pnpm --filter @polygonlabs/oms-wallet-react check:api` |
 | Changed wagmi connector behavior | `pnpm --filter @polygonlabs/oms-wallet-wagmi-connector test` |
 | Changed wagmi connector types/build | `pnpm --filter @polygonlabs/oms-wallet-wagmi-connector build` |
 | Changed React example | `pnpm build:example` |

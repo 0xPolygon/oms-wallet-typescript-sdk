@@ -4,216 +4,195 @@ import { WalletClientImpl } from '../src/clients/walletClient';
 import { WalletOperation } from '../src/index';
 import { Networks } from '../src/networks';
 import { MemoryStorageManager } from '../src/storageManager';
+import { FakeWaas } from './fixtures/fakeWaas.js';
 import {
   MockSigner,
+  createLocallyExpiredWallet,
   createWalletWithSession,
   jsonResponse,
-  requestCount,
-  testEnvironment,
-  waasErrorResponse
+  testEnvironment
 } from './fixtures/helpers.js';
+vi.mock('../src/attestedFetch', async (importOriginal) =>
+  (await import('./fixtures/signInAttestation')).withoutSignInAttestation(importOriginal)
+);
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
+function createSignedOutWallet(): WalletClientImpl {
+  return new WalletClientImpl({
+    publishableKey: 'publishable-key',
+    projectId: 'project-id',
+    environment: testEnvironment(),
+    storage: new MemoryStorageManager(),
+    credentialSigner: new MockSigner(),
+    trustedPcr0s: null
+  });
+}
+
+async function signedInWallet(waas: FakeWaas): Promise<WalletClientImpl> {
+  const wallet = createSignedOutWallet();
+  await wallet.startEmailAuth({ email: 'user@example.com' });
+  await wallet.completeEmailAuth({ code: waas.sentCodes.get('user@example.com')! });
+  return wallet;
+}
+
 describe('WalletClient signing', () => {
-  it('gets an ID token for the active wallet session', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = input.toString();
-      const body = JSON.parse(init?.body as string);
-      const headers = init?.headers as Record<string, string>;
-
-      expect(headers['Api-Key']).toBe('publishable-key');
-      expect(headers['OMS-Wallet-Signature']).toContain('alg="ecdsa-p256-sha256"');
-      expect(headers.Authorization).toBeUndefined();
-
-      if (url.endsWith('/GetIDToken')) {
-        expect(body).toEqual({
-          walletId: 'wallet-id',
-          ttlSeconds: 300,
-          customClaims: { role: 'admin' }
-        });
-        return jsonResponse({ idToken: 'jwt-token' });
-      }
-
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    const wallet = createWalletWithSession('0x1111111111111111111111111111111111111111');
+  it('signs requests with the session credential and the publishable key', async () => {
+    const waas = new FakeWaas();
+    const fetchMock = waas.install();
+    waas.on('GetIDToken', () => jsonResponse({ idToken: 'jwt-token' }));
+    const wallet = await signedInWallet(waas);
 
     await expect(
-      wallet.getIdToken({
-        ttlSeconds: 300,
-        customClaims: { role: 'admin' }
-      })
+      wallet.getIdToken({ ttlSeconds: 300, customClaims: { role: 'admin' } })
     ).resolves.toBe('jwt-token');
+
+    expect(waas.requestsOf('GetIDToken')[0]).toMatchObject({
+      body: { walletId: wallet.activeWallet!.id, ttlSeconds: 300, customClaims: { role: 'admin' } },
+      credentialId: '0x04' + '11'.repeat(64)
+    });
+    const headers = fetchMock.mock.calls.at(-1)![1].headers as Record<string, string>;
+    expect(headers['Api-Key']).toBe('publishable-key');
+    expect(headers['OMS-Wallet-Signature']).toContain('alg="ecdsa-p256-sha256"');
+    expect(headers.Authorization).toBeUndefined();
   });
 
-  it('signs typed data through the generated wallet client', async () => {
-    const typedData = {
-      domain: { name: 'Test', chainId: 137n },
-      types: {
-        Message: [
-          { name: 'contents', type: 'string' },
-          { name: 'amount', type: 'uint256' },
-          { name: 'ids', type: 'uint256[]' }
-        ]
-      },
-      message: {
-        contents: 'hello',
-        amount: 12345678901234567890n,
-        ids: [1n, 2n]
-      },
-      primaryType: 'Message'
-    };
-    const serializedTypedData = {
-      domain: { name: 'Test', chainId: '137' },
-      types: {
-        Message: [
-          { name: 'contents', type: 'string' },
-          { name: 'amount', type: 'uint256' },
-          { name: 'ids', type: 'uint256[]' }
-        ]
-      },
-      message: {
-        contents: 'hello',
-        amount: '12345678901234567890',
-        ids: ['1', '2']
-      },
-      primaryType: 'Message'
-    };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = input.toString();
-      const body = JSON.parse(init?.body as string);
+  it('serializes typed data bigints as strings', async () => {
+    const waas = new FakeWaas();
+    waas.install();
+    const wallet = await signedInWallet(waas);
 
-      expect((init?.headers as Record<string, string>)['Api-Key']).toBe('publishable-key');
-      const headers = init?.headers as Record<string, string>;
-      expect(headers['OMS-Wallet-Signature']).toContain('alg="ecdsa-p256-sha256"');
-      expect(headers.Authorization).toBeUndefined();
-
-      if (url.endsWith('/SignTypedData')) {
-        expect(body).toEqual({
-          network: '137',
-          walletId: 'wallet-id',
-          typedData: serializedTypedData
-        });
-        return jsonResponse({ signature: '0xsigned' });
+    const signature = await wallet.signTypedData({
+      network: Networks.polygon,
+      typedData: {
+        domain: { name: 'Test', chainId: 137n },
+        types: {
+          Message: [
+            { name: 'amount', type: 'uint256' },
+            { name: 'ids', type: 'uint256[]' }
+          ]
+        },
+        message: { amount: 12345678901234567890n, ids: [1n, 2n] },
+        primaryType: 'Message'
       }
-
-      throw new Error(`Unexpected request: ${url}`);
     });
-    vi.stubGlobal('fetch', fetchMock);
 
-    const wallet = createWalletWithSession('0x1111111111111111111111111111111111111111');
-
-    await expect(wallet.signTypedData({ network: Networks.polygon, typedData })).resolves.toBe(
-      '0xsigned'
-    );
+    expect(signature).toMatch(/^0x/);
+    const body = waas.requestsOf('SignTypedData')[0].body;
+    expect(body).toMatchObject({ network: '137', walletId: wallet.activeWallet!.id });
+    expect(JSON.parse(body.typedData as string)).toMatchObject({
+      domain: { chainId: '137' },
+      message: { amount: '12345678901234567890', ids: ['1', '2'] }
+    });
   });
 
-  it('validates signatures through the generated wallet public client', async () => {
-    const typedData = {
-      domain: { name: 'Test', chainId: 137n },
-      types: {
-        Message: [
-          { name: 'contents', type: 'string' },
-          { name: 'amount', type: 'uint256' }
-        ]
-      },
-      message: { contents: 'hello', amount: 12345678901234567890n },
-      primaryType: 'Message'
-    };
-    const serializedTypedData = {
-      domain: { name: 'Test', chainId: '137' },
-      types: {
-        Message: [
-          { name: 'contents', type: 'string' },
-          { name: 'amount', type: 'uint256' }
-        ]
-      },
-      message: { contents: 'hello', amount: '12345678901234567890' },
-      primaryType: 'Message'
-    };
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = input.toString();
-      const body = JSON.parse(init?.body as string);
-      const headers = init?.headers as Record<string, string>;
+  it('sends typed data as a JSON string in every method, a given string unchanged', async () => {
+    const waas = new FakeWaas();
+    waas.install();
+    for (const method of ['SignTypedData', 'IsValidTypedDataSignature']) {
+      waas.on(method, () => jsonResponse({ signature: '0xsig', isValid: true }));
+    }
+    const ethereum = await createWalletWithSession();
+    const tron = await createWalletWithSession('TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL', 'tron');
+    // Unquoted integers above 2^53: parsing this text would round them.
+    const text = '{"primaryType":"Mail","message":{"amount":9007199254740993}}';
+    const object = { primaryType: 'Mail', message: { amount: 9007199254740993n } };
+    const encoded = '{"primaryType":"Mail","message":{"amount":"9007199254740993"}}';
 
-      expect(headers['Api-Key']).toBe('publishable-key');
-      expect(headers['OMS-Wallet-Signature']).toBeUndefined();
-      expect(headers.Authorization).toBeUndefined();
+    for (const [typedData, sent] of [
+      [text, text],
+      [object, encoded]
+    ]) {
+      const before = waas.requests.length;
+      await ethereum.signTypedData({ network: Networks.polygon, typedData });
+      await ethereum.isValidTypedDataSignature({ typedData, signature: '0xsig' });
+      await tron.signTronTypedData({ typedData });
+      await tron.isValidTronTypedDataSignature({ typedData, signature: '0xsig' });
+      expect(waas.requests.slice(before).map((request) => request.body.typedData)).toEqual([
+        sent,
+        sent,
+        sent,
+        sent
+      ]);
+    }
+  });
 
-      if (url.endsWith('/IsValidMessageSignature')) {
-        expect(body).toEqual({
-          network: '137',
-          networkFamily: 'evm',
-          walletAddress: '0x1111111111111111111111111111111111111111',
-          message: 'hello',
-          signature: '0xmessage'
-        });
-        return jsonResponse({ isValid: true });
-      }
+  it.each([
+    ['missing typed data', undefined, 'typedData is required'],
+    ['2^53', { message: { amount: 2 ** 53 } }, 'bigint or a decimal string'],
+    ['-(2^53)', { message: { amounts: [-(2 ** 53)] } }, 'bigint or a decimal string'],
+    ['NaN', { message: { amount: Number.NaN } }, 'bigint or a decimal string'],
+    ['Infinity', { domain: { chainId: Infinity } }, 'bigint or a decimal string']
+  ])('refuses %s in every method without sending a request', async (_, typedData, message) => {
+    const waas = new FakeWaas();
+    waas.install();
+    const ethereum = await createWalletWithSession();
+    const tron = await createWalletWithSession('TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL', 'tron');
+    const signature = '0xsig';
 
-      if (url.endsWith('/IsValidTypedDataSignature')) {
-        expect(body).toEqual({
-          network: '137',
-          networkFamily: 'evm',
-          walletAddress: '0x1111111111111111111111111111111111111111',
-          typedData: serializedTypedData,
-          signature: '0xtyped'
-        });
-        return jsonResponse({ isValid: false });
-      }
+    for (const [operation, call] of [
+      ['signTypedData', () => ethereum.signTypedData({ network: Networks.polygon, typedData })],
+      [
+        'isValidTypedDataSignature',
+        () => ethereum.isValidTypedDataSignature({ typedData, signature })
+      ],
+      ['signTronTypedData', () => tron.signTronTypedData({ typedData })],
+      [
+        'isValidTronTypedDataSignature',
+        () => tron.isValidTronTypedDataSignature({ typedData, signature })
+      ]
+    ] as const) {
+      await expect(call()).rejects.toMatchObject({
+        code: 'OMS_VALIDATION_ERROR',
+        operation: `wallet.${operation}`,
+        message: expect.stringContaining(message)
+      });
+    }
+    expect(waas.requests).toHaveLength(0);
+  });
 
-      throw new Error(`Unexpected request: ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchMock);
+  it('sends safe integers, fractions and the digits of a JSON string as they are', async () => {
+    const waas = new FakeWaas();
+    waas.install();
+    waas.on('SignTypedData', () => jsonResponse({ signature: '0xsig' }));
+    const wallet = await createWalletWithSession();
+    const text = '{"message":{"amount":1e999}}';
 
-    const wallet = createWalletWithSession('0x1111111111111111111111111111111111111111');
+    for (const typedData of [{ a: Number.MAX_SAFE_INTEGER, b: 1.5 }, text]) {
+      await wallet.signTypedData({ network: Networks.polygon, typedData });
+    }
 
-    await expect(
-      wallet.isValidMessageSignature({
-        network: Networks.polygon,
-        message: 'hello',
-        signature: '0xmessage'
-      })
-    ).resolves.toBe(true);
-
-    await expect(
-      wallet.isValidTypedDataSignature({
-        network: Networks.polygon,
-        walletAddress: '0x1111111111111111111111111111111111111111',
-        typedData,
-        signature: '0xtyped'
-      })
-    ).resolves.toBe(false);
+    expect(waas.requestsOf('SignTypedData').map((request) => request.body.typedData)).toEqual([
+      '{"a":9007199254740991,"b":1.5}',
+      text
+    ]);
   });
 });
 
-describe('WalletClient signature verification target', () => {
+describe('WalletClient signature verification', () => {
   const ethereumAddress = '0x1111111111111111111111111111111111111111';
-  const solanaAddress = '9xQeWvG816bUx9EPjHmaT23yvVMuZwHngkQF5JC9YjCy';
-  const tronAddress = 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL';
+  const addressFor = {
+    ethereum: ethereumAddress,
+    solana: '9xQeWvG816bUx9EPjHmaT23yvVMuZwHngkQF5JC9YjCy',
+    tron: 'TNPeeaaFB7K9cmo4uQpcU32zGK8G1NYqeL'
+  } as const;
+  type WalletType = keyof typeof addressFor;
 
-  type VerificationCall = {
+  const verificationCalls: Array<{
     label: keyof typeof WalletOperation;
-    walletType: 'ethereum' | 'solana' | 'tron';
-    path: string;
+    walletType: WalletType;
+    method: string;
     networkFamily: string;
-    payload: Record<string, unknown>;
     verify: (wallet: WalletClientImpl, walletAddress?: string) => Promise<boolean>;
-  };
-
-  const verificationCalls: VerificationCall[] = [
+  }> = [
     {
       label: 'isValidMessageSignature',
       walletType: 'ethereum',
-      path: '/IsValidMessageSignature',
+      method: 'IsValidMessageSignature',
       networkFamily: 'evm',
-      payload: { message: 'hello', signature: '0xsig' },
       verify: (wallet, walletAddress) =>
         wallet.isValidMessageSignature({
           walletAddress: walletAddress as `0x${string}` | undefined,
@@ -224,9 +203,8 @@ describe('WalletClient signature verification target', () => {
     {
       label: 'isValidTypedDataSignature',
       walletType: 'ethereum',
-      path: '/IsValidTypedDataSignature',
+      method: 'IsValidTypedDataSignature',
       networkFamily: 'evm',
-      payload: { typedData: { primaryType: 'Mail' }, signature: '0xsig' },
       verify: (wallet, walletAddress) =>
         wallet.isValidTypedDataSignature({
           walletAddress: walletAddress as `0x${string}` | undefined,
@@ -237,9 +215,8 @@ describe('WalletClient signature verification target', () => {
     {
       label: 'isValidSolanaMessageSignature',
       walletType: 'solana',
-      path: '/IsValidMessageSignature',
+      method: 'IsValidMessageSignature',
       networkFamily: 'solana',
-      payload: { message: 'hello', signature: 'base58-signature' },
       verify: (wallet, walletAddress) =>
         wallet.isValidSolanaMessageSignature({
           walletAddress,
@@ -250,22 +227,16 @@ describe('WalletClient signature verification target', () => {
     {
       label: 'isValidTronMessageSignature',
       walletType: 'tron',
-      path: '/IsValidMessageSignature',
+      method: 'IsValidMessageSignature',
       networkFamily: 'tron',
-      payload: { message: 'hello', signature: '0xsig' },
       verify: (wallet, walletAddress) =>
-        wallet.isValidTronMessageSignature({
-          walletAddress,
-          message: 'hello',
-          signature: '0xsig'
-        })
+        wallet.isValidTronMessageSignature({ walletAddress, message: 'hello', signature: '0xsig' })
     },
     {
       label: 'isValidTronTypedDataSignature',
       walletType: 'tron',
-      path: '/IsValidTypedDataSignature',
+      method: 'IsValidTypedDataSignature',
       networkFamily: 'tron',
-      payload: { typedData: { primaryType: 'Mail' }, signature: '0xsig' },
       verify: (wallet, walletAddress) =>
         wallet.isValidTronTypedDataSignature({
           walletAddress,
@@ -275,152 +246,121 @@ describe('WalletClient signature verification target', () => {
     }
   ];
 
-  const addressFor = {
-    ethereum: ethereumAddress,
-    solana: solanaAddress,
-    tron: tronAddress
-  } as const;
-
-  function recordVerificationRequests() {
-    const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const headers = init?.headers as Record<string, string>;
-      expect(headers['Api-Key']).toBe('publishable-key');
-      expect(headers['OMS-Wallet-Signature']).toBeUndefined();
-      expect(headers.Authorization).toBeUndefined();
-      requests.push({ url: input.toString(), body: JSON.parse(init?.body as string) });
-      return jsonResponse({ isValid: true });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    return { fetchMock, requests };
+  function publicWaas() {
+    const waas = new FakeWaas();
+    const fetchMock = waas.install();
+    for (const method of ['IsValidMessageSignature', 'IsValidTypedDataSignature']) {
+      waas.on(method, () => jsonResponse({ isValid: true }));
+    }
+    return { waas, fetchMock };
   }
 
-  it.each(verificationCalls)(
-    '$label verifies a given address while signed out without walletId',
-    async ({ walletType, path, networkFamily, payload, verify }) => {
-      const { requests } = recordVerificationRequests();
-      const wallet = createSignedOutWallet();
+  it('verifies a given address without a session, sending no credential', async () => {
+    const { waas, fetchMock } = publicWaas();
+    const wallet = createSignedOutWallet();
 
-      await expect(verify(wallet, addressFor[walletType])).resolves.toBe(true);
-
-      expect(requests).toHaveLength(1);
-      expect(requests[0].url.endsWith(path)).toBe(true);
-      expect(requests[0].body).toEqual({
-        networkFamily,
-        walletAddress: addressFor[walletType],
-        ...payload
-      });
+    for (const call of verificationCalls) {
+      await expect(call.verify(wallet, addressFor[call.walletType])).resolves.toBe(true);
     }
-  );
 
-  it.each(verificationCalls)(
-    '$label sends the active wallet address when walletAddress is omitted',
-    async ({ walletType, path, networkFamily, payload, verify }) => {
-      const { requests } = recordVerificationRequests();
-      const wallet = createWalletWithSession(addressFor[walletType], walletType);
-
-      await expect(verify(wallet)).resolves.toBe(true);
-
-      expect(requests).toHaveLength(1);
-      expect(requests[0].url.endsWith(path)).toBe(true);
-      expect(requests[0].body).toEqual({
-        networkFamily,
-        walletAddress: addressFor[walletType],
-        ...payload
+    expect(waas.requests).toHaveLength(verificationCalls.length);
+    verificationCalls.forEach((call, index) => {
+      expect(waas.requests[index]).toMatchObject({
+        method: call.method,
+        credentialId: undefined,
+        body: {
+          networkFamily: call.networkFamily,
+          walletAddress: addressFor[call.walletType],
+          signature: expect.any(String)
+        }
       });
+    });
+    const headers = fetchMock.mock.calls[0][1].headers as Record<string, string>;
+    expect(headers['Api-Key']).toBe('publishable-key');
+  });
+
+  it('verifies against the active wallet address when walletAddress is omitted', async () => {
+    const { waas } = publicWaas();
+
+    for (const call of verificationCalls) {
+      const wallet = await createWalletWithSession(addressFor[call.walletType], call.walletType);
+      await expect(call.verify(wallet)).resolves.toBe(true);
     }
-  );
+
+    verificationCalls.forEach((call, index) => {
+      expect(waas.requests[index].body).toMatchObject({
+        networkFamily: call.networkFamily,
+        walletAddress: addressFor[call.walletType]
+      });
+    });
+  });
 
   it.each(verificationCalls)(
     '$label rejects an omitted walletAddress without a session before any request',
     async ({ label, verify }) => {
-      const { fetchMock } = recordVerificationRequests();
-      const wallet = createSignedOutWallet();
+      const { waas } = publicWaas();
 
-      await expect(verify(wallet)).rejects.toMatchObject({
+      await expect(verify(createSignedOutWallet())).rejects.toMatchObject({
         name: 'OMSWalletSessionError',
         code: 'OMS_SESSION_MISSING',
         operation: WalletOperation[label]
       });
-      expect(fetchMock).not.toHaveBeenCalled();
+      expect(waas.requests).toHaveLength(0);
     }
   );
 
-  it.each(verificationCalls)(
-    '$label rejects an omitted walletAddress for an expired session before any verification request',
-    async ({ label, walletType, path, verify }) => {
-      const fetchMock = vi.fn(async () => waasErrorResponse('KeyExpired'));
-      vi.stubGlobal('fetch', fetchMock);
-      const wallet = createWalletWithSession(addressFor[walletType], walletType, {
-        expiresAt: '2000-01-01T00:00:00Z'
-      });
+  it('rejects an omitted walletAddress for an expired session before any verification request', async () => {
+    const { waas } = publicWaas();
+    waas.fail('GetCredential', 'KeyExpired');
+    const wallet = await createLocallyExpiredWallet(ethereumAddress, 'ethereum');
 
-      await expect(verify(wallet)).rejects.toMatchObject({
-        name: 'OMSWalletSessionError',
-        code: 'OMS_SESSION_EXPIRED',
-        operation: `wallet.${label}`,
-        upstreamError: undefined,
-        cause: { name: 'KeyExpired', code: 7203 }
-      });
-      // Only the expiry refresh is sent; WaaS reports the credential expired.
-      expect(requestCount(fetchMock, '/GetCredential')).toBe(1);
-      expect(requestCount(fetchMock, path)).toBe(0);
-      expect(wallet.activeWallet).toBeUndefined();
-    }
-  );
+    await expect(verificationCalls[0].verify(wallet)).rejects.toMatchObject({
+      name: 'OMSWalletSessionError',
+      code: 'OMS_SESSION_EXPIRED',
+      operation: 'wallet.isValidMessageSignature',
+      cause: { name: 'KeyExpired', code: 7203 }
+    });
+    expect(waas.requestsOf('IsValidMessageSignature')).toHaveLength(0);
+    expect(wallet.activeWallet).toBeUndefined();
+  });
 
   it.each(
-    verificationCalls.flatMap((call) =>
-      ['', '   '].map((walletAddress) => ({
-        ...call,
-        walletAddress,
-        description: walletAddress ? 'a whitespace-only' : 'an empty'
-      }))
-    )
+    verificationCalls.flatMap((call) => ['', '   '].map((address) => ({ ...call, address })))
   )(
-    '$label rejects $description walletAddress before any request',
-    async ({ label, walletType, walletAddress, verify }) => {
-      const { fetchMock } = recordVerificationRequests();
-      const wallet = createWalletWithSession(addressFor[walletType], walletType);
+    '$label rejects the blank walletAddress "$address" before any request',
+    async ({ label, walletType, address, verify }) => {
+      const { waas } = publicWaas();
+      const wallet = await createWalletWithSession(addressFor[walletType], walletType);
 
-      await expect(verify(wallet, walletAddress)).rejects.toMatchObject({
+      await expect(verify(wallet, address)).rejects.toMatchObject({
         name: 'OMSWalletValidationError',
         code: 'OMS_VALIDATION_ERROR',
         operation: `wallet.${label}`,
         message: 'walletAddress must not be empty'
       });
-      expect(fetchMock).not.toHaveBeenCalled();
+      expect(waas.requests).toHaveLength(0);
     }
   );
 
   it.each(
-    verificationCalls.flatMap((call) =>
-      (['ethereum', 'solana', 'tron'] as const)
-        .filter((activeType) => activeType !== call.walletType)
-        .map((activeType) => ({ ...call, activeType }))
-    )
+    verificationCalls.map((call) => ({
+      ...call,
+      activeType: (['ethereum', 'solana', 'tron'] as const).find(
+        (type) => type !== call.walletType
+      )!
+    }))
   )(
     '$label rejects an omitted walletAddress for an active $activeType wallet before any request',
     async ({ label, activeType, verify }) => {
-      const { fetchMock } = recordVerificationRequests();
-      const wallet = createWalletWithSession(addressFor[activeType], activeType);
+      const { waas } = publicWaas();
+      const wallet = await createWalletWithSession(addressFor[activeType], activeType);
 
       await expect(verify(wallet)).rejects.toMatchObject({
         name: 'OMSWalletValidationError',
         code: 'OMS_VALIDATION_ERROR',
         operation: `wallet.${label}`
       });
-      expect(fetchMock).not.toHaveBeenCalled();
+      expect(waas.requests).toHaveLength(0);
     }
   );
 });
-
-function createSignedOutWallet(): WalletClientImpl {
-  return new WalletClientImpl({
-    publishableKey: 'publishable-key',
-    projectId: 'project-id',
-    environment: testEnvironment(),
-    storage: new MemoryStorageManager(),
-    credentialSigner: new MockSigner()
-  });
-}

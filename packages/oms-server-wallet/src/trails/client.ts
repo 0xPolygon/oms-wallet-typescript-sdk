@@ -5,8 +5,7 @@ import type {
   PreparedRecovery,
   TrailsContracts,
   TrailsIntent,
-  TrailsReceipt,
-  TrailsToken
+  TrailsReceipt
 } from './protocol.js';
 import type { SwapQuoteRequest } from './quote.js';
 
@@ -17,14 +16,12 @@ import {
   addressSchema,
   builtRecoverySchema,
   chainInfoSchema,
-  chainSchema,
   contractsSchema,
   hashSchema,
   intentSchema,
   receiptSchema,
   recoverySchema,
-  statusSchema,
-  tokenSchema
+  statusSchema
 } from './protocol.js';
 
 export type TrailsChainInfo = z.infer<typeof chainInfoSchema>;
@@ -93,22 +90,12 @@ export class TrailsClient {
       );
     }
   }
-  private async call<T>(
-    method: string,
-    params: unknown,
-    schema: z.ZodType<T>,
-    signal?: AbortSignal
-  ): Promise<T> {
+  private async call<T>(method: string, params: unknown, schema: z.ZodType<T>): Promise<T> {
     const body = canonicalJson(params);
     const timeout = AbortSignal.timeout(this.timeoutMs);
-    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const unavailable = (cause: unknown) =>
       new WalletError(
-        signal?.aborted
-          ? 'TRAILS_ABORTED'
-          : timeout.aborted
-            ? 'TRAILS_TIMEOUT'
-            : 'TRAILS_UNAVAILABLE',
+        timeout.aborted ? 'TRAILS_TIMEOUT' : 'TRAILS_UNAVAILABLE',
         'Trails request did not complete. Reconcile mutations before retrying.',
         502,
         { cause }
@@ -122,7 +109,7 @@ export class TrailsClient {
         headers: this.headers,
         body,
         redirect: 'manual',
-        signal: combined
+        signal: timeout
       });
     } catch (error) {
       throw unavailable(error);
@@ -163,100 +150,53 @@ export class TrailsClient {
       );
     return parsed.data;
   }
-  async readiness(signal?: AbortSignal): Promise<{ TrailsContracts: TrailsContracts }> {
+  async readiness(): Promise<{ TrailsContracts: TrailsContracts }> {
     const { versions } = await this.call(
       'GetSupportedIntentProtocols',
       {},
-      z.object({ versions: z.array(z.string()) }),
-      signal
+      z.object({ versions: z.array(z.string()) })
     );
     if (!versions.includes('v1.5'))
       throw new WalletError('UNSUPPORTED_PROTOCOL', 'Trails v1.5 is required.', 503);
     return this.call(
       'GetProtocolContracts',
       { intentProtocol: 'v1.5' },
-      z.object({ TrailsContracts: contractsSchema }),
-      signal
+      z.object({ TrailsContracts: contractsSchema })
     );
   }
-  getChains(signal?: AbortSignal): Promise<{ chains: TrailsChainInfo[] }> {
-    return this.call(
-      'GetChains',
-      {},
-      z.object({ chains: z.array(chainInfoSchema).max(500) }),
-      signal
-    );
-  }
-  getTokenList(chainIds: number[], signal?: AbortSignal): Promise<{ tokens: TrailsToken[] }> {
-    z.array(chainSchema).min(1).max(20).parse(chainIds);
-    return this.call(
-      'GetTokenList',
-      { chainIds, includeAllListed: true, includeExternal: false },
-      z.object({ tokens: z.array(tokenSchema).max(10_000) }),
-      signal
-    );
-  }
-  getExactInputRoutes(
-    originChainId: number,
-    originTokenAddress: string,
-    signal?: AbortSignal
-  ): Promise<{ tokens: TrailsToken[] }> {
-    return this.call(
-      'GetExactInputRoutes',
-      {
-        originChainId: chainSchema.parse(originChainId),
-        originTokenAddress: addressSchema.parse(originTokenAddress)
-      },
-      z.object({ tokens: z.array(tokenSchema).max(10_000) }),
-      signal
-    );
+  getChains(): Promise<{ chains: TrailsChainInfo[] }> {
+    return this.call('GetChains', {}, z.object({ chains: z.array(chainInfoSchema).max(500) }));
   }
   /** Request built by buildSwapRequest; validate the returned quote before using its deposit. */
   quoteIntent(
-    request: SwapQuoteRequest | Record<string, unknown>,
-    signal?: AbortSignal
+    request: SwapQuoteRequest | Record<string, unknown>
   ): Promise<{ intent: TrailsIntent }> {
-    return this.call(
-      'QuoteIntent',
-      request,
-      z.object({ intent: intentSchema }).passthrough(),
-      signal
-    );
+    return this.call('QuoteIntent', request, z.object({ intent: intentSchema }).passthrough());
   }
-  getIntent(intentId: string, signal?: AbortSignal): Promise<{ intent: TrailsIntent }> {
+  getIntent(intentId: string): Promise<{ intent: TrailsIntent }> {
     return this.call(
       'GetIntent',
       { intentId: hashSchema.parse(intentId) },
-      z.object({ intent: intentSchema }),
-      signal
+      z.object({ intent: intentSchema })
     );
   }
-  executeIntent(
-    intentId: string,
-    signal?: AbortSignal
-  ): Promise<{ intentId: string; intentStatus: TrailsIntentStatus }> {
+  executeIntent(intentId: string): Promise<{ intentId: string; intentStatus: TrailsIntentStatus }> {
     return this.call(
       'ExecuteIntent',
       { intentId: hashSchema.parse(intentId) },
-      z.object({ intentId: hashSchema, intentStatus: statusSchema }),
-      signal
+      z.object({ intentId: hashSchema, intentStatus: statusSchema })
     );
   }
-  getIntentReceipt(
-    intentId: string,
-    signal?: AbortSignal
-  ): Promise<{ intentReceipt: TrailsReceipt }> {
+  getIntentReceipt(intentId: string): Promise<{ intentReceipt: TrailsReceipt }> {
     return this.call(
       'GetIntentReceipt',
       { intentId: hashSchema.parse(intentId) },
-      z.object({ intentReceipt: receiptSchema }),
-      signal
+      z.object({ intentReceipt: receiptSchema })
     );
   }
   retryIntent(
     intentId: string,
-    depositTransactionHash: string,
-    signal?: AbortSignal
+    depositTransactionHash: string
   ): Promise<{ intentId: string; intentStatus: TrailsIntentStatus }> {
     return this.call(
       'RetryIntent',
@@ -264,15 +204,13 @@ export class TrailsClient {
         intentId: hashSchema.parse(intentId),
         depositTransactionHash: hashSchema.parse(depositTransactionHash)
       },
-      z.object({ intentId: hashSchema, intentStatus: statusSchema }),
-      signal
+      z.object({ intentId: hashSchema, intentStatus: statusSchema })
     );
   }
   buildIntentRecoveryTransaction(
     prepared: PreparedRecovery,
     signature: string,
-    refundToAddress: string,
-    signal?: AbortSignal
+    refundToAddress: string
   ): Promise<BuiltRecovery> {
     const valid = recoverySchema.parse(prepared);
     const sig = z
@@ -291,15 +229,13 @@ export class TrailsClient {
         payload: valid.payload,
         signature: sig
       },
-      builtRecoverySchema,
-      signal
+      builtRecoverySchema
     );
   }
   prepareIntentRecovery(
     intentId: string,
     intentAddress: string,
-    refundToAddress: string,
-    signal?: AbortSignal
+    refundToAddress: string
   ): Promise<PreparedRecovery> {
     return this.call(
       'PrepareIntentRecovery',
@@ -308,8 +244,7 @@ export class TrailsClient {
         intentAddress: addressSchema.parse(intentAddress),
         refundToAddress: addressSchema.parse(refundToAddress)
       },
-      recoverySchema,
-      signal
+      recoverySchema
     );
   }
 }

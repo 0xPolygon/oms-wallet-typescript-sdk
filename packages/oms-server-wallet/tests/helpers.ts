@@ -74,6 +74,21 @@ export class MemoryStore implements StateStore {
   }
 }
 
+export const testOidc = {
+  issuer: 'https://issuer.example',
+  audience: 'oms-server-wallet',
+  getIdToken: async () => ({
+    token: `fixture-${crypto.randomUUID()}`,
+    expiresAt: Math.floor(Date.now() / 1000) + 300
+  })
+};
+export const EVM_TRANSFER = {
+  chainId: 137 as const,
+  to: '0x2222222222222222222222222222222222222222',
+  asset: 'native',
+  amount: '1000'
+};
+
 export class FakeWaas implements RpcTransport {
   wallet: FakeWallet | undefined;
   /** Solana, Tron and any extra wallets the identity holds besides the EVM one. */
@@ -82,6 +97,9 @@ export class FakeWaas implements RpcTransport {
   pageSize = 100;
   calls: { method: string; body: Record<string, unknown>; credential?: string }[] = [];
   nonces = new Map<string, bigint>();
+  callsTo(method: string) {
+    return this.calls.filter((call) => call.method === method);
+  }
   private evmTxnCount = 0;
   revoked = new Set<string>();
   sponsored = true;
@@ -102,6 +120,8 @@ export class FakeWaas implements RpcTransport {
   chainSponsored = true;
   /** Sun charged for an unsponsored Tron transaction. */
   tronFee = '345000';
+  /** `maxBurn` a Tron quote reports; by default the cap the request set. `null` omits it. */
+  tronQuotedMaxBurn: string | null | undefined;
   /** Refuse the next Execute with this code before claiming the transaction. */
   executeRefusal: number | undefined;
   /** Where a claimed transaction is when its status is read. */
@@ -169,7 +189,7 @@ export class FakeWaas implements RpcTransport {
     if (method === 'UseWallet')
       return { wallet: this.all().find((wallet) => wallet.id === body.walletId) };
     if (method === 'PrepareSolanaTransfer' || method.startsWith('PrepareTron'))
-      return this.prepareChain(method === 'PrepareSolanaTransfer' ? 'solana' : 'tron');
+      return this.prepareChain(method === 'PrepareSolanaTransfer' ? 'solana' : 'tron', body);
     if (method === 'Execute' && this.chainTxns.has(body.txnId as string))
       return this.executeChain(body);
     if (method === 'TransactionStatus' && this.chainTxns.has(body.txnId as string)) {
@@ -238,7 +258,7 @@ export class FakeWaas implements RpcTransport {
     }
     throw new Error(`Unhandled fake RPC: ${method}`);
   }
-  private prepareChain(family: 'solana' | 'tron') {
+  private prepareChain(family: 'solana' | 'tron', body: Record<string, unknown>) {
     const txnId = `${family === 'solana' ? 'sol' : 'trx'}-txn-${this.chainTxns.size + 1}`;
     const feeOptions =
       this.chainSponsored || family === 'solana'
@@ -272,7 +292,10 @@ export class FakeWaas implements RpcTransport {
       status: 'quoted',
       sponsored: txn.sponsored,
       feeOptions,
-      expiresAt: new Date(txn.expiresAt).toISOString()
+      expiresAt: new Date(txn.expiresAt).toISOString(),
+      ...(family === 'tron' && this.tronQuotedMaxBurn !== null && body.maxBurn
+        ? { maxBurn: this.tronQuotedMaxBurn ?? body.maxBurn }
+        : {})
     };
   }
   private executeChain(body: Record<string, unknown>) {
@@ -319,19 +342,19 @@ export function sdkHarness<TApproval extends ApprovalMode = 'allow-immediate'>(
         ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
-          issuer: 'https://issuer.example',
-          audience: 'oms-server-wallet',
-          getIdToken: async () => ({
-            token: `fixture-${crypto.randomUUID()}`,
-            expiresAt: Math.floor(Date.now() / 1000) + 300
-          })
+          ...testOidc
         },
         storage: { encryptedStore: store },
         executor,
         approval: (overrideApproval ?? approval) as M,
         signing
       },
-      { transport: remote, clock: options.clock, creationRecheckDelaysMs: [0, 0, 0] }
+      {
+        transport: remote,
+        clock: options.clock,
+        creationRecheckDelaysMs: [0, 0, 0],
+        executeResendDelaysMs: [0, 0, 0]
+      }
     );
   return { store, remote, executor, create, client: create() };
 }

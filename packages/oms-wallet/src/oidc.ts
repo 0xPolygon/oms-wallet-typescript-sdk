@@ -24,7 +24,19 @@ export interface CustomOidcProviderConfig {
   readonly scopes?: readonly string[];
   readonly authorizeParams?: Readonly<Record<string, string>>;
   readonly authMode?: OidcAuthMode;
+  /**
+   * `oauth2` for a provider that issues no ID token, such as X: the wallet service reads the
+   * identity from the
+   * provider's user endpoint. Defaults to `oidc`.
+   */
+  readonly identityType?: OAuthIdentityType;
 }
+
+/**
+ * How the wallet service verifies a redirect sign-in: an OIDC ID token, or a provider's OAuth 2.0
+ * user endpoint.
+ */
+export type OAuthIdentityType = 'oidc' | 'oauth2';
 
 export type OidcProviderConfig = CustomOidcProviderConfig | OmsRelayOidcProvider;
 
@@ -37,6 +49,7 @@ export interface ResolvedOidcProviderConfig {
   readonly scopes?: readonly string[];
   readonly authorizeParams?: Readonly<Record<string, string>>;
   readonly authMode?: OidcAuthMode;
+  readonly identityType?: OAuthIdentityType;
 }
 
 const defaultGoogleClientId =
@@ -80,6 +93,31 @@ const apple = Object.freeze({
 
 /** Fixed OMS relay providers. Their OAuth configuration is not caller-editable. */
 export const OmsRelayOidcProviders = Object.freeze({ google, apple });
+
+export const X_ISSUER = 'https://x.com';
+
+/**
+ * Sign in with X through your own X app. Register `providerRedirectUri` as the app's callback URL,
+ * and configure the app's client ID and secret for the project. X expires the authorization code
+ * 30 seconds after the redirect, so complete the sign-in as soon as the page loads. X reports an
+ * email only for accounts with a confirmed one.
+ */
+export function xOAuthProvider(params: {
+  clientId: string;
+  providerRedirectUri: string;
+}): CustomOidcProviderConfig {
+  return Object.freeze({
+    clientId: params.clientId,
+    providerRedirectUri: params.providerRedirectUri,
+    issuer: X_ISSUER,
+    authorizationUrl: 'https://x.com/i/oauth2/authorize',
+    provider: 'x',
+    providerLabel: 'X',
+    scopes: Object.freeze(['users.read', 'tweet.read', 'users.email']),
+    authMode: AuthMode.AuthCodePKCE,
+    identityType: 'oauth2'
+  });
+}
 
 export function isOmsRelayOidcProvider(
   provider: OidcProviderConfig

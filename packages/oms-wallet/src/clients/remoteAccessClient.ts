@@ -12,14 +12,16 @@ import type {
   RegisteredRemoteCredential,
   RegisterRemoteCredentialParams,
   RemoteAccessSessionPage,
-  RevokeRemoteCredentialParams
+  RevokeRemoteCredentialParams,
+  SignRemoteTypedDataParams
 } from '../types/remoteAccess.js';
 import type { TransactionStatusResponse } from '../types/waas.js';
 
+import { guardSigner } from '../credentialSigner.js';
+import { parsePublishableKey } from '../environment.js';
 import { toOMSWalletError } from '../errors.js';
 import { Waas } from '../generated/waas.gen.js';
 import { RemoteAccessOperation } from '../operations.js';
-import { parsePublishableKey } from '../publishableKey.js';
 import { createDeadlineFetch, createSerialFetch, createSignedFetch } from '../signedFetch.js';
 import { TransactionMode } from '../types/waas.js';
 import {
@@ -27,6 +29,11 @@ import {
   fromGeneratedRemoteAccessSessions,
   fromGeneratedSmartSessionGrantUsages
 } from '../utils/accessGrant.js';
+import { requireAddressChecksum } from '../utils/evmAddress.js';
+import { executeWithResends } from '../utils/executeResend.js';
+import { requireList } from '../utils/invalidResponse.js';
+import { requireNetworkId, requireWeiValue } from '../utils/requireInput.js';
+import { typedDataJson } from '../utils/typedDataJson.js';
 import {
   fromGeneratedFeeOption,
   fromGeneratedTransactionStatus,
@@ -46,19 +53,17 @@ export class RemoteAccessClient {
 
   constructor(params: RemoteAccessClientParams) {
     const { projectId, walletApiUrl } = parsePublishableKey(params.publishableKey);
+    const signer = guardSigner(params.credentialSigner);
     this.#client = new Waas(
       walletApiUrl,
       // One request at a time, so concurrent calls are not rejected for their nonce.
       createDeadlineFetch(
-        createSerialFetch(
-          createSignedFetch(params.publishableKey, params.credentialSigner, projectId),
-          params.credentialSigner
-        )
+        createSerialFetch(createSignedFetch(params.publishableKey, signer, projectId), signer)
       )
     );
   }
 
-  /** Registers the signer as a RAC and returns its WaaS credential ID. */
+  /** Registers the signer as a RAC and returns its credential ID. */
   async registerCredential(
     params: RegisterRemoteCredentialParams
   ): Promise<RegisteredRemoteCredential> {
@@ -85,12 +90,16 @@ export class RemoteAccessClient {
   ): Promise<PreparedRemoteTransaction> {
     return this.#run(RemoteAccessOperation.prepareTransaction, async () => {
       this.#requireSession(params.walletId, params.sessionId);
-      if (!isAddress(params.to)) throw new Error('to must be a valid Ethereum address');
+      if (!isAddress(params.to, { strict: false })) {
+        throw new Error('to must be a valid Ethereum address');
+      }
+      requireAddressChecksum(params.to, 'to');
+      requireWeiValue(params.value);
       if (params.value !== undefined && params.value < 0n) {
         throw new Error('value must not be negative');
       }
       const response = await this.#client.prepareEthereumTransaction({
-        network: params.network.id.toString(),
+        network: requireNetworkId(params.network).toString(),
         walletId: params.walletId,
         sessionId: params.sessionId,
         to: params.to,
@@ -101,28 +110,57 @@ export class RemoteAccessClient {
       return {
         txnId: response.txnId,
         status: fromGeneratedTransactionStatus(response.status),
-        feeOptions: response.feeOptions.map(fromGeneratedFeeOption),
+        feeOptions: requireList(response.feeOptions, 'feeOptions').map(fromGeneratedFeeOption),
         sponsored: response.sponsored,
         expiresAt: response.expiresAt
       };
     });
   }
 
-  /** Executes a transaction previously prepared by this remote credential. */
+  /**
+   * Signs EIP-712 typed data for the wallet under a session whose `typedDataSign` grant allows it.
+   * Each signature counts against the grant's `maxUses` and window, even if it is never used.
+   */
+  async signTypedData(params: SignRemoteTypedDataParams): Promise<string> {
+    return this.#run(RemoteAccessOperation.signTypedData, async () => {
+      this.#requireSession(params.walletId, params.sessionId);
+      const response = await this.#client.signTypedData({
+        network: requireNetworkId(params.network).toString(),
+        walletId: params.walletId,
+        sessionId: params.sessionId,
+        typedData: typedDataJson(params.typedData)
+      });
+      return response.signature;
+    });
+  }
+
+  /**
+   * Executes a transaction previously prepared by this remote credential. While the outcome is
+   * unknown it sends `Execute` again with the same `txnId`, which the wallet service never executes
+   * twice; if it
+   * stays unknown the error is `OMS_TRANSACTION_EXECUTION_UNCONFIRMED` with `txnId`, and
+   * `getTransactionStatus` tells whether it was submitted.
+   */
   async executeTransaction(
     params: ExecuteRemoteTransactionParams
   ): Promise<ExecutedRemoteTransaction> {
     return this.#run(RemoteAccessOperation.executeTransaction, async () => {
       if (!params.txnId.trim()) throw new Error('txnId is required');
-      const response = await this.#client.execute({
+      const request = {
         txnId: params.txnId,
         feeOption: params.feeOption ? toGeneratedFeeOptionSelection(params.feeOption) : undefined
+      };
+      const response = await executeWithResends({
+        txnId: params.txnId,
+        operation: RemoteAccessOperation.executeTransaction,
+        send: (signal) => this.#client.execute(request, undefined, signal),
+        delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
       });
       return { status: fromGeneratedTransactionStatus(response.status) };
     });
   }
 
-  /** Reads WaaS transaction status without polling. */
+  /** Reads the wallet service transaction status without polling. */
   async getTransactionStatus(params: { txnId: string }): Promise<TransactionStatusResponse> {
     return this.#run(RemoteAccessOperation.getTransactionStatus, async () => {
       if (!params.txnId.trim()) throw new Error('txnId is required');
@@ -132,7 +170,7 @@ export class RemoteAccessClient {
     });
   }
 
-  /** Revokes a WaaS credential ID returned by registerCredential. */
+  /** Revokes a credential ID returned by registerCredential. */
   async revokeCredential(params: RevokeRemoteCredentialParams): Promise<void> {
     return this.#run(RemoteAccessOperation.revokeCredential, async () => {
       if (!params.credentialId.trim()) throw new Error('credentialId is required');
@@ -180,7 +218,7 @@ export class RemoteAccessClient {
       this.#requireSessionId(params.sessionId);
       const response = await this.#client.getSessionUsage({
         sessionId: params.sessionId,
-        network: params.network.id.toString()
+        network: requireNetworkId(params.network).toString()
       });
       return fromGeneratedSmartSessionGrantUsages(response.entries);
     });

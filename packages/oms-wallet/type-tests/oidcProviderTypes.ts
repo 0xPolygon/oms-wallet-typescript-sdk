@@ -37,6 +37,7 @@ import {
   type GetBalancesParams,
   type GetSolanaBalancesParams,
   type GetTransactionHistoryParams,
+  type OMSWalletAttestationPolicy,
   type OMSWalletParams,
   type OMSWalletExtensionContext,
   type OMSWalletExtension,
@@ -346,6 +347,10 @@ defaultClient.wallet.activeWallet = undefined;
 void defaultClient.session;
 const omsWalletParams: OMSWalletParams = { publishableKey: 'pk_dev_sdbx_project_key' };
 void omsWalletParams;
+const attestationPolicy: OMSWalletAttestationPolicy = 'council';
+void ({ ...omsWalletParams, attestationPolicy } satisfies OMSWalletParams);
+// @ts-expect-error attestationPolicy is pinned, council or both.
+void ({ ...omsWalletParams, attestationPolicy: 'none' } satisfies OMSWalletParams);
 const oidcAuthMode: OidcAuthMode = AuthMode.AuthCodePKCE;
 void oidcAuthMode;
 // @ts-expect-error AuthMode only lists OIDC redirect auth modes.

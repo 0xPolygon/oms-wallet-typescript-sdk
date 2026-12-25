@@ -1,4 +1,25 @@
-# Migrating from 0.2.0 to 0.3.0
+# Migration Guide
+
+This document records breaking changes and the steps to migrate between published versions of
+`@polygonlabs/oms-server-wallet-sdk`.
+
+## 0.3.0 to 0.4.0
+
+0.4.0 targets WaaS v1.3.0. Stored state from 0.3.0 is read as is.
+
+- **Requires WaaS v1.3.0.** The SDK trusts only the v1.3.0 enclave measurements (PCR0) for Production and Staging, and
+  every WaaS response must carry a `Sequence/2` attestation, which earlier releases do not emit. Against an older
+  release every call fails with `ATTESTATION_FAILED`. Upgrade once v1.3.0 runs in the environment you use.
+- **Execute is resent before an operation is uncertain.** After `TransactionBroadcastFailed` (7311) or no verified
+  answer, Execute is sent again with the same `txnId`, up to three times, before the operation is recorded as
+  `SUBMISSION_UNCERTAIN`. A refusal after an earlier send no longer counts as proof that nothing was sent.
+- **Guard refusals.** On wallets co-signed by a WaaS guard, `GuardRejected` (7315) and `GuardUnavailable` (7316) on
+  Execute record `EXECUTE_REFUSED`.
+- **`PreconditionFailed` on `CreateWallet`** (7206) re-checks the wallet list instead of counting as proof that
+  nothing was created, because WaaS may already have stored the wallet.
+- **`swaps.tick` limit.** A `limit` outside 1–10 is refused with `INVALID_PAGE` instead of being clamped.
+
+## 0.2.0 to 0.3.0
 
 0.3.0 is a breaking release. The classes from 0.2.0 are replaced by two factories, the SDK authenticates with a project
 secret key instead of the publishable key, and EVM methods move to `wallet.evm` with input objects.
@@ -7,7 +28,7 @@ secret key instead of the publishable key, and EVM methods move to `wallet.evm` 
 npm install @polygonlabs/oms-server-wallet-sdk@0.3.0
 ```
 
-## Before you upgrade
+### Before you upgrade
 
 - **Use Node.js 22 or later.** 0.2.0 required Node.js 24.
 - **Finish open operations on 0.2.0.** 0.3.0 does not read 0.2.0 stored state: an existing record fails with
@@ -16,7 +37,7 @@ npm install @polygonlabs/oms-server-wallet-sdk@0.3.0
   same issuer, audience and subject and binds the wallet that already exists on WaaS.
 - **Create a project secret key** in your OMS project dashboard. Keep its key ID and secret on your backend.
 
-## Construction
+### Construction
 
 0.2.0:
 
@@ -67,7 +88,7 @@ What changed:
   unchanged.
 - `snapshot.wallet` is now `snapshot.wallets.evm`.
 
-### Many users
+#### Many users
 
 Instead of one `ServerWallet` per user, create one service and get a wallet per subject:
 
@@ -84,7 +105,7 @@ const service = createServerWalletService({
 const wallet = service.forSubject(userId);
 ```
 
-## Transfers
+### Transfers
 
 0.2.0:
 
@@ -109,7 +130,7 @@ const outcome = await wallet.evm.waitForOperation(operationId, { timeoutMs: 120_
 - `getOperation` now reads the local record only. Use `refreshOperation` to poll WaaS once, or `waitForOperation`
   until it settles. Only the `'executed'` outcome means the transaction went through.
 
-## Renamed and removed
+### Renamed and removed
 
 | 0.2.0 | 0.3.0 |
 | --- | --- |
@@ -130,7 +151,7 @@ const outcome = await wallet.evm.waitForOperation(operationId, { timeoutMs: 120_
 `parseAmount`, `WalletError`, `UpstreamError`, `StateStore` and `ExclusiveExecutor` keep their names. Error codes are a
 closed `WalletErrorCode` union; see [`docs/ERRORS.md`](./docs/ERRORS.md).
 
-## Swaps (`/trails`)
+### Swaps (`/trails`)
 
 `WalletSwaps`, `TrailsClient`, `EvmChainReader` and the quote and recovery helpers are removed. Enable swaps on the
 wallet instead:

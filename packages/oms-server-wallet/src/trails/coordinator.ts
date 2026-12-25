@@ -1,12 +1,8 @@
 import { zeroAddress } from 'viem';
 import { z } from 'zod';
 
-import type {
-  BoundSwaps,
-  CoordinatorGate,
-  LockedEnginePrimitives,
-  SwapsConfig
-} from '../internal/swapsBridge.js';
+import type { LockedEnginePrimitives } from '../engine.js';
+import type { BoundSwaps, CoordinatorGate, SwapsConfig } from '../internal/swapsBridge.js';
 import type { StoredEvmOperation } from '../state.js';
 import type { ChainReader } from './chain.js';
 import type { TrailsIntent, TrailsReceipt } from './protocol.js';
@@ -18,6 +14,7 @@ import type {
   NamespacedSwapStore,
   PrepareRecoveryInput,
   QuoteSwapInput,
+  RecoveryAsset,
   RecoveryRecord,
   ResolveSwapReconciliationInput,
   StoredSwapEntry,
@@ -37,8 +34,7 @@ import { sha256 } from '../encoding.js';
 import { WalletError } from '../errors.js';
 import { registerSwapsBinder } from '../internal/swapsBridge.js';
 import { canonicalJson } from '../json.js';
-import { isStaleExpiryRead } from '../settlement.js';
-import { NamespaceCipher } from '../storage.js';
+import { assertEncryptionKey, NamespaceCipher } from '../storage.js';
 import { parseOrThrow } from '../validation.js';
 import { EvmChainReader } from './chain.js';
 import { TrailsClient, TrailsError } from './client.js';
@@ -152,6 +148,16 @@ export class SwapRecordCodec {
  */
 const FOREIGN_QUOTE_GRACE_MS = 60_000;
 
+/** One of a swap record's transactions; its ID changes when an unsent attempt is replaced. */
+interface TransactionSlot {
+  readonly recovery?: RecoveryRecord;
+  id(): string;
+  get(): StoredEvmOperation | undefined;
+  set(op: StoredEvmOperation | undefined): void;
+  /** Give up this attempt, which was not sent, so that a new one is prepared under a new ID. */
+  renew(): void;
+}
+
 /**
  * A step another process may be running: nothing is written, and `tick` reports `until` as this
  * swap's next wake-up instead of its stored, already due `nextAt`.
@@ -192,6 +198,37 @@ export interface CoordinatorConfig {
   readonly enabled: boolean;
   readonly environment: string;
   readonly clock: () => number;
+}
+
+/** The swap is over: nothing advances it further. */
+function end(
+  record: SwapRecord,
+  phase: 'succeeded' | 'refunded' | 'expired' | 'failed',
+  error?: string
+): void {
+  record.phase = phase;
+  record.action = null;
+  record.error = error;
+}
+
+/** The swap needs someone to look; `action` is what still advances it meanwhile. */
+function attention(record: SwapRecord, error?: string, action = record.action): void {
+  record.phase = 'attention';
+  record.action = action;
+  record.error = error;
+}
+
+/** The recovery ends without a verified result and the swap goes back to being observed. */
+function endRecovery(
+  record: SwapRecord,
+  recovery: RecoveryRecord,
+  status: 'failed' | 'expired',
+  error: string | undefined
+): void {
+  recovery.status = status;
+  recovery.error = error;
+  record.activeRecoveryId = undefined;
+  attention(record, record.error, 'observe');
 }
 
 /**
@@ -306,15 +343,63 @@ export class TrailsCoordinator {
     );
   }
 
+  private fundingSlot(record: SwapRecord): TransactionSlot {
+    return {
+      id: () => record.fundingId,
+      get: () => record.funding,
+      set: (op) => (record.funding = op),
+      renew: () => this.retryFunding(record)
+    };
+  }
+
+  private recoverySlots(recovery: RecoveryRecord) {
+    const deployment: TransactionSlot = {
+      recovery,
+      id: () => recovery.deploymentId,
+      get: () => recovery.deployment,
+      set: (op) => (recovery.deployment = op),
+      renew: () => {
+        recovery.deploymentId = retryId(recovery.deploymentId);
+        recovery.deployment = undefined;
+      }
+    };
+    const transaction: TransactionSlot = {
+      recovery,
+      id: () => recovery.transactionId,
+      get: () => recovery.transaction,
+      set: (op) => (recovery.transaction = op),
+      renew: () => {
+        recovery.transactionId = retryId(recovery.transactionId);
+        recovery.transaction = undefined;
+      }
+    };
+    return [deployment, transaction] as const;
+  }
+
+  /** Where the record keeps each of the swap's transactions: funding, then every recovery's. */
+  private slots(record: SwapRecord): TransactionSlot[] {
+    return [
+      this.fundingSlot(record),
+      ...record.recoveries.flatMap((recovery) => this.recoverySlots(recovery))
+    ];
+  }
+
+  /** Take this wallet store's copy of each of these transactions, where it has one. */
+  private async readCopiesLocked(slots: readonly TransactionSlot[]): Promise<void> {
+    const local = await this.config.primitives.readEvmOperationsLocked(slots.map((s) => s.id()));
+    for (const slot of slots) slot.set(local.find((op) => op.id === slot.id()) ?? slot.get());
+  }
+
   /** Give this wallet store the swap's internal operations it lacks, from the record's copies. */
   private async adoptLocked(record: SwapRecord): Promise<void> {
-    const recovery = this.currentRecovery(record, false);
-    const copies = [
-      ...(record.retired ?? []),
-      record.funding,
-      recovery?.deployment,
-      recovery?.transaction
-    ].filter((op): op is StoredEvmOperation => !!op);
+    const active = this.currentRecovery(record, false);
+    // An ended recovery's final copies too: another store may still hold them as `submitting`.
+    const current = this.slots(record)
+      .filter((slot) => !slot.recovery || slot.recovery === active || !uncertain(slot.get()))
+      .map((slot) => slot.get());
+    const copies = [...(record.retired ?? []), ...current].filter(
+      (op): op is StoredEvmOperation => !!op
+    );
     if (copies.length) await this.config.primitives.adoptEvmOperationsLocked(copies);
   }
 
@@ -365,8 +450,7 @@ export class TrailsCoordinator {
       uncertain(record.funding) ||
       (record.confirmedAt &&
         !record.fundingConfirmed &&
-        ['prepare-funding', 'activate', 'fund'].includes(record.action ?? '') &&
-        !['failed', 'expired'].includes(record.phase))
+        ['prepare-funding', 'activate', 'fund'].includes(record.action ?? ''))
     )
       return record.request.originChainId;
     return undefined;
@@ -404,15 +488,9 @@ export class TrailsCoordinator {
         !['transfer', 'call', 'deployment', 'recovery'].includes(operation.kind)
       )
         continue;
-      if (!disabled) {
-        try {
-          operation =
-            (await this.config.primitives.refreshEvmOperationLocked(operation.id)) ?? operation;
-        } catch (error) {
-          // A stale TransactionExpired read inside the grace window leaves the debit uncertain.
-          if (!isStaleExpiryRead(error)) throw error;
-        }
-      }
+      if (!disabled)
+        operation =
+          (await this.config.primitives.refreshEvmOperationLocked(operation.id)) ?? operation;
       if (uncertain(operation))
         throw new WalletError(
           'DEBIT_PENDING',
@@ -591,7 +669,7 @@ export class TrailsCoordinator {
     return this.config.primitives.runLocked(async () => {
       const record = await this.loadRecordLocked(swapId);
       if (record.phase === 'quoted' && this.expired(record)) {
-        record.phase = 'expired';
+        end(record, 'expired');
         await this.saveLocked(record);
       }
       return swapView(record);
@@ -630,16 +708,17 @@ export class TrailsCoordinator {
 
   private tick(limit = 3): Promise<TickSwapsResult> {
     return this.config.primitives.runLocked(async () => {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 10)
+        throw new WalletError('INVALID_PAGE', 'limit must be an integer between 1 and 10.');
       const { records: active } = await this.activeRecordsLocked();
       const due = active
         .filter((r) => r.action && (r.nextAt ?? 0) <= this.now())
         .sort((a, b) => (a.nextAt ?? 0) - (b.nextAt ?? 0));
-      const batch = Math.max(1, Math.min(limit, 10));
       // A swap deferred to another process wakes up when its grace ends, and does not take a slot.
       const deferred = new Map<string, { version: number; until: number }>();
       let advanced = 0;
       for (const record of due) {
-        if (advanced === batch) break;
+        if (advanced === limit) break;
         try {
           await this.advanceLocked(record);
           advanced++;
@@ -684,73 +763,32 @@ export class TrailsCoordinator {
       await this.adoptLocked(record);
       // Adopting the record's copies above already settles this store's copy of a transaction the
       // record shows as settled (for example one refused unsent before the swap expired).
-      const recovery = this.currentRecovery(record, false);
-      const copies = [
-        record.funding,
-        recovery?.deployment,
-        recovery?.transaction,
-        ...(record.retired ?? [])
-      ];
+      const slots = this.slots(record);
+      const copies = [...slots.map((slot) => slot.get()), ...(record.retired ?? [])];
       if (copies.some((op) => op?.quote?.txnId === txnId && !uncertain(op)))
         return swapView(record);
-      // Case 1: funding transaction in RECONCILIATION_REQUIRED
-      if (record.funding?.quote?.txnId === txnId) {
-        record.funding = await this.config.primitives.resolveEvmReconciliationLocked(
-          record.fundingId,
-          txnId
-        );
-        if (record.funding.status === 'expired' && record.funding.operatorResolved === true) {
-          record.phase = 'expired';
-          record.action = null;
-          record.error = 'QUOTE_EXPIRED';
-        }
-        await this.saveLocked(record);
-        return swapView(record);
-      }
-      // Case 2: active recovery deployment or transaction in RECONCILIATION_REQUIRED
-      if (recovery && recovery.deployment?.quote?.txnId === txnId) {
-        recovery.deployment = await this.config.primitives.resolveEvmReconciliationLocked(
-          recovery.deploymentId,
-          txnId
-        );
-        if (
-          recovery.deployment.status === 'expired' &&
-          recovery.deployment.operatorResolved === true
-        ) {
-          recovery.status = 'expired';
-          recovery.error = 'RECOVERY_EXPIRED';
-          record.activeRecoveryId = undefined;
-          record.phase = 'attention';
-          record.action = 'observe';
-          record.error = 'RECOVERY_EXPIRED';
-        }
-        await this.saveLocked(record);
-        return swapView(record);
-      }
-      if (recovery && recovery.transaction?.quote?.txnId === txnId) {
-        recovery.transaction = await this.config.primitives.resolveEvmReconciliationLocked(
-          recovery.transactionId,
-          txnId
-        );
-        if (
-          recovery.transaction.status === 'expired' &&
-          recovery.transaction.operatorResolved === true
-        ) {
-          recovery.status = 'expired';
-          recovery.error = 'RECOVERY_EXPIRED';
-          record.activeRecoveryId = undefined;
-          record.phase = 'attention';
-          record.action = 'observe';
-          record.error = 'RECOVERY_EXPIRED';
-        }
-        await this.saveLocked(record);
-        return swapView(record);
-      }
-      throw new WalletError(
-        'NOT_FOUND',
-        'No funding or active recovery operation matches that txnId.',
-        404
+      const active = this.currentRecovery(record, false);
+      const slot = slots.find(
+        (candidate) =>
+          (!candidate.recovery || candidate.recovery === active) &&
+          candidate.get()?.quote?.txnId === txnId
       );
+      if (!slot)
+        throw new WalletError(
+          'NOT_FOUND',
+          'No funding or active recovery operation matches that txnId.',
+          404
+        );
+      const op = await this.config.primitives.resolveEvmReconciliationLocked(slot.id(), txnId);
+      slot.set(op);
+      if (op.status === 'expired' && op.operatorResolved === true) {
+        if (slot.recovery) {
+          record.error = 'RECOVERY_EXPIRED';
+          endRecovery(record, slot.recovery, 'expired', record.error);
+        } else end(record, 'expired', 'QUOTE_EXPIRED');
+      }
+      await this.saveLocked(record);
+      return swapView(record);
     });
   }
 
@@ -778,24 +816,14 @@ export class TrailsCoordinator {
     try {
       this.checkEnvironment(record);
       await this.adoptLocked(record);
-      if (['prepare-funding', 'activate', 'fund'].includes(record.action ?? '')) {
-        record.funding =
-          (await this.config.primitives.readEvmOperationsLocked([record.fundingId])).find(
-            (op) => op.id === record.fundingId
-          ) ?? record.funding;
-        if (uncertain(record.funding) || record.funding?.status === 'executed')
-          record.action = 'fund';
-      }
+      const funding = ['prepare-funding', 'activate', 'fund'].includes(record.action ?? '');
       const recovery = this.currentRecovery(record, false);
+      await this.readCopiesLocked(
+        this.slots(record).filter((slot) => (slot.recovery ? slot.recovery === recovery : funding))
+      );
+      if (funding && (uncertain(record.funding) || record.funding?.status === 'executed'))
+        record.action = 'fund';
       if (recovery) {
-        const children = await this.config.primitives.readEvmOperationsLocked([
-          recovery.deploymentId,
-          recovery.transactionId
-        ]);
-        recovery.deployment =
-          children.find((op) => op.id === recovery.deploymentId) ?? recovery.deployment;
-        recovery.transaction =
-          children.find((op) => op.id === recovery.transactionId) ?? recovery.transaction;
         if (
           uncertain(recovery.deployment) &&
           !(await this.config.primitives.inspectLocked()).disabled
@@ -812,9 +840,7 @@ export class TrailsCoordinator {
         record.funding?.status !== 'executed' &&
         this.expired(record)
       ) {
-        record.phase = 'expired';
-        record.action = null;
-        record.error = 'QUOTE_EXPIRED';
+        end(record, 'expired', 'QUOTE_EXPIRED');
         await this.saveLocked(record);
         return;
       }
@@ -830,6 +856,11 @@ export class TrailsCoordinator {
             record.quote.funding,
             { allowSwapsPrefix: true, skipGate: true }
           );
+          // A refused prepare is stored failed and a retry returns it: end with that reason.
+          if (record.funding.status === 'failed') {
+            end(record, 'failed', record.funding.error);
+            break;
+          }
           this.sponsored(record.funding);
           record.phase = 'activating';
           record.action = 'activate';
@@ -883,15 +914,9 @@ export class TrailsCoordinator {
         ].includes(record.error)
       ) {
         if (recovery && !uncertain(recovery.transaction) && !uncertain(recovery.deployment)) {
-          recovery.status = 'failed';
-          recovery.error = record.error;
-          record.activeRecoveryId = undefined;
-          record.phase = 'attention';
-          record.action = 'observe';
-        } else if (!recovery && !record.fundingConfirmed && !uncertain(record.funding)) {
-          record.phase = 'failed';
-          record.action = null;
-        }
+          endRecovery(record, recovery, 'failed', record.error);
+        } else if (!recovery && !record.fundingConfirmed && !uncertain(record.funding))
+          end(record, 'failed', record.error);
       }
       await this.saveLocked(
         record,
@@ -915,26 +940,69 @@ export class TrailsCoordinator {
     return false;
   }
 
+  /**
+   * Replace an attempt that was refused because the credential changed, so it sent nothing. Its
+   * final copy is kept, so that a store which adopted its `submitting` copy replaces that too
+   * (see `adoptLocked`) instead of holding the chain.
+   */
+  private retireUnsent(record: SwapRecord, slot: TransactionSlot): boolean {
+    const op = slot.get();
+    if (op?.status !== 'failed' || op.error !== 'CREDENTIAL_CHANGED') return false;
+    (record.retired ??= []).push(op);
+    slot.renew();
+    return true;
+  }
+
+  /**
+   * Execute the slot's quoted transaction with the engine as the only journal writer: the swap
+   * record gets each state before the wallet store does. Saving `submitting` there is the claim,
+   * made after the engine's checks and before Execute, so a worker that takes over polls that
+   * txnId. False when the credential changed first: nothing was sent, the record holds the
+   * refused copy, and the next step replaces it.
+   */
+  private async send(
+    record: SwapRecord,
+    slot: TransactionSlot,
+    kind: 'transfer' | 'deployment' | 'recovery'
+  ): Promise<boolean> {
+    const id = slot.id();
+    const quoted = slot.get();
+    try {
+      const sent = await this.config.primitives.mirroredLocked(
+        async (op) => {
+          if (op.id !== id || 'family' in op) return;
+          const before = slot.get();
+          slot.set({ ...op });
+          if (op.status !== 'submitting') return;
+          try {
+            await this.saveLocked(record);
+          } catch (error) {
+            slot.set(before);
+            throw error;
+          }
+        },
+        () => this.config.primitives.executeEvmOperationLocked(id, [kind], { skipGate: true })
+      );
+      slot.set(sent);
+    } catch (error) {
+      // The engine fails with the claim still `submitting` only when it could not write its own
+      // record, before Execute: nothing was sent, so give the claim up.
+      if (slot.get()?.status === 'submitting') slot.set(quoted);
+      if (credentialChanged(error)) return false;
+      // An expired funding quote is judged from its stored copy like any other outcome; an expired
+      // recovery one is thrown.
+      const expired = error instanceof WalletError && error.code === 'QUOTE_EXPIRED';
+      if (kind !== 'transfer' || !expired) throw error;
+    }
+    return true;
+  }
+
   /** Prepare the funding again under a new ID: the previous attempt was proven unsent. */
   private retryFunding(record: SwapRecord) {
     record.fundingId = retryId(record.fundingId);
     record.funding = undefined;
     record.phase = 'preparing';
     record.action = 'prepare-funding';
-  }
-
-  /**
-   * Keep the final copy of an attempt that was refused unsent before replacing it, so a store that
-   * adopted its `submitting` copy replaces that too (see `adoptLocked`) instead of holding the chain.
-   */
-  private retire(record: SwapRecord, op: StoredEvmOperation) {
-    (record.retired ??= []).push(op);
-  }
-
-  /** After Execute refused it unsent: keep its final copy as the step's operation for now. */
-  private async refusedCopyLocked(id: string) {
-    const [op] = await this.config.primitives.readEvmOperationsLocked([id]);
-    return op;
   }
 
   private sponsored(op: StoredEvmOperation) {
@@ -1031,9 +1099,7 @@ export class TrailsCoordinator {
       return;
     }
     if (terminalUpstream.has(intent.status)) {
-      record.phase = 'failed';
-      record.action = null;
-      record.error = 'INTENT_NOT_FUNDABLE';
+      end(record, 'failed', 'INTENT_NOT_FUNDABLE');
     }
   }
 
@@ -1051,10 +1117,8 @@ export class TrailsCoordinator {
         'Funding operation is missing; reconcile before proceeding.',
         409
       );
-    if (record.funding.status === 'failed' && record.funding.error === 'CREDENTIAL_CHANGED') {
-      this.retire(record, record.funding);
-      return this.retryFunding(record);
-    }
+    const slot = this.fundingSlot(record);
+    if (this.retireUnsent(record, slot)) return;
     if (record.funding.status === 'quoted') {
       await this.enabledLocked();
       this.sponsored(record.funding);
@@ -1063,37 +1127,12 @@ export class TrailsCoordinator {
       const receipt = await this.receipt(record);
       if (!this.acceptsFunding(record, receipt)) {
         if (receipt && terminalUpstream.has(receipt.status)) {
-          record.phase = 'failed';
-          record.action = null;
-          record.error = 'INTENT_NOT_FUNDABLE';
+          end(record, 'failed', 'INTENT_NOT_FUNDABLE');
         }
         return;
       }
-      if (!(await this.ownQuoteLocked(record.funding))) return this.retryFunding(record);
-      // Journal the submission before Execute, so a worker that takes over polls this txnId
-      // instead of preparing a second funding transfer.
-      const quoted = record.funding;
-      record.funding = { ...quoted, status: 'submitting', submitted: true };
-      await this.saveLocked(record);
-      try {
-        record.funding = await this.config.primitives.executeEvmOperationLocked(
-          record.fundingId,
-          ['transfer'],
-          { skipGate: true }
-        );
-      } catch (error) {
-        // Saved as the funding, the refused copy replaces the journaled one in every store that
-        // adopted it; the next step retires it and prepares the funding again.
-        if (credentialChanged(error)) {
-          record.funding = (await this.refusedCopyLocked(record.fundingId)) ?? quoted;
-          return;
-        }
-        if (!(error instanceof WalletError) || error.code !== 'QUOTE_EXPIRED') throw error;
-        record.funding =
-          (await this.config.primitives.readEvmOperationsLocked([record.fundingId])).find(
-            (op) => op.id === record.fundingId
-          ) ?? quoted;
-      }
+      if (!(await this.ownQuoteLocked(record.funding))) return slot.renew();
+      if (!(await this.send(record, slot, 'transfer'))) return;
     }
     if (record.funding.status === 'executed' && record.funding.txnHash) {
       const receipt = await this.config.chains.receipt(
@@ -1121,24 +1160,16 @@ export class TrailsCoordinator {
         record.phase = 'settling';
         record.action = 'observe';
       } else if (receipt?.status === 'reverted') {
-        record.phase = 'attention';
-        record.action = 'observe';
-        record.error = 'FUNDING_REVERTED';
+        attention(record, 'FUNDING_REVERTED', 'observe');
       }
     } else if (record.funding.status === 'failed') {
-      record.phase = 'attention';
-      record.action = 'observe';
-      record.error = 'FUNDING_FAILED';
+      attention(record, 'FUNDING_FAILED', 'observe');
     } else if (record.funding.status === 'expired' && record.funding.preSubmitExpired === true) {
       // Only a proven pre-submit local quote expiry releases the swap & origin reservation.
-      record.phase = 'expired';
-      record.action = null;
-      record.error = 'QUOTE_EXPIRED';
+      end(record, 'expired', 'QUOTE_EXPIRED');
     } else if (uncertain(record.funding)) {
       if (record.funding.error === 'RECONCILIATION_REQUIRED') {
-        record.phase = 'attention';
-        record.action = 'fund';
-        record.error = 'RECONCILIATION_REQUIRED';
+        attention(record, 'RECONCILIATION_REQUIRED', 'fund');
       } else {
         record.phase = 'funding';
       }
@@ -1146,6 +1177,11 @@ export class TrailsCoordinator {
   }
 
   private async observeLocked(record: SwapRecord) {
+    // A refused funding sent nothing, so no receipt will ever settle this swap.
+    if (record.funding?.status === 'failed' && record.funding.preClaimRefused) {
+      record.action = null;
+      return;
+    }
     const { intent } = await this.config.trails.getIntent(record.quote.intent.intentId);
     this.identity(record, intent);
     record.upstreamStatus = intent.status;
@@ -1161,13 +1197,11 @@ export class TrailsCoordinator {
         BigInt(receipt.summary.destinationTokenAmount) <
           BigInt(record.quote.intent.quote.toAmountMin)
       ) {
-        record.phase = 'attention';
-        record.error = 'SETTLEMENT_REQUIRES_REVIEW';
+        attention(record, 'SETTLEMENT_REQUIRES_REVIEW');
         return;
       }
-      record.phase = 'succeeded';
+      end(record, 'succeeded');
       record.outcomeEvidence = 'provider-reported';
-      record.action = null;
     } else if (receipt.status === 'REFUNDED') {
       const refund = receipt.refundTransaction;
       if (
@@ -1178,16 +1212,13 @@ export class TrailsCoordinator {
         refund.toAddress !== record.owner ||
         ![record.request.originChainId, record.request.destinationChainId].includes(refund.chainId)
       ) {
-        record.phase = 'attention';
-        record.error = 'REFUND_REQUIRES_REVIEW';
+        attention(record, 'REFUND_REQUIRES_REVIEW');
         return;
       }
-      record.phase = 'refunded';
+      end(record, 'refunded');
       record.outcomeEvidence = 'provider-reported';
-      record.action = null;
     } else if (terminalUpstream.has(receipt.status)) {
-      record.phase = 'attention';
-      record.error = `TRAILS_${receipt.status}`;
+      attention(record, `TRAILS_${receipt.status}`);
     } else if (record.fundingConfirmed) record.phase = 'settling';
   }
 
@@ -1242,10 +1273,7 @@ export class TrailsCoordinator {
 
   private async recoveryAllowedLocked(record: SwapRecord) {
     await this.adoptLocked(record);
-    record.funding =
-      (await this.config.primitives.readEvmOperationsLocked([record.fundingId])).find(
-        (op) => op.id === record.fundingId
-      ) ?? record.funding;
+    await this.readCopiesLocked(this.slots(record).filter((slot) => !slot.recovery));
     if (uncertain(record.funding))
       throw new WalletError('DEBIT_PENDING', 'Reconcile funding before starting recovery.', 409);
     const { intent } = await this.config.trails.getIntent(record.quote.intent.intentId);
@@ -1314,6 +1342,11 @@ export class TrailsCoordinator {
           'INVALID_RECOVERY',
           'Recovery response changed the reviewed intent side.',
           502
+        );
+      // At the limit, drop reviews that expired unconfirmed: they never had a transaction.
+      if (record.recoveries.length >= 100)
+        record.recoveries = record.recoveries.filter(
+          (r) => r.status !== 'quoted' || Date.parse(r.expiresAt) > this.now()
         );
       if (record.recoveries.length >= 100)
         throw new WalletError(
@@ -1436,26 +1469,34 @@ export class TrailsCoordinator {
           409
         );
     }
-    validateRecoveryPayload(recovery.prepared, record.quote.intent, record.owner, recovery.assets);
+    return validateRecoveryPayload(
+      recovery.prepared,
+      record.quote.intent,
+      record.owner,
+      recovery.assets
+    );
+  }
+
+  /** A transaction that needed reconciliation has moved on, so the recovery carries on. */
+  private resumeLocked(record: SwapRecord, recovery: RecoveryRecord, op?: StoredEvmOperation) {
+    if (recovery.error !== 'RECONCILIATION_REQUIRED' || op?.error === 'RECONCILIATION_REQUIRED')
+      return;
+    recovery.error = undefined;
+    record.phase = 'recovering';
   }
 
   private async deployOwnerLocked(record: SwapRecord) {
     const recovery = this.currentRecovery(record, true);
+    this.resumeLocked(record, recovery, recovery.deployment);
     if (!emptyCode(await this.config.chains.code(recovery.chainId, record.owner))) {
       record.action = 'sign-recovery';
       return;
     }
     await this.enabledLocked(true);
-    let op =
-      (await this.config.primitives.readEvmOperationsLocked([recovery.deploymentId])).find(
-        (candidate) => candidate.id === recovery.deploymentId
-      ) ?? recovery.deployment;
-    if (op?.status === 'failed' && op.error === 'CREDENTIAL_CHANGED') {
-      this.retire(record, op);
-      recovery.deploymentId = retryId(recovery.deploymentId);
-      recovery.deployment = undefined;
-      op = undefined;
-    }
+    const [slot] = this.recoverySlots(recovery);
+    await this.readCopiesLocked([slot]);
+    this.retireUnsent(record, slot);
+    let op = slot.get();
     if (!uncertain(op) && op?.status !== 'executed') {
       await this.recoveryAllowedLocked(record);
       await this.recheckRecovery(record, recovery);
@@ -1470,26 +1511,10 @@ export class TrailsCoordinator {
     }
     if (op.status === 'quoted') {
       this.sponsored(op);
-      if (!(await this.ownQuoteLocked(op))) {
-        recovery.deploymentId = retryId(recovery.deploymentId);
-        recovery.deployment = undefined;
-        return;
-      }
-      // Journal the submission before Execute (see fundLocked).
-      recovery.deployment = { ...op, status: 'submitting', submitted: true };
-      await this.saveLocked(record);
-      try {
-        op = await this.config.primitives.executeEvmOperationLocked(
-          recovery.deploymentId,
-          ['deployment'],
-          { skipGate: true }
-        );
-      } catch (error) {
-        if (!credentialChanged(error)) throw error;
-        // See fundLocked: the next step retires the refused copy and prepares again.
-        recovery.deployment = await this.refusedCopyLocked(recovery.deploymentId);
-        return;
-      }
+      if (!(await this.ownQuoteLocked(op))) return slot.renew();
+      recovery.deployment = op;
+      if (!(await this.send(record, slot, 'deployment'))) return;
+      op = recovery.deployment!;
     } else
       op = (await this.config.primitives.refreshEvmOperationLocked(recovery.deploymentId)) ?? op;
     recovery.deployment = op;
@@ -1498,8 +1523,7 @@ export class TrailsCoordinator {
       recovery.deployment.error === 'RECONCILIATION_REQUIRED'
     ) {
       recovery.error = 'RECONCILIATION_REQUIRED';
-      record.phase = 'attention';
-      record.error = 'RECONCILIATION_REQUIRED';
+      attention(record, 'RECONCILIATION_REQUIRED');
       return;
     }
     if (
@@ -1529,7 +1553,7 @@ export class TrailsCoordinator {
     const recovery = this.currentRecovery(record, true);
     await this.enabledLocked(true);
     await this.recoveryAllowedLocked(record);
-    await this.recheckRecovery(record, recovery);
+    const validated = await this.recheckRecovery(record, recovery);
     if (emptyCode(await this.config.chains.code(recovery.chainId, record.owner)))
       throw new WalletError(
         'INVALID_RECOVERY',
@@ -1538,18 +1562,18 @@ export class TrailsCoordinator {
       );
     recovery.status = 'signing';
     await this.saveLocked(record);
-    const validated = validateRecoveryPayload(
-      recovery.prepared,
-      record.quote.intent,
-      record.owner,
-      recovery.assets
-    );
     recovery.signed = await this.config.primitives.signEvmTypedDataLocked(
       recovery.signingId,
       recovery.chainId,
       validated.typedData,
       { allowSwapsPrefix: true }
     );
+    // As for funding: a refused signature ends this recovery with that reason.
+    if (recovery.signed.status === 'failed') {
+      record.error = recovery.signed.error;
+      endRecovery(record, recovery, 'failed', record.error);
+      return;
+    }
     if (
       !recovery.signed.verified ||
       !recovery.signed.signature ||
@@ -1572,14 +1596,13 @@ export class TrailsCoordinator {
       recovery.signed!.signature!,
       record.owner
     );
-    const permit = validateRecoveryTransaction(
+    validateRecoveryTransaction(
       recovery.built,
       recovery.prepared,
       record.quote.intent,
       record.owner,
       recovery.assets
     );
-    void permit;
     record.action = 'submit-recovery';
   }
 
@@ -1590,16 +1613,10 @@ export class TrailsCoordinator {
   private async submitRecoveryLocked(record: SwapRecord) {
     const recovery = this.currentRecovery(record, true);
     await this.enabledLocked(true);
-    let op =
-      (await this.config.primitives.readEvmOperationsLocked([recovery.transactionId])).find(
-        (candidate) => candidate.id === recovery.transactionId
-      ) ?? recovery.transaction;
-    if (op?.status === 'failed' && op.error === 'CREDENTIAL_CHANGED') {
-      this.retire(record, op);
-      recovery.transactionId = retryId(recovery.transactionId);
-      recovery.transaction = undefined;
-      op = undefined;
-    }
+    const [, slot] = this.recoverySlots(recovery);
+    await this.readCopiesLocked([slot]);
+    this.retireUnsent(record, slot);
+    let op = slot.get();
     if (op && op.status !== 'quoted' && op.status !== 'preparing') {
       recovery.transaction =
         (await this.config.primitives.refreshEvmOperationLocked(recovery.transactionId)) ?? op;
@@ -1626,29 +1643,32 @@ export class TrailsCoordinator {
       op = await this.config.primitives.prepareRecoveryLocked(recovery.transactionId, permit);
     }
     this.sponsored(op);
-    if (!(await this.ownQuoteLocked(op))) {
-      recovery.transactionId = retryId(recovery.transactionId);
-      recovery.transaction = undefined;
-      return;
-    }
-    // Journal the submission before Execute (see fundLocked).
-    recovery.transaction = { ...op, status: 'submitting', submitted: true };
+    if (!(await this.ownQuoteLocked(op))) return slot.renew();
+    recovery.transaction = op;
     recovery.status = 'submitting';
-    await this.saveLocked(record);
-    try {
-      recovery.transaction = await this.config.primitives.executeEvmOperationLocked(
-        recovery.transactionId,
-        ['recovery'],
-        { skipGate: true }
-      );
-    } catch (error) {
-      if (!credentialChanged(error)) throw error;
-      // See fundLocked: the next step retires the refused copy and prepares again.
-      recovery.transaction = await this.refusedCopyLocked(recovery.transactionId);
-      return;
-    }
+    if (!(await this.send(record, slot, 'recovery'))) return;
     recovery.status = 'pending';
     record.action = 'observe-recovery';
+  }
+
+  /**
+   * The intent address's balance around the recovery's block, so that what arrives afterwards is
+   * not taken for the recovery not happening. An RPC that no longer has that state gives the
+   * current balance against the amount re-checked just before submission.
+   */
+  private async intentBalances(recovery: RecoveryRecord, asset: RecoveryAsset, block: string) {
+    const read = async (at?: string) =>
+      BigInt(
+        await this.config.chains.balance(recovery.chainId, recovery.intentAddress, asset.asset, at)
+      );
+    const reviewed = BigInt(asset.amount);
+    try {
+      const before =
+        asset.asset === 'native' ? await read((BigInt(block) - 1n).toString()) : reviewed;
+      return { before, remaining: await read(block) };
+    } catch {
+      return { before: reviewed, remaining: await read() };
+    }
   }
 
   private async observeRecoveryLocked(record: SwapRecord) {
@@ -1661,12 +1681,9 @@ export class TrailsCoordinator {
       recovery.transaction?.status === 'failed' ||
       (recovery.transaction?.status === 'expired' && recovery.transaction.preSubmitExpired === true)
     ) {
-      recovery.status = recovery.transaction.status;
-      recovery.error =
-        recovery.transaction.status === 'expired' ? 'RECOVERY_EXPIRED' : 'RECOVERY_FAILED';
-      record.activeRecoveryId = undefined;
-      record.phase = 'attention';
-      record.action = 'observe';
+      const { status } = recovery.transaction;
+      const error = status === 'expired' ? 'RECOVERY_EXPIRED' : 'RECOVERY_FAILED';
+      endRecovery(record, recovery, status, error);
       return;
     }
     if (
@@ -1674,10 +1691,10 @@ export class TrailsCoordinator {
       recovery.transaction.error === 'RECONCILIATION_REQUIRED'
     ) {
       recovery.error = 'RECONCILIATION_REQUIRED';
-      record.phase = 'attention';
-      record.error = 'RECONCILIATION_REQUIRED';
+      attention(record, 'RECONCILIATION_REQUIRED');
       return;
     }
+    this.resumeLocked(record, recovery, recovery.transaction);
     if (recovery.transaction?.status !== 'executed' || !recovery.transaction.txnHash) return;
     const receipt = await this.config.chains.receipt(
       recovery.chainId,
@@ -1693,11 +1710,7 @@ export class TrailsCoordinator {
     const recovered: RecoveryRecord['assets'] = [];
     let partial = false;
     for (const asset of recovery.assets) {
-      const remaining = await this.config.chains.balance(
-        recovery.chainId,
-        recovery.intentAddress,
-        asset.asset
-      );
+      const { before, remaining } = await this.intentBalances(recovery, asset, receipt.blockNumber);
       const logged = receipt.transfers
         .filter(
           (t) =>
@@ -1706,10 +1719,9 @@ export class TrailsCoordinator {
             t.from === recovery.intentAddress
         )
         .reduce((sum, t) => sum + BigInt(t.amount), 0n);
-      // Native transfers emit no logs: the evidence is the intent address's balance going down
-      // from the amount re-checked just before submission. Debits of the owner wallet elsewhere
-      // cannot touch it.
-      const drained = BigInt(asset.amount) - BigInt(remaining);
+      // Native transfers emit no logs: the evidence is the intent address's balance going down in
+      // the recovery's block. Debits of the owner wallet elsewhere cannot touch it.
+      const drained = before - remaining;
       const actual = asset.asset === 'native' ? (drained > 0n ? drained : 0n) : logged;
       if (asset.asset === 'native' && actual === 0n && BigInt(asset.amount) > 0n)
         throw new WalletError(
@@ -1718,16 +1730,24 @@ export class TrailsCoordinator {
           409
         );
       if (actual > 0n) recovered.push({ ...asset, amount: actual.toString() });
-      if (actual < BigInt(asset.amount) || BigInt(remaining) > 0n) partial = true;
+      if (actual < BigInt(asset.amount) || remaining > 0n) partial = true;
     }
     recovery.received = recovered;
     recovery.status = partial ? 'partial' : 'recovered';
     record.activeRecoveryId = undefined;
-    record.phase = partial ? 'attention' : 'refunded';
     record.outcomeEvidence = partial ? undefined : 'chain-verified';
-    record.action = partial ? 'observe' : null;
+    if (partial) attention(record, record.error, 'observe');
+    else end(record, 'refunded');
   }
 }
+
+/** A configured asset, copied without any other property. */
+const assetSchema = z.object({
+  chainId: z.number().int(),
+  asset: z.string(),
+  decimals: z.number().int().min(0).max(255),
+  symbol: z.custom<string>().optional()
+});
 
 function validateTrailsOptions(options: TrailsOptions): {
   chainsCopy: Record<number, string>;
@@ -1750,8 +1770,7 @@ function validateTrailsOptions(options: TrailsOptions): {
       'trails storage.scope must be "wallet" or "service".',
       503
     );
-  // Fails with CONFIGURATION unless the key is 32 base64-encoded bytes.
-  new NamespaceCipher(encryptionKey, 'trails-swap', 'validate');
+  assertEncryptionKey(encryptionKey);
   if (
     !adapter ||
     typeof adapter !== 'object' ||
@@ -1781,22 +1800,10 @@ function validateTrailsOptions(options: TrailsOptions): {
       503
     );
   const assetsCopy: SwapAsset[] = options.assets.map((asset) => {
-    if (
-      !asset ||
-      typeof asset !== 'object' ||
-      !Number.isInteger(asset.chainId) ||
-      typeof asset.asset !== 'string' ||
-      !Number.isInteger(asset.decimals) ||
-      asset.decimals < 0 ||
-      asset.decimals > 255
-    )
+    const parsed = assetSchema.safeParse(asset);
+    if (!parsed.success)
       throw new WalletError('CONFIGURATION', 'Invalid swap asset entry in trails options.', 503);
-    return {
-      chainId: asset.chainId,
-      asset: asset.asset,
-      decimals: asset.decimals,
-      ...(asset.symbol !== undefined ? { symbol: asset.symbol } : {})
-    };
+    return parsed.data;
   });
   const environment = options.environment ?? 'default';
   if (typeof environment !== 'string' || !environment.trim())
@@ -1820,8 +1827,10 @@ export function trailsInternal<TStorage extends TrailsStorageOption>(
   } = {}
 ): SwapsConfig<TStorage['scope'], SwapsFacet> {
   const { chainsCopy, assetsCopy, environment, enabled } = validateTrailsOptions(options);
-  // Validate TrailsClient configuration eagerly when using the real gateway.
-  if (!overrides.gateway) {
+  // Both providers are stateless, so every bound wallet shares them. Built here, along with the
+  // copies below, so that mutating the caller's objects later cannot redirect a binding.
+  const gateway =
+    overrides.gateway ??
     new TrailsClient({
       apiKey: options.apiKey,
       baseUrl: options.baseUrl,
@@ -1829,16 +1838,8 @@ export function trailsInternal<TStorage extends TrailsStorageOption>(
       fetch: options.fetch,
       timeoutMs: options.timeoutMs
     });
-  }
-  // Snapshot ALL options eagerly so mutating caller objects later cannot redirect binding.
-  const apiKey = options.apiKey;
-  const baseUrl = options.baseUrl;
-  const configuredOrigin = options.origin;
-  const configuredFetch = options.fetch;
-  const timeoutMs = options.timeoutMs;
-  const storeScope = options.storage.scope;
-  const storeAdapter = options.storage.adapter;
-  const encryptionKey = options.storage.encryptionKey;
+  const chainReader = overrides.chains ?? new EvmChainReader(chainsCopy, options.fetch ?? fetch);
+  const { scope: storeScope, adapter: storeAdapter, encryptionKey } = options.storage;
   let boundWalletNamespace: string | undefined;
 
   return registerSwapsBinder<TStorage['scope'], SwapsFacet>({
@@ -1857,18 +1858,6 @@ export function trailsInternal<TStorage extends TrailsStorageOption>(
       } else {
         store = scopeSwapStore(storeAdapter as NamespacedSwapStore, primitives.namespace);
       }
-
-      const gateway =
-        overrides.gateway ??
-        new TrailsClient({
-          apiKey,
-          baseUrl,
-          origin: configuredOrigin,
-          fetch: configuredFetch,
-          timeoutMs
-        });
-      const chainReader =
-        overrides.chains ?? new EvmChainReader(chainsCopy, configuredFetch ?? fetch);
 
       const codec = new SwapRecordCodec(encryptionKey, primitives.namespace);
       overrides.onCodec?.(codec);

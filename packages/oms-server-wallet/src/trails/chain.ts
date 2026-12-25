@@ -19,7 +19,8 @@ export interface ChainReceipt {
   transfers: { asset: string; from: string; to: string; amount: string }[];
 }
 export interface ChainReader {
-  balance(chainId: number, owner: string, asset: string): Promise<string>;
+  /** The balance as of `block` (a decimal block number), or the latest one. */
+  balance(chainId: number, owner: string, asset: string, block?: string): Promise<string>;
   code(chainId: number, address: string): Promise<string>;
   receipt(chainId: number, hash: string): Promise<ChainReceipt | null>;
 }
@@ -107,12 +108,13 @@ export class EvmChainReader implements ChainReader {
       );
     }
   }
-  async balance(chainId: number, owner: string, asset: string): Promise<string> {
+  async balance(chainId: number, owner: string, asset: string, block?: string): Promise<string> {
     const address = addressSchema.parse(owner),
-      token = tokenAddress(asset);
+      token = tokenAddress(asset),
+      tag = block === undefined ? 'latest' : `0x${BigInt(block).toString(16)}`;
     const result =
       token === zeroAddress
-        ? await this.rpc(chainId, 'eth_getBalance', [address, 'latest'])
+        ? await this.rpc(chainId, 'eth_getBalance', [address, tag])
         : await this.rpc(chainId, 'eth_call', [
             {
               to: token,
@@ -122,7 +124,7 @@ export class EvmChainReader implements ChainReader {
                 args: [address]
               })
             },
-            'latest'
+            tag
           ]);
     try {
       return BigInt(quantity.parse(result)).toString();

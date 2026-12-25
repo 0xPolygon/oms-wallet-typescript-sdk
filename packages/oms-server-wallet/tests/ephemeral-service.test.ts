@@ -43,8 +43,7 @@ const service = (
     },
     { transport: remote, clock }
   );
-const signIns = (remote: FakeWaas) =>
-  remote.calls.filter((call) => call.method === 'CompleteAuth').length;
+const signIns = (remote: FakeWaas) => remote.callsTo('CompleteAuth').length;
 
 describe('createServerWalletService({ storage: "memory" })', () => {
   it('drops the least recently used handle past maxHandles, and idle handles, without revoking', async () => {

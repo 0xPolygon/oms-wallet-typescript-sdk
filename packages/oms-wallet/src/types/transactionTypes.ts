@@ -14,7 +14,9 @@ export type FeeOptionWithBalance = {
   feeOption: FeeOption;
   selection: FeeOptionSelection;
   balance?: TokenBalance;
+  /** The balance in the token's units; absent when its decimals are unknown. */
   available?: string;
+  /** The balance in base units. */
   availableRaw?: string;
   decimals?: number;
 };
@@ -30,7 +32,7 @@ export interface FeeOptionSelector {
 }
 
 // Intentional: merges a `firstAvailable` static onto the FeeOptionSelector function-type name
-// (public API). Kept until a non-breaking refactor; see the type+const alternative in review notes.
+// (public API). Kept until a non-breaking refactor.
 // eslint-disable-next-line @typescript-eslint/no-namespace
 export namespace FeeOptionSelector {
   export const firstAvailable: FeeOptionSelector = (feeOptions) =>
@@ -80,8 +82,9 @@ export type SendTransactionBase = {
   waitForStatus?: boolean;
   statusPolling?: TransactionStatusPollingOptions;
   /**
-   * Called with the transaction ID once WaaS has prepared it and before it is executed, so the ID
-   * can be stored before anything is submitted. Throwing or rejecting stops the transaction.
+   * Called with the transaction ID once the wallet service has prepared it and before it is
+   * executed, so the ID can be stored before anything is submitted. Throwing or rejecting stops
+   * the transaction.
    */
   onPrepared?: (txnId: string) => void | Promise<void>;
 };
@@ -117,6 +120,8 @@ export type SendSolanaTransferParams = {
   selectFeeOption?: FeeOptionSelector;
   waitForStatus?: boolean;
   statusPolling?: TransactionStatusPollingOptions;
+  /** As `SendTransactionBase.onPrepared`. */
+  onPrepared?: (txnId: string) => void | Promise<void>;
 };
 
 /**
@@ -132,9 +137,19 @@ export type SendTronTransactionParams = {
   /** Amount in sun (1 TRX = 1,000,000 sun). Defaults to `0n`. */
   value?: bigint;
   data?: Hex;
+  /**
+   * The most TRX, in sun, the transaction may burn: its bandwidth, any account activation and its
+   * whole `fee_limit`. The wallet service lowers a call's `fee_limit` to fit, refuses a cap that
+   * cannot fit, and
+   * refuses Execute if current prices no longer fit it. The SDK sends nothing unless the quote
+   * confirms a worst case within the cap.
+   */
+  maxBurn?: bigint;
   selectFeeOption?: FeeOptionSelector;
   waitForStatus?: boolean;
   statusPolling?: TransactionStatusPollingOptions;
+  /** As `SendTransactionBase.onPrepared`. */
+  onPrepared?: (txnId: string) => void | Promise<void>;
 };
 
 /**
@@ -151,7 +166,17 @@ export type CallTronContractParams = {
    */
   method: string;
   args?: Array<AbiArg>;
+  /**
+   * The most TRX, in sun, the transaction may burn: its bandwidth, any account activation and its
+   * whole `fee_limit`. The wallet service lowers a call's `fee_limit` to fit, refuses a cap that
+   * cannot fit, and
+   * refuses Execute if current prices no longer fit it. The SDK sends nothing unless the quote
+   * confirms a worst case within the cap.
+   */
+  maxBurn?: bigint;
   selectFeeOption?: FeeOptionSelector;
   waitForStatus?: boolean;
   statusPolling?: TransactionStatusPollingOptions;
+  /** As `SendTransactionBase.onPrepared`. */
+  onPrepared?: (txnId: string) => void | Promise<void>;
 };

@@ -14,7 +14,7 @@ labels: bug
 // Minimal code to reproduce
 ```
 
-**Affected package/example:** <!-- SDK, wagmi connector, React example, Wagmi example, Trails Actions example, Node example, etc. -->
+**Affected package/example:** <!-- SDK, React hooks, wagmi connector, React example, Wagmi example, Trails Actions example, Node example, etc. -->
 **Package/example version or commit:**
 **Node version:**
 **Package manager:**

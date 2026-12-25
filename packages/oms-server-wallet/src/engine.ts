@@ -1,13 +1,14 @@
+import type { RecoveryTransaction } from './authorization.js';
 import type { WalletEngineConfig } from './engine/core.js';
-import type { CoordinatorGate, LockedEnginePrimitives } from './internal/swapsBridge.js';
-import type { StoredEvmOperation } from './state.js';
+import type { CoordinatorGate } from './internal/swapsBridge.js';
+import type { StoredEvmOperation, StoredOperationRecord } from './state.js';
+import type { EvmTransfer } from './types.js';
 
 import { requireRecoveryPermit } from './authorization.js';
 import { ChainEngine } from './engine/chain.js';
 import { EngineCore } from './engine/core.js';
 import { EvmEngine } from './engine/evm.js';
 import { OPEN_STATUSES } from './engine/inputs.js';
-import { WalletError } from './errors.js';
 
 export { parseAmount } from './engine/inputs.js';
 
@@ -26,18 +27,19 @@ export class WalletEngine {
     this.chain = new ChainEngine(this.core);
   }
 
-  /** Attach the swaps debit gate once, before exposing any public wallet facade. */
+  /** Attach the swaps debit gate before exposing any public wallet facade. */
   attachGate(gate: CoordinatorGate): void {
-    if (this.core.gate)
-      throw new WalletError('CONFIGURATION', 'Swaps coordinator is already attached.', 503);
     this.core.gate = gate;
   }
 
-  /** Package-private locked primitives given solely to the bound swaps coordinator. */
-  lockedPrimitives(): LockedEnginePrimitives {
+  /**
+   * What the swaps coordinator may do with the wallet. Only `runLocked` takes the identity lock;
+   * every other method is for a caller already holding it.
+   */
+  lockedPrimitives() {
     return {
       namespace: this.core.config.namespace,
-      runLocked: (task) => this.core.config.executor.run(task),
+      runLocked: <T>(task: () => Promise<T>) => this.core.config.executor.run(task),
       inspectLocked: async () => {
         const state = await this.core.load();
         return {
@@ -57,7 +59,11 @@ export class WalletEngine {
           await this.core.save(state);
         }
       },
-      adoptEvmOperationsLocked: async (ops) => {
+      /**
+       * Store copies of a swap's internal operations that this wallet store lacks (an in-memory
+       * handle, or another worker's store), so they can be refreshed by `txnId`.
+       */
+      adoptEvmOperationsLocked: async (ops: readonly StoredEvmOperation[]) => {
         for (const op of ops) {
           const local = await this.core.readEvmOperation(op.id);
           // The swap record's copy wins only when it shows more progress, for example another
@@ -65,6 +71,7 @@ export class WalletEngine {
           if (
             !local ||
             operationProgress(op) > operationProgress(local) ||
+            supersedesUnsent(op, local) ||
             (op.status === 'executed' &&
               local.status === 'executed' &&
               !!op.txnHash &&
@@ -73,9 +80,9 @@ export class WalletEngine {
             await this.core.writeOperation(op);
         }
       },
-      resolveEvmReconciliationLocked: (id, txnId) =>
-        this.evm.resolveEvmReconciliationInternal(id, txnId, { allowInternal: true }),
-      readEvmOperationsLocked: async (ids) => {
+      resolveEvmReconciliationLocked: async (id: string, txnId: string) =>
+        this.evm.operations.resolveLocked(await this.evm.operations.read(id), txnId),
+      readEvmOperationsLocked: async (ids: readonly string[]) => {
         const out: StoredEvmOperation[] = [];
         for (const id of new Set(ids)) {
           const op = await this.core.readEvmOperation(id);
@@ -95,24 +102,54 @@ export class WalletEngine {
         await this.core.pruneOpenOperations(stale);
         return out;
       },
-      refreshEvmOperationLocked: async (id) => {
+      refreshEvmOperationLocked: async (id: string) => {
         const op = await this.core.readEvmOperation(id);
-        return op ? this.evm.refreshEvm(op) : null;
+        return op ? this.evm.operations.settle(op) : null;
       },
-      prepareEvmTransferLocked: (id, transfer, options) =>
-        this.evm.prepareEvmTransferInternal(id, transfer, 'immediate', options),
-      executeEvmOperationLocked: (id, kinds, options) =>
-        this.evm.executeEvmInternal(id, kinds, options),
-      prepareDeploymentLocked: (id, chainId) =>
+      prepareEvmTransferLocked: (
+        id: string,
+        transfer: EvmTransfer,
+        options: { allowSwapsPrefix: true; skipGate: true }
+      ) => this.evm.prepareEvmTransferInternal(id, transfer, 'immediate', options),
+      executeEvmOperationLocked: (
+        id: string,
+        kinds: readonly ('transfer' | 'call' | 'deployment' | 'recovery')[],
+        options: { skipGate: true }
+      ) => this.evm.operations.executeLocked(id, kinds, options),
+      /** Run `task` with `observe` told of every operation record before the store has it. */
+      mirroredLocked: <T>(
+        observe: (op: StoredOperationRecord) => Promise<void>,
+        task: () => Promise<T>
+      ) => this.core.mirrored(observe, task),
+      prepareDeploymentLocked: (id: string, chainId: number) =>
         this.evm.prepareInternalEvm(id, chainId, 'deployment'),
-      prepareRecoveryLocked: (id, transaction) => {
+      prepareRecoveryLocked: (id: string, transaction: RecoveryTransaction) => {
         requireRecoveryPermit(transaction);
         return this.evm.prepareInternalEvm(id, transaction.chainId, 'recovery', transaction);
       },
-      signEvmTypedDataLocked: (id, chainId, typedData, options) =>
-        this.evm.signEvmTypedDataInternal(id, chainId, typedData, options)
+      signEvmTypedDataLocked: (
+        id: string,
+        chainId: number,
+        typedData: unknown,
+        options: { allowSwapsPrefix: true }
+      ) => this.evm.signEvmTypedDataInternal(id, chainId, typedData, options)
     };
   }
+}
+
+export type LockedEnginePrimitives = ReturnType<WalletEngine['lockedPrimitives']>;
+
+/**
+ * Whether `op` holds another worker's quote under the ID of a local attempt that ended unsent, such
+ * as a slower prepare refused after that worker's succeeded.
+ */
+function supersedesUnsent(op: StoredEvmOperation, local: StoredEvmOperation): boolean {
+  return (
+    !local.submitted &&
+    (local.status === 'failed' || local.status === 'expired') &&
+    !!op.quote &&
+    op.quote.txnId !== local.quote?.txnId
+  );
 }
 
 /** How far an operation has got: preparing, quoted, submitting, unknown, pending, settled. */

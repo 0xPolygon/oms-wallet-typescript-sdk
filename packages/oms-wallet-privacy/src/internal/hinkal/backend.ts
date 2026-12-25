@@ -21,9 +21,30 @@ const POOL_CONTRACT = 0;
 const DEPOSIT_ACTION_CONTRACT = 3;
 const ERC20_CONTRACT = 4;
 const BASIS_POINTS = 10_000n;
-/** The variable-rate argument the provider's own app passes for private sends and withdrawals. */
+/** The variable-rate argument the provider's own app passes for private sends. */
 const PRIVATE_SEND_RATE = 25n;
-const WITHDRAW_RATE = 0n;
+
+/** A plain request to the provider by delivery ID: no keys, wallet or chain. */
+export async function providerDeliveryStatus(deliveryId: string): Promise<DeliveryStatus> {
+  const { Hinkal } = await loadProvider();
+  // A client keeps a timer and a balance subscription until it is destroyed.
+  const hinkal = new Hinkal({ disableCaching: true });
+  let transactions;
+  try {
+    ({ transactions } = await hinkal.checkSendTransactionStatus(deliveryId));
+  } finally {
+    // The status is what the caller asked for; a failed cleanup must not replace it.
+    await hinkal.destroy().catch(() => {});
+  }
+  if (transactions.some((tx) => tx.status === 'failed' || tx.status === 'deposit_failed')) {
+    return { status: 'failed' };
+  }
+  if (transactions.length > 0 && transactions.every((tx) => tx.status === 'completed')) {
+    const txnHash = [...transactions].reverse().find((tx) => tx.txHash)?.txHash;
+    return txnHash ? { status: 'delivered', txnHash: txnHash as Hex } : { status: 'delivered' };
+  }
+  return { status: 'pending' };
+}
 
 export const createProviderBackend: CreateBackend = async (params) => {
   const { ethers, prepareFromSignature } = await loadProvider();
@@ -42,7 +63,7 @@ export const createProviderBackend: CreateBackend = async (params) => {
     { generateProofRemotely: true, disableCaching: true }
   );
   try {
-    return new ProviderBackend(hinkal, state, params.address);
+    return new ProviderBackend(hinkal, state);
   } catch (error) {
     // Nothing else holds the instance yet, so release it here.
     try {
@@ -59,8 +80,7 @@ class ProviderBackend implements PrivacyBackend {
 
   constructor(
     private readonly hinkal: Hinkal<unknown>,
-    private readonly state: SignerState,
-    readonly address: Address
+    private readonly state: SignerState
   ) {
     this.keyFingerprint = sha256(stringToHex(hinkal.getShieldedPublicKey()));
   }
@@ -101,7 +121,6 @@ class ProviderBackend implements PrivacyBackend {
   }
 
   async quoteFee(params: {
-    kind: 'privateSend' | 'unshield';
     chainId: number;
     token: Address;
     amount: bigint;
@@ -112,41 +131,12 @@ class ProviderBackend implements PrivacyBackend {
       [params.token],
       'Transact' as ExternalActionId,
       [],
-      params.kind === 'privateSend' ? PRIVATE_SEND_RATE : WITHDRAW_RATE
+      PRIVATE_SEND_RATE
     );
     if (!isAddressEqual(structure.feeToken as Address, params.token)) {
       throw new Error('The fee is in another token.');
     }
     return { fee: privacyFee(params.amount, structure), data: structure };
-  }
-
-  async buildShieldDeposit(params: {
-    chainId: number;
-    token: Address;
-    amount: bigint;
-  }): Promise<BackendWalletCall> {
-    await this.useChain(params.chainId);
-    const tx = await this.hinkal.deposit(
-      params.chainId,
-      [params.token],
-      [params.amount],
-      false,
-      true
-    );
-    if (
-      typeof tx !== 'object' ||
-      tx === null ||
-      !('to' in tx) ||
-      typeof tx.to !== 'string' ||
-      typeof tx.data !== 'string'
-    ) {
-      throw new Error('The deposit call is malformed.');
-    }
-    return {
-      to: getAddress(tx.to),
-      data: tx.data as Hex,
-      value: 'value' in tx && tx.value != null ? BigInt(tx.value as bigint | string) : 0n
-    };
   }
 
   async privateSend(
@@ -172,29 +162,6 @@ class ProviderBackend implements PrivacyBackend {
     }
   }
 
-  async unshield(params: {
-    chainId: number;
-    token: Address;
-    amount: bigint;
-    to: Address;
-    feeData: unknown;
-    beforeSubmit: () => void;
-  }): Promise<{ txnHash: Hex }> {
-    await this.useChain(params.chainId);
-    params.beforeSubmit();
-    const result = await this.hinkal.withdraw(
-      params.chainId,
-      [params.token],
-      [-params.amount],
-      params.to,
-      false,
-      params.token,
-      params.feeData as FeeStructure
-    );
-    const hash = typeof result === 'string' ? result : result.hash;
-    return { txnHash: hash as Hex };
-  }
-
   async recover(params: {
     chainId: number;
     token: Address;
@@ -207,24 +174,8 @@ class ProviderBackend implements PrivacyBackend {
     return { txnHashes: hashes as Hex[] };
   }
 
-  async balances(chainIds: ReadonlyArray<number>): Promise<BackendBalance[]> {
-    return flatten(await this.hinkal.getTotalBalances([...chainIds], true));
-  }
-
   async recoverableBalances(chainIds: ReadonlyArray<number>): Promise<BackendBalance[]> {
     return flatten(await this.hinkal.getStuckShieldedBalances([...chainIds]));
-  }
-
-  async deliveryStatus(deliveryId: string): Promise<DeliveryStatus> {
-    const { transactions } = await this.hinkal.checkSendTransactionStatus(deliveryId);
-    if (transactions.some((tx) => tx.status === 'failed' || tx.status === 'deposit_failed')) {
-      return { status: 'failed' };
-    }
-    if (transactions.length > 0 && transactions.every((tx) => tx.status === 'completed')) {
-      const txnHash = [...transactions].reverse().find((tx) => tx.txHash)?.txHash;
-      return txnHash ? { status: 'delivered', txnHash: txnHash as Hex } : { status: 'delivered' };
-    }
-    return { status: 'pending' };
   }
 
   async destroy(): Promise<void> {

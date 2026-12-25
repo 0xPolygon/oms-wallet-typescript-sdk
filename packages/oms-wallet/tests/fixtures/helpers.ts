@@ -2,10 +2,11 @@ import { vi } from 'vitest';
 
 import { WalletClientImpl } from '../../src/clients/walletClient';
 import type { CredentialSigner } from '../../src/credentialSigner';
-import type { OMSWalletEnvironment } from '../../src/omsEnvironment';
-import { MemoryStorageManager } from '../../src/storageManager';
+import { type OMSWalletEnvironment, parsePublishableKey } from '../../src/environment';
+import { MemoryStorageManager, type StorageManager } from '../../src/storageManager';
 import { testWalletAccount } from './walletAccount.js';
-import { sessionStorageKeys } from '../../src/utils/constants';
+import { sessionStorageKeys } from '../../src/utils/storageKeys';
+import { base64UrlEncodeString } from '../../src/utils/oidcRedirect';
 import type { OMSWalletSessionChangeListener, WalletClient } from '../../src/wallet';
 
 /**
@@ -44,6 +45,40 @@ export class MockSigner implements CredentialSigner {
   }
 }
 
+/** A signer that signs with a new key after `clear`, as the default signer does. */
+export class RotatingSigner extends MockSigner {
+  private generation = 0;
+
+  async clear(): Promise<void> {
+    this.generation += 1;
+    this.setCredential('0x04' + String(this.generation).padStart(2, '0').repeat(64));
+  }
+}
+
+/**
+ * Holds the answer of the next request of `method` until `release`. Wraps the `fetch` stubbed when
+ * it is called, so call it after installing the fake.
+ */
+export function holdNext(method: string) {
+  const realFetch = fetch;
+  let held = false;
+  let release!: () => void;
+  let sent!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const requestSent = new Promise<void>((resolve) => (sent = resolve));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (held || !input.toString().endsWith(`/${method}`)) return realFetch(input, init);
+      held = true;
+      sent();
+      await gate;
+      return realFetch(input, init);
+    })
+  );
+  return { requestSent, release: () => release() };
+}
+
 export function testEnvironment(): OMSWalletEnvironment {
   return {
     walletApiUrl: 'https://wallet.example',
@@ -63,7 +98,7 @@ export function jsonResponse(body: unknown, status = 200): Response {
 /**
  * A WaaS error body: `KeyExpired` (7203) by default, or `InvalidSignature` (7201), `KeyNotFound`
  * (7202), `UsageLimitExceeded` (7205), `PreconditionFailed` (7206), `Unauthorized` (7207),
- * `WebrpcBadRoute` (-2).
+ * `WalletNotFound` (7300), `AccountNotFound` (7301), `WebrpcBadRoute` (-2).
  */
 export function waasErrorResponse(
   name:
@@ -77,6 +112,13 @@ export function waasErrorResponse(
     | 'TransactionNotFound'
     | 'InvalidFeeOption'
     | 'GuardRejected'
+    | 'GuardUnavailable'
+    | 'TransactionBroadcastFailed'
+    | 'StepUpRequired'
+    | 'CommitmentConsumed'
+    | 'AnswerIncorrect'
+    | 'WalletNotFound'
+    | 'AccountNotFound'
     | 'WebrpcBadRoute' = 'KeyExpired'
 ) {
   const { code, status } = {
@@ -90,6 +132,13 @@ export function waasErrorResponse(
     TransactionNotFound: { code: 7308, status: 404 },
     InvalidFeeOption: { code: 7310, status: 400 },
     GuardRejected: { code: 7315, status: 403 },
+    GuardUnavailable: { code: 7316, status: 503 },
+    TransactionBroadcastFailed: { code: 7311, status: 502 },
+    StepUpRequired: { code: 7209, status: 401 },
+    CommitmentConsumed: { code: 7008, status: 409 },
+    AnswerIncorrect: { code: 7003, status: 400 },
+    WalletNotFound: { code: 7300, status: 404 },
+    AccountNotFound: { code: 7301, status: 404 },
     WebrpcBadRoute: { code: -2, status: 404 }
   }[name];
   return jsonResponse({ code, name, message: name, status }, status);
@@ -109,30 +158,131 @@ export function testCredential() {
 }
 
 /**
- * A wallet client with an active email session seeded for `walletAddress` (default an Ethereum
- * address). The session is seeded through private state, as the established fixtures do.
+ * Stores a signed-in session as a sign-in would leave it, and returns its storage key. A client
+ * constructed with `storage` afterwards restores it. The session belongs to the test project, or to
+ * the project of `publishableKey` for `OMSWallet`.
  */
-export function createWalletWithSession(
+export function seedSession(
+  storage: StorageManager,
+  options: {
+    wallet?: ReturnType<typeof testWalletAccount>;
+    expiresAt?: string;
+    auth?: Record<string, unknown>;
+    signerCredentialId?: string;
+    signerSlot?: 'guest';
+    publishableKey?: string;
+  } = {}
+): string {
+  const expiresAt = options.expiresAt ?? '2099-01-01T00:00:00Z';
+  const { projectId, walletApiUrl, indexerGatewayUrl } =
+    options.publishableKey === undefined
+      ? { projectId: 'project-id', ...testEnvironment() }
+      : parsePublishableKey(options.publishableKey);
+  const sessionKey = sessionStorageKeys(projectId, walletApiUrl).session;
+  storage.set(
+    sessionKey,
+    JSON.stringify({
+      version: 2,
+      scope: { projectId, walletApiUrl, indexerGatewayUrl },
+      wallet:
+        options.wallet ??
+        testWalletAccount('wallet-id', '0x1111111111111111111111111111111111111111'),
+      expiresAt,
+      auth: options.auth ?? { type: 'email', email: 'user@example.com' },
+      signerCredentialId: options.signerCredentialId ?? '0x04' + '11'.repeat(64),
+      signerKeyType: 'ecdsa-p256-sha256',
+      ...testStoredExpiryBounds(expiresAt),
+      ...(options.signerSlot ? { signerSlot: options.signerSlot } : {})
+    })
+  );
+  return sessionKey;
+}
+
+/**
+ * Constructs a client over `storage`, which holds a seeded session, and answers the expiry read its
+ * restore sends, so that the client is signed in with no request outstanding. The seeded expiry must
+ * be in the future.
+ */
+export async function restoreClient<Client>(
+  storage: MemoryStorageManager,
+  construct: () => Client,
+  sessionKey = testStorageKeys.session
+): Promise<Client> {
+  const { expiresAt } = JSON.parse(storage.get(sessionKey) ?? 'null') as { expiresAt: string };
+  const testFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', async () =>
+    jsonResponse({ credential: { ...testCredential(), expiresAt } })
+  );
+  const set = storage.set;
+  // Applying the read writes the session back.
+  const applied = new Promise<void>((resolve) => {
+    storage.set = (key, value) => {
+      storage.set = set;
+      set.call(storage, key, value);
+      resolve();
+    };
+  });
+  const client = construct();
+  await applied;
+  vi.stubGlobal('fetch', testFetch);
+  return client;
+}
+
+/** A wallet client that restored an active email session for `walletAddress`. */
+export async function createWalletWithSession(
   walletAddress = '0x1111111111111111111111111111111111111111',
   walletType?: Parameters<typeof testWalletAccount>[2],
   options: { expiresAt?: string; storage?: MemoryStorageManager; signer?: MockSigner } = {}
-): WalletClientImpl {
-  const wallet = new WalletClientImpl({
-    publishableKey: 'publishable-key',
-    projectId: 'project-id',
-    environment: testEnvironment(),
-    storage: options.storage ?? new MemoryStorageManager(),
-    credentialSigner: options.signer ?? new MockSigner()
+): Promise<WalletClientImpl> {
+  const storage = options.storage ?? new MemoryStorageManager();
+  const signer = options.signer ?? new MockSigner();
+  seedSession(storage, {
+    wallet: testWalletAccount('wallet-id', walletAddress, walletType),
+    expiresAt: options.expiresAt
   });
-  const expiresAt = options.expiresAt ?? '2099-01-01T00:00:00Z';
-  (wallet as any).persistSession(testWalletAccount('wallet-id', walletAddress, walletType), {
-    expiresAt,
-    auth: { type: 'email', email: 'user@example.com' },
-    signerCredentialId: '0x04' + '11'.repeat(64),
-    signerKeyType: 'ecdsa-p256-sha256',
-    expiryBounds: testExpiryBounds(expiresAt)
-  });
+  const wallet = await restoreClient(
+    storage,
+    () =>
+      new WalletClientImpl({
+        publishableKey: 'publishable-key',
+        projectId: 'project-id',
+        environment: testEnvironment(),
+        storage,
+        redirectAuthStorage: new MemoryStorageManager(),
+        credentialSigner: signer,
+        trustedPcr0s: null
+      })
+  );
+  // Tests count what they sign, not the restore read.
+  signer.preimages.length = 0;
   return wallet;
+}
+
+/**
+ * A signed-in client whose saved expiry has passed since its restore. `Date.now` stays ahead of it
+ * until `vi.restoreAllMocks`.
+ */
+export async function createLocallyExpiredWallet(
+  ...[walletAddress, walletType, options = {}]: Parameters<typeof createWalletWithSession>
+): Promise<WalletClientImpl> {
+  const expiresAtMs = Date.now() + 60_000;
+  const wallet = await createWalletWithSession(walletAddress, walletType, {
+    ...options,
+    expiresAt: new Date(expiresAtMs).toISOString()
+  });
+  vi.spyOn(Date, 'now').mockReturnValue(expiresAtMs + 1);
+  return wallet;
+}
+
+/** Holds the check the SDK makes of `signer`'s key before the next call it signs. */
+export function holdSignerCheck(signer: MockSigner): () => void {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  vi.spyOn(signer, 'hasCredential').mockImplementationOnce(async () => {
+    await gate;
+    return true;
+  });
+  return () => release();
 }
 
 /**
@@ -154,19 +304,6 @@ export function testStoredExpiryBounds(expiresAt: string): { expiryCeiling: stri
   return { expiryCeiling: new Date(bounds.expiryCeilingMs).toISOString() };
 }
 
-/** Waits (macrotask ticks) until `fetchMock` has sent `count` requests to `endpoint`. */
-export async function waitForRequest(
-  fetchMock: ReturnType<typeof vi.fn>,
-  endpoint: string,
-  count = 1
-): Promise<void> {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (requestCount(fetchMock, endpoint) >= count) return;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  throw new Error(`Timed out waiting for ${endpoint}`);
-}
-
 /** The storage keys of the test project's session on the test wallet API. */
 export const testStorageKeys = sessionStorageKeys('project-id', testEnvironment().walletApiUrl);
 
@@ -182,4 +319,25 @@ export function sessionChangeReasons(
   listener: ReturnType<typeof listenToSessionChanges>
 ): string[] {
   return listener.mock.calls.map(([event]) => event.reason);
+}
+
+/** A sponsored Prepare answer for `txn-1`, with `overrides`. */
+export function quoteResponse(overrides: Record<string, unknown> = {}): Response {
+  return jsonResponse({
+    txnId: 'txn-1',
+    status: 'quoted',
+    feeOptions: [],
+    sponsored: true,
+    expiresAt: '2099-01-01T00:00:00Z',
+    ...overrides
+  });
+}
+
+/** An unsigned ID token with `payload`. */
+export function fakeJwt(payload: Record<string, unknown>): string {
+  return [
+    base64UrlEncodeString(JSON.stringify({ alg: 'none', typ: 'JWT' })),
+    base64UrlEncodeString(JSON.stringify(payload)),
+    'signature'
+  ].join('.');
 }

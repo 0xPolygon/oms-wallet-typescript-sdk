@@ -40,14 +40,6 @@ export function isSupportedEvmChainId(chainId: unknown): chainId is SupportedEvm
   return EVM_NETWORKS.some((network) => network.id === chainId);
 }
 
-/** Internal lookup shape used by the indexer and validation. */
-export const CHAINS = EVM_NETWORKS.map((network) => ({
-  id: network.id,
-  name: network.displayName,
-  symbol: network.nativeTokenSymbol,
-  explorer: network.explorerUrl
-}));
-
 export interface AttestationOptions {
   /**
    * Explicit enclave PCR0 allowlist (each 48 bytes / 96 hex chars). Replaces the SDK's
@@ -72,7 +64,7 @@ export interface ResolvedEnvironment {
 }
 
 export function requireChain(id: number) {
-  const chain = CHAINS.find((entry) => entry.id === id);
+  const chain = EVM_NETWORKS.find((entry) => entry.id === id);
   if (!chain)
     throw new WalletError('UNSUPPORTED_CHAIN', 'Select one of the configured EVM networks.');
   return chain;
@@ -113,39 +105,25 @@ export function resolveAttestationPolicy(
   const allowDebug = options.allowDebugEnclave === true;
   const isDebugEligibleStage = environment.stage === 'local' || environment.stage === 'dev';
 
-  if (explicit === undefined) {
-    const defaults = normalizeTrustedPcr0s(environment.trustedPcr0s);
-    if (trustsDebugEnclave(defaults)) {
-      if (!isDebugEligibleStage || !allowDebug)
-        throw new WalletError(
-          'CONFIGURATION',
-          'Debug enclaves require an explicit allowDebugEnclave: true opt-in on local/dev routes, or explicit non-debug trustedPcr0s.',
-          503
-        );
-    }
-    return defaults;
-  }
-
   let pcrs: ReadonlySet<string>;
-  try {
-    pcrs = normalizeTrustedPcr0s(explicit);
-  } catch {
-    throw new WalletError('CONFIGURATION', 'Configure approved enclave PCR0 measurements.', 503);
+  if (explicit === undefined) pcrs = normalizeTrustedPcr0s(environment.trustedPcr0s);
+  else {
+    try {
+      pcrs = normalizeTrustedPcr0s(explicit);
+    } catch {
+      throw new WalletError('CONFIGURATION', 'Configure approved enclave PCR0 measurements.', 503);
+    }
   }
 
-  if (trustsDebugEnclave(pcrs)) {
-    if (!isDebugEligibleStage)
-      throw new WalletError(
-        'CONFIGURATION',
-        'Debug enclaves are not permitted on staging or production routes.',
-        503
-      );
-    if (!allowDebug)
-      throw new WalletError(
-        'CONFIGURATION',
-        'An all-zero debug PCR0 requires explicit allowDebugEnclave: true on local/dev routes.',
-        503
-      );
-  }
+  if (trustsDebugEnclave(pcrs) && !(isDebugEligibleStage && allowDebug))
+    throw new WalletError(
+      'CONFIGURATION',
+      explicit === undefined
+        ? 'Debug enclaves require an explicit allowDebugEnclave: true opt-in on local/dev routes, or explicit non-debug trustedPcr0s.'
+        : isDebugEligibleStage
+          ? 'An all-zero debug PCR0 requires explicit allowDebugEnclave: true on local/dev routes.'
+          : 'Debug enclaves are not permitted on staging or production routes.',
+      503
+    );
   return pcrs;
 }

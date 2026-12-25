@@ -2,7 +2,7 @@
 
 `@polygonlabs/oms-server-wallet-sdk/trails` adds exact-input cross-chain swaps, durable sponsored funding, settlement verification, delayed-deposit repair, and separately reviewed recovery directly onto your server wallet via `swaps: trails(...)`.
 
-Ordinary EVM debits (`wallet.evm.prepareTransfer`, `wallet.evm.prepareCall`, `wallet.evm.execute`, and `send*` when enabled) and swaps (`wallet.swaps.*`) automatically share **one identity executor** and **one debit coordination gate** — there is no second executor to manage and no separate wrapper to remember.
+Ordinary EVM debits (`wallet.evm.prepareTransfer`, `wallet.evm.prepareCall`, `wallet.evm.execute`, and `send*` when enabled) and swaps (`wallet.swaps.*`) automatically share **one identity executor** and **one debit coordination gate**. There is no second executor to manage and no separate wrapper to remember.
 
 ## 1. Enable swaps on a wallet or service
 
@@ -111,7 +111,8 @@ it on chain before treating funds as delivered. For `succeeded`, the receipt's r
 match the quote and its amount is at least the quoted minimum. For `refunded`, the refund belongs to
 this intent, is non-zero, goes to the wallet and is on the origin or destination chain; its token
 and amount are not checked, since a refund can be fee-adjusted or paid on the destination side.
-`'chain-verified'` (a completed recovery) means the SDK read the received amounts on chain itself.
+`'chain-verified'` (a completed recovery) means the SDK read the received amounts on chain itself,
+from one successful receipt: it is not a finality check.
 
 ## 3. Persistence & alarm scheduling contract
 
@@ -180,7 +181,7 @@ await wallet.swaps.confirmRecovery({
 ```
 
 - Pre-submit local quote expiry on funding marks the swap `expired` (`QUOTE_EXPIRED`) and releases the origin-chain debit reservation.
-- Ambiguous funding or recovery submissions that remain unconfirmed past the post-expiry grace window escalate to `RECONCILIATION_REQUIRED` while staying open and **retaining** the debit reservation until reconciled. After out-of-band verification that nothing was broadcast, call `wallet.swaps.resolveReconciliation({ swapId, txnId, resolution: 'not-broadcast' })` to re-check WaaS under lock: if WaaS still shows no claim after the grace window, the swap expires and releases the reservation; otherwise it settles from WaaS's answer. Before the window ends it throws `RECONCILIATION_REQUIRED`. If the swap record already shows the transaction settled (another process's Execute was refused unsent), it returns the swap and replaces this wallet store's stale copy, which is how a process with its own store clears a copy left `submitting` after the swap ended.
+- Ambiguous funding or recovery submissions that remain unconfirmed past the post-expiry grace window escalate to `RECONCILIATION_REQUIRED` while staying open and **retaining** the debit reservation until reconciled. After out-of-band verification that nothing was broadcast, call `wallet.swaps.resolveReconciliation({ swapId, txnId, resolution: 'not-broadcast' })` to re-check the wallet service under lock: if it still shows no claim after the grace window, the swap expires and releases the reservation; otherwise it settles from the wallet service's answer. Before the window ends it throws `RECONCILIATION_REQUIRED`. If the swap record already shows the transaction settled (another process's Execute was refused unsent), it returns the swap and replaces this wallet store's stale copy, which is how a process with its own store clears a copy left `submitting` after the swap ended.
 - To pause new swaps on a wallet that already has `swapsCoordinated` active, keep passing `swaps: trails({ ..., enabled: false })` instead of omitting `swaps`.
 
 See [TRAILS-API.md](../TRAILS-API.md) for the complete Trails API reference.

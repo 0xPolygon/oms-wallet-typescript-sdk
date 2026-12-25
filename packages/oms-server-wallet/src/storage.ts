@@ -116,6 +116,11 @@ export class MemoryStateStore implements StateStore {
   }
 }
 
+/** Refuse a configured encryption key that is not 32 base64-encoded bytes. */
+export function assertEncryptionKey(secret: unknown): void {
+  encryptionKeyBytes(secret);
+}
+
 /** Decode and check a configured 32-byte base64 encryption key. */
 function encryptionKeyBytes(secret: unknown): Uint8Array<ArrayBuffer> {
   let bytes: Uint8Array<ArrayBuffer> | undefined;

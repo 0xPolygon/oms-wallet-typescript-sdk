@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { ApiAccessSource } from './apiAccess.js';
 import type { ResolvedEnvironment } from './environment.js';
 
-import { CHAINS, requireChain } from './environment.js';
+import { EVM_NETWORKS, requireChain } from './environment.js';
 import { WalletError } from './errors.js';
 import { boundedText } from './http.js';
 import { isSolanaAddress, isTronAddress } from './internal/protocol/addresses.js';
@@ -36,7 +36,7 @@ const rowSchema = z.object({
 const groupSchema = z.object({
   chainId: z.number().int(),
   errorReason: z.string().optional(),
-  results: z.array(rowSchema).optional()
+  results: z.array(rowSchema).nullish()
 });
 const responseSchema = z.object({
   nativeBalances: z.array(groupSchema),
@@ -86,7 +86,25 @@ export interface ChainBalances {
   readonly fetchedAt: string;
 }
 
-const nativeDecimals = { solana: 9, tron: 6 } as const;
+/** What differs between the Solana and Tron indexer gateways. */
+const CHAIN_INDEXERS = {
+  solana: {
+    isAddress: isSolanaAddress,
+    badAddress: 'Provide a base58 Solana wallet address.',
+    url: 'solanaIndexerUrl',
+    webrpc: 'webrpc@v0.31.2;gen-typescript@v0.23.1;solana-indexer-gateway@v1',
+    networks: SOLANA_NETWORKS,
+    nativeDecimals: 9
+  },
+  tron: {
+    isAddress: isTronAddress,
+    badAddress: 'Provide a Base58Check Tron wallet address (T…).',
+    url: 'tronIndexerUrl',
+    webrpc: 'webrpc@v0.31.2;gen-typescript@v0.23.1;tron-indexer-gateway@v1',
+    networks: TRON_NETWORKS,
+    nativeDecimals: 6
+  }
+} as const;
 const gatewayRowSchema = z.object({
   network: z.string(),
   accountAddress: z.string(),
@@ -110,6 +128,36 @@ const indexerUnavailable = (cause: unknown) =>
   new WalletError('INDEXER_UNAVAILABLE', 'Balance service request did not complete.', 502, {
     cause
   });
+
+async function readIndexerBody<T>(response: Response, schema: z.ZodType<T>): Promise<T> {
+  let body: string;
+  try {
+    body = await boundedText(response);
+  } catch (error) {
+    if (
+      error instanceof WalletError &&
+      (error.code === 'RESPONSE_TOO_LARGE' || error.code === 'INVALID_RESPONSE')
+    )
+      throw error;
+    throw indexerUnavailable(error);
+  }
+  if (!response.ok)
+    throw new WalletError(
+      'INDEXER_UNAVAILABLE',
+      `Balance service returned HTTP ${response.status}.`,
+      502
+    );
+  let json: unknown;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    throw new WalletError('INVALID_RESPONSE', 'Balance service returned invalid JSON.', 502);
+  }
+  const parsed = schema.safeParse(json);
+  if (!parsed.success)
+    throw new WalletError('INVALID_RESPONSE', 'Balance service returned an invalid response.', 502);
+  return parsed.data;
+}
 
 /**
  * Balances come from the indexer and are not attested by the wallet enclave: use them for display
@@ -149,41 +197,23 @@ export class IndexerClient {
     walletAddress: string,
     networks: readonly SolanaNetwork[] = SOLANA_NETWORKS
   ): Promise<ChainBalances> {
-    if (!isSolanaAddress(walletAddress))
-      throw new WalletError('INVALID_ADDRESS', 'Provide a base58 Solana wallet address.');
-    return this.chainBalances(
-      'solana',
-      this.environment.solanaIndexerUrl,
-      'webrpc@v0.31.2;gen-typescript@v0.23.1;solana-indexer-gateway@v1',
-      walletAddress,
-      networks,
-      SOLANA_NETWORKS
-    );
+    return this.chainBalances('solana', walletAddress, networks);
   }
   /** TRX (6 decimals) and TRC-20 balances on the requested networks (both by default). */
   async getTronBalances(
     walletAddress: string,
     networks: readonly TronNetwork[] = TRON_NETWORKS
   ): Promise<ChainBalances> {
-    if (!isTronAddress(walletAddress))
-      throw new WalletError('INVALID_ADDRESS', 'Provide a Base58Check Tron wallet address (T…).');
-    return this.chainBalances(
-      'tron',
-      this.environment.tronIndexerUrl,
-      'webrpc@v0.31.2;gen-typescript@v0.23.1;tron-indexer-gateway@v1',
-      walletAddress,
-      networks,
-      TRON_NETWORKS
-    );
+    return this.chainBalances('tron', walletAddress, networks);
   }
   private async chainBalances(
-    family: 'solana' | 'tron',
-    url: string,
-    webrpc: string,
+    family: keyof typeof CHAIN_INDEXERS,
     address: string,
-    networks: readonly string[],
-    supported: readonly string[]
+    networks: readonly string[]
   ): Promise<ChainBalances> {
+    const indexer = CHAIN_INDEXERS[family];
+    const supported: readonly string[] = indexer.networks;
+    if (!indexer.isAddress(address)) throw new WalletError('INVALID_ADDRESS', indexer.badAddress);
     if (
       !Array.isArray(networks) ||
       !networks.length ||
@@ -195,50 +225,22 @@ export class IndexerClient {
       );
     const requested = [...new Set(networks)];
     const response = await this.post(
-      url,
-      webrpc,
+      this.environment[indexer.url],
+      indexer.webrpc,
       JSON.stringify({
         networks: requested,
         filter: { accountAddresses: [address], omitNativeBalances: false },
         omitMetadata: false
       })
     );
-    let body: string;
-    try {
-      body = await boundedText(response);
-    } catch (error) {
-      if (
-        error instanceof WalletError &&
-        (error.code === 'RESPONSE_TOO_LARGE' || error.code === 'INVALID_RESPONSE')
-      )
-        throw error;
-      throw indexerUnavailable(error);
-    }
-    if (!response.ok)
-      throw new WalletError(
-        'INDEXER_UNAVAILABLE',
-        `Balance service returned HTTP ${response.status}.`,
-        502
-      );
-    let parsed;
-    try {
-      parsed = gatewaySchema.safeParse(JSON.parse(body));
-    } catch {
-      throw new WalletError('INVALID_RESPONSE', 'Balance service returned invalid JSON.', 502);
-    }
-    if (!parsed.success)
-      throw new WalletError(
-        'INVALID_RESPONSE',
-        'Balance service returned an invalid response.',
-        502
-      );
+    const data = await readIndexerBody(response, gatewaySchema);
     const invalid = (message: string) => new WalletError('INVALID_RESPONSE', message, 502);
     const items: ChainBalance[] = [];
-    for (const row of parsed.data.balances) {
+    for (const row of data.balances) {
       if (!requested.includes(row.network) || row.accountAddress !== address)
         throw invalid('Indexer returned balances for a different wallet or network.');
       if (row.assetType === 'native') {
-        if (row.mintAddress || row.contractAddress || row.decimals !== nativeDecimals[family])
+        if (row.mintAddress || row.contractAddress || row.decimals !== indexer.nativeDecimals)
           throw invalid('Incomplete native balance response.');
         items.push({
           network: row.network,
@@ -271,7 +273,7 @@ export class IndexerClient {
       });
     }
     // Only the gateway's own errors: a missing row is not evidence of a failure.
-    const errors = parsed.data.errors
+    const errors = data.errors
       .filter((error) => requested.includes(error.network))
       .map((error) => ({ network: error.network, message: error.reason }));
     return { items, errors, fetchedAt: new Date().toISOString() };
@@ -286,11 +288,10 @@ export class IndexerClient {
     const page = options.page ?? 0;
     if (!Number.isInteger(page) || page < 0 || page > 1000)
       throw new WalletError('INVALID_PAGE', 'Invalid balance page.');
-    const requestedChainIds = options.chainIds
-      ? [...new Set(options.chainIds)]
-      : CHAINS.map((c) => c.id);
-    if (!Array.isArray(requestedChainIds) || !requestedChainIds.length)
+    const chainIds = options.chainIds ?? EVM_NETWORKS.map((c) => c.id);
+    if (!Array.isArray(chainIds) || !chainIds.length)
       throw new WalletError('UNSUPPORTED_CHAIN', 'Select one or more configured EVM networks.');
+    const requestedChainIds: number[] = [...new Set<number>(chainIds)];
     for (const id of requestedChainIds) requireChain(id);
     const requestedSet = new Set<number>(requestedChainIds);
 
@@ -304,37 +305,7 @@ export class IndexerClient {
         page: { page, pageSize: 40 }
       })
     );
-    let body: string;
-    try {
-      body = await boundedText(response);
-    } catch (error) {
-      if (
-        error instanceof WalletError &&
-        (error.code === 'RESPONSE_TOO_LARGE' || error.code === 'INVALID_RESPONSE')
-      )
-        throw error;
-      throw indexerUnavailable(error);
-    }
-    if (!response.ok)
-      throw new WalletError(
-        'INDEXER_UNAVAILABLE',
-        `Balance service returned HTTP ${response.status}.`,
-        502
-      );
-    let json: unknown;
-    try {
-      json = JSON.parse(body);
-    } catch {
-      throw new WalletError('INVALID_RESPONSE', 'Balance service returned invalid JSON.', 502);
-    }
-    const parsed = responseSchema.safeParse(json);
-    if (!parsed.success)
-      throw new WalletError(
-        'INVALID_RESPONSE',
-        'Balance service returned an invalid response.',
-        502
-      );
-    const result = parsed.data;
+    const result = await readIndexerBody(response, responseSchema);
     const items: EvmBalance[] = [];
     const errors: { chainId: number; message: string }[] = [];
     for (const [native, groups] of [
@@ -343,15 +314,16 @@ export class IndexerClient {
     ] as const) {
       for (const group of groups) {
         if (!requestedSet.has(group.chainId)) continue;
-        if (group.errorReason) {
-          errors.push({ chainId: group.chainId, message: group.errorReason });
-          continue;
-        }
-        if (!group.results) {
+        // A failed network is reported, and any rows it still answered with are kept.
+        if (group.errorReason) errors.push({ chainId: group.chainId, message: group.errorReason });
+        else if (!group.results)
           errors.push({ chainId: group.chainId, message: 'No balance result returned.' });
-          continue;
-        }
-        for (const row of group.results) {
+        for (const row of group.results ?? []) {
+          // An error row need not name the wallet or chain.
+          if (row.errorReason) {
+            errors.push({ chainId: group.chainId, message: row.errorReason });
+            continue;
+          }
           if (
             row.chainId !== group.chainId ||
             row.accountAddress.toLowerCase() !== address.toLowerCase()
@@ -361,20 +333,23 @@ export class IndexerClient {
               'Indexer returned balances for a different wallet or network.',
               502
             );
-          if (row.errorReason) {
-            errors.push({ chainId: group.chainId, message: row.errorReason });
-            continue;
-          }
           if (!native && row.contractType !== 'ERC20') continue;
           const chain = requireChain(row.chainId);
           const amount = row.balance ?? row.balanceWei;
-          if (amount === undefined || (!native && !row.contractAddress))
+          if (
+            amount === undefined ||
+            (!native && !(row.contractAddress && isAddress(row.contractAddress, { strict: false })))
+          )
             throw new WalletError('INVALID_RESPONSE', 'Incomplete token balance response.', 502);
           items.push({
             chainId: row.chainId,
             asset: native ? 'native' : getAddress(row.contractAddress!),
-            name: native ? (row.name ?? chain.name) : (row.contractInfo?.name ?? 'Unknown token'),
-            symbol: native ? (row.symbol ?? chain.symbol) : (row.contractInfo?.symbol ?? 'TOKEN'),
+            name: native
+              ? (row.name ?? chain.displayName)
+              : (row.contractInfo?.name ?? 'Unknown token'),
+            symbol: native
+              ? (row.symbol ?? chain.nativeTokenSymbol)
+              : (row.contractInfo?.symbol ?? 'TOKEN'),
             balance: amount,
             decimals: native ? 18 : row.contractInfo?.decimals,
             balanceUSD: row.balanceUSD

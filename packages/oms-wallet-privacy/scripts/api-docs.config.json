@@ -5,26 +5,17 @@
       "symbols": ["privacy", "PrivacyOptions", "PrivacyActions.networks"]
     },
     {
-      "label": "Balances",
-      "symbols": ["PrivacyActions.getBalances", "GetPrivateBalancesParams", "PrivateBalance"]
-    },
-    {
       "label": "Quotes",
       "symbols": [
-        "PrivacyActions.quoteShield",
-        "PrivacyActions.quoteUnshield",
         "PrivacyActions.quotePrivateSend",
-        "QuoteShieldParams",
-        "QuoteUnshieldParams",
         "QuotePrivateSendParams",
         "PrivacyQuote",
         "PrivacyQuoteKind"
       ]
     },
     {
-      "label": "Shield and private send",
+      "label": "Private send",
       "symbols": [
-        "PrivacyActions.shield",
         "PrivacyActions.privateSend",
         "DepositOptions",
         "PrivateSendOptions",
@@ -33,18 +24,18 @@
         "PrivacyTransactionStep",
         "PrivacyTransaction",
         "NetworkFee",
-        "ShieldResult",
         "PrivateSendResult"
       ]
     },
     {
-      "label": "Unshield, delivery and recovery",
+      "label": "Delivery and recovery",
       "symbols": [
-        "PrivacyActions.unshield",
-        "UnshieldResult",
         "PrivacyActions.getDeliveryStatus",
         "GetDeliveryStatusParams",
         "DeliveryStatus",
+        "PrivacyActions.getRecoverableBalances",
+        "GetRecoverableBalancesParams",
+        "RecoverableBalance",
         "PrivacyActions.recover",
         "RecoverParams",
         "RecoverResult"

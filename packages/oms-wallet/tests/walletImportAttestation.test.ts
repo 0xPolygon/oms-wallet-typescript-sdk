@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WalletClientImpl } from '../src/clients/walletClient';
+import { OMSWallet } from '../src/omsWallet';
 import { verifyAttestationDocument } from '../src/internal/protocol/attestation';
 import { MemoryStorageManager } from '../src/storageManager';
 import { WalletImportCipherSuite } from '../src/types/waas';
-import { MockSigner, testEnvironment, testExpiryBounds } from './fixtures/helpers';
+import { FakeWaas } from './fixtures/fakeWaas';
+import { MockSigner, restoreClient, seedSession, testEnvironment } from './fixtures/helpers';
 import { testWalletAccount } from './fixtures/walletAccount';
 
 vi.mock('../src/internal/protocol/attestation', async (importOriginal) => ({
@@ -20,37 +22,54 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function attestedResponse(body: unknown, status = 200): Response {
+function attestedResponse(body: unknown, status = 200, endorsement?: string): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json', 'X-Attestation-Document': 'document' }
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Attestation-Document': 'document',
+      ...(endorsement === undefined ? {} : { 'X-Attestation-Endorsement': endorsement })
+    }
   });
 }
 
-function walletWithSession(credentialSigner = new MockSigner()): WalletClientImpl {
-  const wallet = new WalletClientImpl({
-    publishableKey: 'publishable-key',
-    projectId: 'project-id',
-    environment: testEnvironment(),
-    storage: new MemoryStorageManager(),
-    credentialSigner,
-    walletImportTrustedPcr0s: ['1'.repeat(96)]
-  });
-  const expiresAt = '2099-01-01T00:00:00Z';
-  (wallet as any).persistSession(testWalletAccount('wallet-id', '0x' + '11'.repeat(20)), {
-    expiresAt,
-    auth: { type: 'email', email: 'user@example.com' },
-    signerCredentialId: '0x04' + '11'.repeat(64),
-    signerKeyType: 'ecdsa-p256-sha256',
-    expiryBounds: testExpiryBounds(expiresAt)
-  });
-  return wallet;
+function walletWithSession(
+  credentialSigner = new MockSigner(),
+  endorsement?: {
+    policy: 'council';
+    config: { ttps: string[][]; threshold: number; releaseSuffix: string };
+  }
+): Promise<WalletClientImpl> {
+  const storage = new MemoryStorageManager();
+  seedSession(storage, { wallet: testWalletAccount('wallet-id', '0x' + '11'.repeat(20)) });
+  return restoreClient(
+    storage,
+    () =>
+      new WalletClientImpl({
+        publishableKey: 'publishable-key',
+        projectId: 'project-id',
+        environment: testEnvironment(),
+        storage,
+        credentialSigner,
+        trustedPcr0s: ['1'.repeat(96)],
+        endorsement
+      })
+  );
 }
 
-function recipientKey(wallet: WalletClientImpl) {
+function recipientKey(wallet: Pick<WalletClientImpl, 'getWalletImportRecipientKey'>) {
   return wallet.getWalletImportRecipientKey({
     cipherSuite: WalletImportCipherSuite.P256Sha256Aes256Gcm
   });
+}
+
+const recipientKeyBody = { keyId: 'key-1', publicKey: 'AQID' };
+
+function installWaas(respond: () => Response = () => attestedResponse(recipientKeyBody)) {
+  const waas = new FakeWaas();
+  const fetchMock = waas.install();
+  waas.on('GetRecipientKey', respond);
+  return { waas, fetchMock };
 }
 
 function sentHeaders(fetchMock: ReturnType<typeof vi.fn>, call: number): Headers {
@@ -59,10 +78,9 @@ function sentHeaders(fetchMock: ReturnType<typeof vi.fn>, call: number): Headers
 
 describe('wallet import attestation', () => {
   it('verifies each response against the signature header and nonce that were sent', async () => {
-    const fetchMock = vi.fn(async () => attestedResponse({ keyId: 'key-1', publicKey: 'AQID' }));
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = installWaas();
 
-    await recipientKey(walletWithSession());
+    await recipientKey(await walletWithSession());
 
     expect(fetchMock).toHaveBeenCalledOnce();
     const sent = sentHeaders(fetchMock, 0);
@@ -78,18 +96,86 @@ describe('wallet import attestation', () => {
     );
   });
 
+  it('verifies under the pinned policy unless another is configured', async () => {
+    const endorsement = 'release="v1.4.0", signatures=()';
+    installWaas(() => attestedResponse(recipientKeyBody, 200, endorsement));
+    const config = {
+      ttps: [['04' + '11'.repeat(96)], ['04' + '22'.repeat(96)]],
+      threshold: 2,
+      releaseSuffix: ''
+    };
+
+    await recipientKey(await walletWithSession());
+    // `pinned` when left out: the verifier then reads no endorsement.
+    expect(verify.mock.calls[0][0].policy).toBeUndefined();
+
+    await recipientKey(await walletWithSession(new MockSigner(), { policy: 'council', config }));
+    expect(verify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        policy: 'council',
+        endorsementHeader: endorsement,
+        endorsement: config
+      })
+    );
+  });
+
+  it('OMSWallet verifies under pinned by default', async () => {
+    installWaas();
+    const storage = new MemoryStorageManager();
+    const publishableKey = 'pk_live_project_key';
+    const sessionKey = seedSession(storage, { publishableKey });
+    const oms = await restoreClient(
+      storage,
+      () => new OMSWallet({ publishableKey, storage, credentialSigner: new MockSigner() }),
+      sessionKey
+    );
+
+    await recipientKey(oms.wallet);
+
+    expect(verify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        policy: 'pinned',
+        minimumVersion: 2,
+        endorsementHeader: null,
+        endorsement: { ttps: [], threshold: 2, releaseSuffix: '' }
+      })
+    );
+  });
+
+  it.each(['council', 'both'] as const)(
+    'OMSWallet rejects attestationPolicy %s while no trusted third parties ship',
+    (attestationPolicy) => {
+      for (const publishableKey of [
+        'pk_live_project_key',
+        'pk_stg_live_project_key',
+        'pk_dev_live_project_key'
+      ]) {
+        expect(
+          () =>
+            new OMSWallet({
+              publishableKey,
+              storage: new MemoryStorageManager(),
+              credentialSigner: new MockSigner(),
+              attestationPolicy
+            })
+        ).toThrow(`attestationPolicy "${attestationPolicy}" needs trusted third parties`);
+      }
+    }
+  );
+
   it('resends an attested nonce rejection with a fresh signature and attestation nonce', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(attestedResponse({ code: 7206, error: 'PreconditionFailed' }, 412))
-      .mockResolvedValueOnce(attestedResponse({ keyId: 'key-1', publicKey: 'AQID' }));
-    vi.stubGlobal('fetch', fetchMock);
+    let calls = 0;
+    const { fetchMock } = installWaas(() =>
+      (calls += 1) === 1
+        ? attestedResponse({ code: 7206, error: 'PreconditionFailed' }, 412)
+        : attestedResponse(recipientKeyBody)
+    );
 
     const signer = new MockSigner();
     let nonce = 0;
     vi.spyOn(signer, 'nextNonce').mockImplementation(async () => String((nonce += 1)));
 
-    await expect(recipientKey(walletWithSession(signer))).resolves.toBeDefined();
+    await expect(recipientKey(await walletWithSession(signer))).resolves.toBeDefined();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(verify).toHaveBeenCalledTimes(2);
@@ -100,13 +186,12 @@ describe('wallet import attestation', () => {
   });
 
   it('fails closed on a nonce rejection that is not attested', async () => {
-    const fetchMock = vi.fn(async () =>
+    const { fetchMock } = installWaas(() =>
       attestedResponse({ code: 7206, error: 'PreconditionFailed' }, 412)
     );
-    vi.stubGlobal('fetch', fetchMock);
     verify.mockRejectedValueOnce(new Error('WaaS attestation signature is invalid'));
 
-    await expect(recipientKey(walletWithSession())).rejects.toMatchObject({
+    await expect(recipientKey(await walletWithSession())).rejects.toMatchObject({
       code: 'OMS_ATTESTATION_VERIFICATION_FAILED'
     });
     expect(fetchMock).toHaveBeenCalledOnce();
@@ -114,10 +199,9 @@ describe('wallet import attestation', () => {
 
   it('releases the signed-request queue when verification stalls past the deadline', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const fetchMock = vi.fn(async () => attestedResponse({ keyId: 'key-1', publicKey: 'AQID' }));
-    vi.stubGlobal('fetch', fetchMock);
+    const { fetchMock } = installWaas();
     verify.mockImplementationOnce(() => new Promise<void>(() => {}));
-    const wallet = walletWithSession();
+    const wallet = await walletWithSession();
 
     const stalled = recipientKey(wallet);
     stalled.catch(() => {});

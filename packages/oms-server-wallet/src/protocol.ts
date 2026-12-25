@@ -7,7 +7,7 @@ import {
   walletSignatureHeader
 } from './internal/protocol/requestSigning.js';
 
-/** Request and response shapes follow WaaS v1.2.0 (`waas.ridl`), checked here with zod. */
+/** Request and response shapes follow WaaS v1.3.0 (`waas.ridl`), checked here with zod. */
 export const NETWORK_FAMILIES = ['evm', 'solana', 'tron'] as const;
 export type NetworkFamily = (typeof NETWORK_FAMILIES)[number];
 const familyByType: Record<string, NetworkFamily> = {
@@ -131,15 +131,24 @@ export const feeOptionSchema = z.object({
 /** Solana or Tron transaction quote returned by WaaS. */
 export interface ChainQuote extends Quote {
   readonly feeOptions: readonly FeeOption[];
+  /** Tron: the most TRX, in sun, the sealed transaction can burn. Present when a cap was applied. */
+  readonly maxBurn?: string;
 }
 
-/** v1.2.0 adds fee options to every quote. Older servers send `null`, read as none. */
+/** WaaS sends `null` fee options when it has none, read as an empty list. */
 export const chainQuoteSchema = quoteSchema.extend({
   feeOptions: z
     .array(feeOptionSchema)
     .max(16)
     .nullish()
-    .transform((options) => options ?? [])
+    .transform((options) => options ?? []),
+  maxBurn: z.preprocess(
+    nullAsMissing,
+    z
+      .string()
+      .regex(/^(0|[1-9][0-9]{0,77})$/)
+      .optional()
+  )
 });
 export interface Credential {
   privateJwk: JsonWebKey;

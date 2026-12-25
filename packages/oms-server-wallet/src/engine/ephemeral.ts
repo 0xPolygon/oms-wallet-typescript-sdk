@@ -5,18 +5,17 @@ import type { EngineCore } from './core.js';
 
 import { WalletError } from '../errors.js';
 import { NETWORK_FAMILIES } from '../protocol.js';
-import { createSingleProcessExecutor } from '../storage.js';
+import { createSingleProcessExecutor, createSingleProcessExecutorPool } from '../storage.js';
 import { validateFamilies, validateSelection } from './core.js';
 
 const closedError = () =>
   new WalletError('WALLET_CLOSED', 'This in-memory wallet handle has been closed.', 409);
 
 /**
- * Wallet creations in flight in this process, by identity namespace. A handle creating wallets for
- * an identity waits for any other handle in the process that is already doing so, then discovers
- * what that one created instead of creating a second wallet.
+ * Queues wallet creation by identity across the handles of this process: WaaS does not
+ * deduplicate, so a later handle must discover what an earlier one created.
  */
-const creating = new Map<string, Promise<unknown>>();
+const creating = createSingleProcessExecutorPool();
 
 /**
  * The in-process queue of one in-memory handle. Every call of the handle runs through it, so once
@@ -90,25 +89,19 @@ export class EphemeralLifecycle {
     if (this.executor.closed) throw closedError();
     const requested = validateFamilies(families);
     const pins = validateSelection(selection);
-    const key = this.core.config.namespace;
-    for (let pending = creating.get(key); pending; pending = creating.get(key))
-      await pending.catch(() => undefined);
-    const task = this.executor.run(async () => {
-      const state = await this.core.load();
-      await this.core.ensure(state, requested, { create: true, pins });
-      return this.core.snapshot(state);
-    });
-    creating.set(key, task);
-    try {
-      return await task;
-    } finally {
-      if (creating.get(key) === task) creating.delete(key);
-    }
+    return this.executor.run(() =>
+      creating(this.core.config.namespace).run(async () => {
+        // The handle may have been closed while another one was creating.
+        if (this.executor.closed) throw closedError();
+        const state = await this.core.load();
+        await this.core.ensure(state, requested, { create: true, pins });
+        return this.core.snapshot(state);
+      })
+    );
   }
 
   /** Every wallet WaaS holds for this identity, including duplicates. */
   listWallets(): Promise<readonly IdentityWallet[]> {
-    if (this.executor.closed) return Promise.reject(closedError());
     return this.core.listWallets();
   }
 

@@ -34,18 +34,16 @@ function parseOidcIdTokenPayload(idToken: string): OidcIdTokenPayload {
   if (parts.length < 2) {
     throw new Error('OIDC ID token must contain header and payload sections');
   }
+  let payload: unknown;
   try {
-    const payload = JSON.parse(base64UrlDecodeString(parts[1]));
-    if (!payload || typeof payload !== 'object') {
-      throw new Error('OIDC ID token payload is invalid');
-    }
-    return payload as OidcIdTokenPayload;
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith('OIDC ID token')) {
-      throw error;
-    }
+    payload = JSON.parse(base64UrlDecodeString(parts[1]));
+  } catch {
+    // Reported below, like a payload that is not an object.
+  }
+  if (!payload || typeof payload !== 'object') {
     throw new Error('OIDC ID token payload is invalid');
   }
+  return payload as OidcIdTokenPayload;
 }
 
 function epochSecondsFromClaim(value: unknown): number | undefined {

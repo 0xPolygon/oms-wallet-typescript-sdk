@@ -106,6 +106,9 @@ describe('WaaS typed-data signing', () => {
     expect(calls[0].body).toMatchObject({ network: '137', walletId: 'wallet-1' });
     expect(calls[1].body).not.toHaveProperty('networkFamily');
     expect(calls[1].credential).toBeUndefined();
+    // WaaS reads the string form with exact integers; both requests carry the same one.
+    expect(typeof calls[0].body.typedData).toBe('string');
+    expect(calls[1].body.typedData).toBe(calls[0].body.typedData);
     const changed = structuredClone(typedData);
     changed.message.nonce = '123456790';
     await expect(
@@ -146,9 +149,8 @@ describe('WaaS typed-data signing', () => {
         .evm.signTypedData({ idempotencyKey: 'typed-concurrent', chainId: 137 as const, typedData })
     ]);
     expect(h.remote.maxInFlight).toBe(1);
-    expect(h.remote.calls.filter((c) => c.method === 'CompleteAuth')).toHaveLength(2);
-    expect(h.remote.calls.find((c) => c.method === 'SignTypedData')!.body.typedData).toMatchObject({
-      message: { nonce: expectedNonce }
-    });
+    expect(h.remote.callsTo('CompleteAuth')).toHaveLength(2);
+    const sent = h.remote.calls.find((c) => c.method === 'SignTypedData')!.body.typedData;
+    expect(JSON.parse(sent as string)).toMatchObject({ message: { nonce: expectedNonce } });
   });
 });

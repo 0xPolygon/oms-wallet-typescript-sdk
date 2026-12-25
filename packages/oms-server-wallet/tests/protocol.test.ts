@@ -6,10 +6,10 @@ import {
   generateCredential,
   signatureHeader
 } from '../src/protocol.js';
-import { UpstreamError } from '../src/errors.js';
+import { UpstreamError, WalletError } from '../src/errors.js';
 import { environmentFromSecretKey } from '../src/environment.js';
-import { WaasTransport, boundedText } from '../src/transport.js';
-import { StaticAccess, testIndexer } from './helpers.js';
+import { WaasTransport } from '../src/transport.js';
+import { StaticAccess } from './helpers.js';
 
 /** A WaaS transport over `fetcher` with a fixed token, trusting the dev debug enclave. */
 function testTransport(
@@ -24,7 +24,6 @@ function testTransport(
     fetcher
   );
 }
-import { EVM_NETWORKS } from '../src/internal/protocol/networks.js';
 
 describe('WaaS request protocol', () => {
   it('accepts null token fields in fee options, as live WaaS sends them for TRX', () => {
@@ -119,6 +118,43 @@ describe('WaaS request protocol', () => {
     expect(requestHeaders?.get('X-Attestation-Nonce')).toHaveLength(24);
     expect(() => testTransport(fetcher, 'sk_live_testkey')).toThrow('Debug enclaves');
   });
+  it.each([
+    [200, 'trust policy.'],
+    [401, 'trust policy (HTTP 401). Check apiKey and apiSecret, and that the key is active.'],
+    [503, 'trust policy (HTTP 503). The request failed before it reached the wallet service.']
+  ])('reports the status of an unattested HTTP %i, never its body', async (status, ending) => {
+    const client = testTransport(async () => new Response('{"cause":"not proven"}', { status }));
+
+    await expect(client.request('IsValidMessageSignature', {})).rejects.toMatchObject({
+      code: 'ATTESTATION_FAILED',
+      retryable: false,
+      message: `WaaS response could not be verified against the configured enclave ${ending}`
+    });
+  });
+
+  it.each([
+    [
+      new UpstreamError(7200, 'Execute', { reason: 'invalid to address', httpStatus: 400 }),
+      'WaaS Execute failed (code 7200): invalid to address',
+      false
+    ],
+    [
+      new UpstreamError(1003, 'UseWallet', { httpStatus: 401 }),
+      'WaaS UseWallet failed (code 1003). Check apiKey and apiSecret, and that the key is active.',
+      false
+    ],
+    [
+      new UpstreamError(7207, 'UseWallet', { httpStatus: 401 }),
+      'WaaS UseWallet failed (code 7207).',
+      false
+    ],
+    [new UpstreamError(7316, 'SignMessage'), 'WaaS SignMessage failed (code 7316).', true],
+    [new WalletError('UPSTREAM_UNAVAILABLE', 'No answer.', 502), 'No answer.', true],
+    [new WalletError('WALLET_BUSY', 'Busy.', 409), 'Busy.', false]
+  ])('says why and whether to retry: %s', (error, message, retryable) => {
+    expect(error).toMatchObject({ message, retryable });
+  });
+
   it('wraps any fetch failure as UPSTREAM_UNAVAILABLE, so a custom fetch cannot forge a WaaS refusal', async () => {
     const netClient = testTransport(async () => {
       throw new TypeError('fetch failed');

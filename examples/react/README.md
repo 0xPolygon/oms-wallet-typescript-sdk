@@ -4,7 +4,11 @@ This example consumes the SDK as a workspace package:
 
 ```ts
 import { OMSWallet } from '@polygonlabs/oms-wallet'
+import { OMSWalletProvider, useOMSWallet } from '@polygonlabs/oms-wallet-react'
 ```
+
+Sign-in state, email sign-in, redirect completion and EVM transaction state come from
+`@polygonlabs/oms-wallet-react`; everything else calls the SDK client directly.
 
 Run it from the repository root:
 
@@ -38,6 +42,22 @@ Its source and deployment instructions are in `examples/helpers/privy-import-wor
 
 The deployed example is available at `https://0xpolygon.github.io/oms-wallet-typescript-sdk/react-example/`.
 
+## Linked accounts
+
+The **Linked accounts** panel lists the identities that can sign in to the active wallet and marks
+the signed-in one. It links another email (a one-time code) or a Google account (a redirect back to
+this page), and unlinks any identity other than the signed-in one. A guest that links an email or
+Google account keeps its wallet and is then signed in as that account. Linking needs a sign-in less
+than 10 minutes old; the panel says so when WaaS asks for a fresh one.
+
+## Guest sign-in
+
+**Continue as guest** signs in with a key kept on this device, with no email or provider account.
+The session header shows the account as "Guest (this device)". **Delete guest account** in
+**Other operations** deletes the guest's identity, so the next guest sign-in gets a new wallet.
+
+## Wallet panels
+
 When the active wallet is a Solana wallet, the example shows a Solana operations panel
 (`src/SolanaExample.tsx`) that signs and verifies a message, reads the SOL and USDC balances, and
 sends SOL or SPL transfers with fee-option selection. The panel defaults to Solana Devnet and can
@@ -52,6 +72,23 @@ is native-mode only, and transactions are often sponsored by the account's daily
 
 The Amoy-only "ERC20 example" panel includes a WalletKit Dollar example using
 the demo WKUSD contract deployed on Polygon Amoy.
+
+## Sign-in providers
+
+Sign in with X is offered only on a local dev server, because X bills per active user. Put the
+X-enabled project's publishable key and the X app's client ID in `examples/react/.env.local`, which
+git ignores:
+
+```bash
+VITE_X_PUBLISHABLE_KEY=pk_dev_sdbx_...
+VITE_X_CLIENT_ID=...
+```
+
+The **Development sandbox with X** environment then adds X to the sign-in and link buttons. X
+returns to `<origin>/callback`, which must be one of the X app's callback URLs. The X app registers
+`http://127.0.0.1:8085/callback`, so serve the example there with
+`pnpm --filter react-example exec vite --host 127.0.0.1 --port 8085` and open
+`http://127.0.0.1:8085/`.
 
 Google redirect sign-in uses the SDK default Google client id. Apple redirect sign-in uses the SDK default Apple Services ID.
 

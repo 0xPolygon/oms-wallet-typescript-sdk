@@ -1,158 +1,106 @@
 # @polygonlabs/oms-wallet-wagmi-connector
 
-Wagmi connector for an active `@polygonlabs/oms-wallet` SDK instance.
+A [wagmi](https://wagmi.sh) connector for an Ethereum wallet signed in with
+[`@polygonlabs/oms-wallet`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/packages/oms-wallet#readme).
 
-## Installation
+## Install
 
 ```bash
 pnpm add @polygonlabs/oms-wallet-wagmi-connector @polygonlabs/oms-wallet @wagmi/core viem
+# or: npm install ...
+# or: yarn add ...
 ```
 
-For npm or yarn projects:
-
-```bash
-npm install @polygonlabs/oms-wallet-wagmi-connector @polygonlabs/oms-wallet @wagmi/core viem
-yarn add @polygonlabs/oms-wallet-wagmi-connector @polygonlabs/oms-wallet @wagmi/core viem
-```
-
-Peer dependencies:
-
-| Package | Range |
+| Peer dependency | Range |
 |---|---|
 | `@polygonlabs/oms-wallet` | A matching release (the two are released together) |
 | `@wagmi/core` | `>=3.6.5 <4` |
 | `viem` | `>=2.55.0 <3` |
 
-This package is published as ES modules only. Browser apps need a modern browser; Node.js 22 or later
-applies only where it runs under Node, such as server-side rendering, tests, or your build tools.
+ES modules only. Browser apps need a modern browser; Node.js 22 or later applies only where it runs
+under Node, such as server-side rendering, tests or build tools. 0.x releases: a minor version may
+break. Web apps must add their origin to the publishable key's **allowed origins** in the OMS
+Dashboard.
 
-## Basic setup
+## Quickstart
+
+The connector renders no sign-in UI: sign in with the SDK first, then call wagmi `connect`. Turn on
+**Email** sign-in in the OMS Dashboard.
 
 ```ts
-import { connect, createConfig, disconnect, http } from '@wagmi/core'
-import { polygon } from 'viem/chains'
-import { FeeOptionSelector, OMSWallet } from '@polygonlabs/oms-wallet'
+import { connect, createConfig, http } from '@wagmi/core'
+import { polygonAmoy } from 'viem/chains'
+import { FeeOptionSelector, OMSWallet, WalletType } from '@polygonlabs/oms-wallet'
 import { omsWalletConnector } from '@polygonlabs/oms-wallet-wagmi-connector'
 
-const omsWallet = new OMSWallet({
-  publishableKey: 'your-publishable-key',
-})
+const omsWallet = new OMSWallet({ publishableKey: 'your-publishable-key' })
 
 const omsConnector = omsWalletConnector({
   omsWallet,
-  initialChainId: polygon.id,
-  transactionOptions: {
-    selectFeeOption: FeeOptionSelector.firstAvailable,
-  },
+  initialChainId: polygonAmoy.id,
+  transactionOptions: { selectFeeOption: FeeOptionSelector.firstAvailable },
 })
 
 export const wagmiConfig = createConfig({
-  chains: [polygon],
-  transports: {
-    [polygon.id]: http(),
-  },
+  chains: [polygonAmoy],
+  transports: { [polygonAmoy.id]: http() },
   connectors: [omsConnector],
 })
-```
 
-## Authentication
+await omsWallet.wallet.startEmailAuth({ email: 'user@example.com' })
+await omsWallet.wallet.completeEmailAuth({ code: window.prompt('Code from the email') ?? '' })
 
-The connector does not render authentication UI. Authenticate with the OMS Wallet SDK first, then call wagmi `connect` with the OMS Wallet connector once `omsWallet.wallet.activeWallet` is set.
-
-The connector is Ethereum-only even though the core SDK also supports Solana and Tron wallets.
-Select an Ethereum wallet before connecting. Connecting or requesting accounts with an active Solana
-or Tron wallet rejects with `OMSWalletProviderRpcError` code `4100`.
-
-Email example:
-
-```ts
-await omsWallet.wallet.startEmailAuth({ email })
-await omsWallet.wallet.completeEmailAuth({ code })
-
-if (omsWallet.wallet.activeWallet?.type !== 'ethereum') {
+if (omsWallet.wallet.activeWallet?.type !== WalletType.Ethereum) {
   throw new Error('OMS auth completed without an active Ethereum wallet.')
 }
 
-await connect(wagmiConfig, {
-  connector: omsConnector,
-  chainId: polygon.id,
-})
+await connect(wagmiConfig, { connector: omsConnector, chainId: polygonAmoy.id })
 ```
 
-For redirect-based OIDC flows such as Google or Apple, complete the SDK redirect callback first, then connect through wagmi once the wallet session is active.
+For redirect sign-in such as Google or Apple, complete the SDK redirect callback first, then connect.
 
-## Disconnect
+## What you can do
 
-Wagmi `disconnect()` only disconnects the wagmi connector. It does not sign out the OMS Wallet SDK session, and it prevents wagmi from automatically reconnecting the OMS Wallet connector on page refresh until the app calls wagmi `connect()` again.
+| Task | How | Guide |
+|---|---|---|
+| Sign out | wagmi `disconnect()`, then `omsWallet.wallet.signOut()`; disconnecting alone keeps the SDK session | [Disconnect](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet-wagmi-connector/docs/connector.md#disconnect) |
+| Choose chains | viem `Chain` objects that OMS Wallet supports; `networks` narrows the set | [Networks](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet-wagmi-connector/docs/connector.md#networks) |
+| Choose who pays fees | `transactionOptions`, static or per request | [Fee options](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet-wagmi-connector/docs/connector.md#fee-options) |
+| Send transactions | wagmi `sendTransaction`; contract deployment is not supported | [Transactions](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet-wagmi-connector/docs/connector.md#transactions) |
+| Know which RPC methods work | Wallet methods only; read through wagmi public transports | [Provider scope](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet-wagmi-connector/docs/connector.md#provider-scope) |
 
-While connected, the connector follows the SDK session. It disconnects when the session ends (sign-out, expiry, or another tab taking over) or when a Solana or Tron wallet becomes active, and it changes the account when another Ethereum wallet becomes active. After it disconnects this way, a later sign-in does not reconnect it; call wagmi `connect()` again. Starting a new sign-in while connected ends the old session, so it disconnects wagmi too.
+## Errors
 
-To sign out completely, disconnect wagmi state and then sign out with the SDK:
+Provider failures are `OMSWalletProviderRpcError`s. A failed send has code `-32603` and the SDK's
+`OMSWalletError` in `data` (for a send WaaS reports `failed` without a hash, that response). The [error contract](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet/docs/error-contracts.md) lists them. The
+three to handle first:
 
-```ts
-await disconnect(wagmiConfig)
-await omsWallet.wallet.signOut()
-```
+- **Submitted or unknown outcome** (`OMS_TRANSACTION_EXECUTION_UNCONFIRMED` or
+  `OMS_TRANSACTION_STATUS_LOOKUP_FAILED` in the error's `data.code`): do not send again; check
+  `omsWallet.wallet.getTransactionStatus({ txnId })` with `data.txnId`.
+- **No Ethereum wallet** (code `4100`): sign in, or select an Ethereum wallet. Solana and Tron
+  wallets are not supported.
+- **Wrong origin or key** (HTTP 401): check the publishable key and its allowed origins.
 
-## Networks
+## Security
 
-OMS `Network` values are not wagmi chain definitions. Wagmi still needs viem `Chain` objects with RPC transport configuration. Use `wagmi/chains`, `viem/chains`, or custom viem `Chain` objects.
+- The publishable key is public. Never put a secret key in a web app.
+- `eth_signTypedData_v4` refuses typed data whose `domain.verifyingContract` is the connected
+  account. A JSON string is parsed and the parsed object is signed; a number in it that is not a safe
+  integer is refused, so send it as a string.
+- Any code that can reach the connector can ask the wallet to sign and send while connected. There is
+  no confirmation UI unless your app adds one in `selectFeeOption` or before calling wagmi.
+- To report a vulnerability, see [SECURITY.md](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/SECURITY.md).
 
-By default, the connector validates OMS support with `Object.values(Networks)`. Pass `networks` only when you intentionally want a narrower set of SDK-defined OMS networks for this connector instance.
+## Links
 
-The connector validates `initialChainId`, `switchChain`, and provider chain switches against both the wagmi chain list and the OMS network list. A transaction `chainId` is used for that transaction without switching the connector's current chain, and must be supported by OMS.
+[Connector behavior](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/packages/oms-wallet-wagmi-connector/docs/connector.md) · [Wagmi example](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/examples/wagmi) ·
+[Core SDK](https://github.com/0xPolygon/oms-wallet-typescript-sdk/tree/master/packages/oms-wallet#readme) · [Migration guide](./MIGRATION.md)
 
-## Fee options
+## Contributing
 
-Wagmi transaction parameters do not include OMS fee-option preferences. Pass `transactionOptions` to the connector to apply static options or resolve options per transaction request.
+See [CONTRIBUTING.md](https://github.com/0xPolygon/oms-wallet-typescript-sdk/blob/master/CONTRIBUTING.md).
 
-```ts
-import { TransactionMode } from '@polygonlabs/oms-wallet'
+## License
 
-omsWalletConnector({
-  omsWallet,
-  transactionOptions: ({ chainId, request }) => ({
-    mode: TransactionMode.Relayer,
-    selectFeeOption: async (feeOptions) => {
-      const usdc = feeOptions.find(option => option.feeOption.token.symbol === 'USDC')
-      return usdc?.selection
-    },
-  }),
-})
-```
-
-The SDK calls `selectFeeOption` after preparing the transaction. For an unsponsored transaction, the
-selector receives `FeeOptionWithBalance[]`, including each WaaS fee option and wallet balance data
-when the indexer can load it. For a sponsored transaction, it receives an empty array; return
-`undefined` to continue or throw to stop execution. Use `FeeOptionSelector.firstAvailable` to handle
-both cases and choose the first affordable option when payment is required, or return
-`option.selection` from a custom selector. Without a selector, the SDK keeps sponsored transactions
-fee-free and otherwise chooses the first returned fee option.
-
-For React UI, keep `selectFeeOption` wired in the connector initializer and bridge it into a modal or sheet with app state. The workspace wagmi example shows this as a hook-driven modal; see `examples/wagmi/src/feeOptionSelectionBridge.ts`, `examples/wagmi/src/useFeeOptionSelection.ts`, and the fee option panel in `examples/wagmi/src/App.tsx`.
-
-## Transactions
-
-The connector always waits for an EVM transaction hash because wagmi `sendTransaction` must return a hash. `waitForStatus: false` is not supported through this connector; use the SDK `wallet.sendTransaction` directly when you need to work with OMS `txnId` before a hash is available.
-
-Supported transaction fields:
-
-- `from`: validated against the active OMS Wallet address when present.
-- `to`: required; contract deployment is not supported by this connector today.
-- `value`
-- `data`
-- `chainId`
-
-The connector ignores wallet-managed execution fields that OMS Wallet does not accept through this path: `gas`, `gasPrice`, `maxFeePerGas`, `maxPriorityFeePerGas`, `nonce`, `type`, and `accessList`. Unknown transaction fields are rejected.
-
-## Provider Scope
-
-Use this package through wagmi connector APIs. Do not treat `getProvider()` as a general RPC provider.
-
-Supported provider methods are limited to the wallet operations and state queries that map to the SDK today: `eth_chainId`, `net_version`, `eth_accounts`, `eth_requestAccounts`, `wallet_switchEthereumChain`, `personal_sign`, `eth_signTypedData_v4`, `eth_sendTransaction`, `wallet_sendTransaction`, and `wallet_getCapabilities`.
-
-Unsupported methods include direct read/RPC methods such as `eth_call`, `eth_estimateGas`, `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`, `eth_getTransactionReceipt`, and `eth_blockNumber`. Use wagmi public transports for reads, or use `omsWallet.wallet` directly for OMS Wallet SDK operations.
-
-Raw byte message signing is not supported because OMS Wallet signs string messages. `eth_sign` and legacy `eth_signTypedData` are not supported; use `personal_sign` and `eth_signTypedData_v4`.
-
-`wallet_getCapabilities` returns no capabilities unless OMS Wallet adds support for capability methods.
+[Apache-2.0](./LICENSE).

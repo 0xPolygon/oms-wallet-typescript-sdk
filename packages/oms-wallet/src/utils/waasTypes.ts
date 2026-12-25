@@ -94,6 +94,10 @@ export function toGeneratedWalletImportCipherSuite(
       return GeneratedCiphersuiteValues.P256_SHA256_AES_256_GCM;
     case WalletImportCipherSuiteValues.P256Sha256ChaCha20Poly1305:
       return GeneratedCiphersuiteValues.P256_SHA256_ChaCha20_Poly1305;
+    case WalletImportCipherSuiteValues.MlKem768X25519Sha256Aes256Gcm:
+      return GeneratedCiphersuiteValues.MLKEM768_X25519_SHA256_AES_256_GCM;
+    case WalletImportCipherSuiteValues.MlKem768X25519Sha256ChaCha20Poly1305:
+      return GeneratedCiphersuiteValues.MLKEM768_X25519_SHA256_ChaCha20_Poly1305;
   }
 }
 

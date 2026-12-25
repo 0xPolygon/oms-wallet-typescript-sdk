@@ -79,6 +79,7 @@ if (
         'API.md',
         'TRAILS-API.md',
         'CHANGELOG.md',
+        'MIGRATION.md',
         'NOTICE',
         'LICENSE-APACHE-2.0',
         'docs/ERRORS.md',
@@ -505,5 +506,4 @@ const installed = JSON.parse(readFileSync(join(installedPkgDir, 'package.json'),
   version: string;
 };
 if (installed.version !== pack.version) throw new Error('Consumer resolved the wrong package');
-writeFileSync(join(output, 'validation.json'), JSON.stringify(report, null, 2) + '\n');
 console.log(JSON.stringify(report));

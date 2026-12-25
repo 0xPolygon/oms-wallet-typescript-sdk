@@ -12,7 +12,7 @@ import { intentSchema } from '../src/trails/protocol.js';
 import { validateTypedData } from '../src/typed-data.js';
 import { owner, token, quoteFixture, recoveryFixture } from './fixtures/trails.js';
 import { executeData } from './swap-harness.js';
-import { FakeWaas, MemoryStore } from './helpers.js';
+import { FakeWaas, MemoryStore, testOidc } from './helpers.js';
 
 const balances = [{ asset: token, amount: '1000' }];
 function built() {
@@ -37,12 +37,7 @@ function engineHarness() {
   const engine = new WalletEngine({
     namespace: 'test',
     subject: 'customer-1',
-    issuer: 'https://issuer.example',
-    audience: 'oms-server-wallet',
-    getIdToken: async () => ({
-      token: `fixture-${crypto.randomUUID()}`,
-      expiresAt: Math.floor(Date.now() / 1000) + 300
-    }),
+    ...testOidc,
     store,
     executor: createSingleProcessExecutor(),
     transport: remote

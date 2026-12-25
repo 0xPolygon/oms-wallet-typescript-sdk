@@ -20,11 +20,11 @@ procedure.
 
 ## This repo is a monorepo with a fixed version group and an independent package
 
-Four packages are published. **`@polygonlabs/oms-wallet`** (the SDK),
-**`@polygonlabs/oms-wallet-wagmi-connector`** and **`@polygonlabs/oms-wallet-privacy`**
-are a `fixed` group in `.changeset/config.json`, so **any release bumps all of
+Five packages are published. **`@polygonlabs/oms-wallet`** (the SDK),
+**`@polygonlabs/oms-wallet-react`**, **`@polygonlabs/oms-wallet-wagmi-connector`** and
+**`@polygonlabs/oms-wallet-privacy`** are a `fixed` group in `.changeset/config.json`, so **any release bumps all of
 them to the same version**, regardless of which one changed. When you author a
-changeset for them you only need to list **one** of the three — the fixed group
+changeset for them you only need to list **one** of the four — the fixed group
 carries the others along.
 
 **`@polygonlabs/oms-server-wallet-sdk`** versions on its own: list it explicitly

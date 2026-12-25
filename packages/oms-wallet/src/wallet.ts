@@ -16,6 +16,15 @@ import type {
   WalletCredential
 } from './types/accessGrant.js';
 import type {
+  CompleteEmailLinkParams,
+  CompleteOidcRedirectLinkParams,
+  LinkedAccount,
+  LinkOidcIdTokenParams,
+  StartEmailLinkParams,
+  StartOidcRedirectLinkParams,
+  UnlinkAccountParams
+} from './types/accounts.js';
+import type {
   FeeOptionSelector,
   SendContractTransactionParams,
   SendDataTransactionParams,
@@ -211,11 +220,40 @@ export interface OMSWalletOidcSessionAuth {
   readonly email: string | undefined;
 }
 
-export type OMSWalletSessionAuth = OMSWalletEmailSessionAuth | OMSWalletOidcSessionAuth;
+/** Signed in through an OAuth 2.0 provider that issues no ID token, such as X. */
+export interface OMSWalletOAuth2SessionAuth {
+  readonly type: 'oauth2';
+  readonly issuer: string;
+  readonly provider: string | undefined;
+  readonly providerLabel: string | undefined;
+  /** The provider's confirmed email; X has none for phone-only accounts. */
+  readonly email: string | undefined;
+}
+
+/**
+ * Signed in as a guest: the wallet belongs to a key kept on this device, with no email or provider
+ * account. Losing the key loses the wallet; link an account to keep it.
+ */
+export interface OMSWalletGuestSessionAuth {
+  readonly type: 'guest';
+  readonly email: undefined;
+}
+
+export type OMSWalletSessionAuth =
+  | OMSWalletEmailSessionAuth
+  | OMSWalletOidcSessionAuth
+  | OMSWalletOAuth2SessionAuth
+  | OMSWalletGuestSessionAuth;
+
+export interface SignInAsGuestParams {
+  /** The guest wallet to make active; the guest gets one of each type. Defaults to Ethereum. */
+  walletType?: WalletType;
+}
 
 export interface OMSWalletSession {
   /**
-   * The current session expiry. WaaS extends it with use, up to the lifetime requested at sign-in,
+   * The current session expiry. The wallet service extends it with use, up to the lifetime
+   * requested at sign-in,
    * and the SDK refreshes it.
    */
   readonly expiresAt: string;
@@ -379,7 +417,15 @@ export interface WalletClient {
    * the page was closed). Returns a function that unsubscribes.
    */
   onSessionChange(listener: OMSWalletSessionChangeListener): () => void;
+  /**
+   * Emails a one-time code; pass it to `completeEmailAuth`. Fails with `OMS_VALIDATION_ERROR`,
+   * `OMS_REQUEST_FAILED` or `OMS_ATTESTATION_VERIFICATION_FAILED`.
+   */
   startEmailAuth(params: StartEmailAuthParams): Promise<void>;
+  /**
+   * Signs in with the emailed code; then use the wallet. Fails with `OMS_CODE_INCORRECT`,
+   * `OMS_CODE_EXPIRED` or `OMS_SESSION_MISSING` (no sign-in started).
+   */
   completeEmailAuth(
     params: ManualWalletSelectionParams<CompleteEmailAuthParams>
   ): Promise<PendingWalletSelection>;
@@ -389,6 +435,10 @@ export interface WalletClient {
   completeEmailAuth(
     params: CompleteEmailAuthParams
   ): Promise<CompleteEmailAuthResult | PendingWalletSelection>;
+  /**
+   * Signs in with an ID token your app obtained; then use the wallet. Fails with
+   * `OMS_VALIDATION_ERROR` or `OMS_REQUEST_FAILED`.
+   */
   signInWithOidcIdToken(
     params: ManualWalletSelectionParams<SignInWithOidcIdTokenParams>
   ): Promise<PendingWalletSelection>;
@@ -398,7 +448,15 @@ export interface WalletClient {
   signInWithOidcIdToken(
     params: SignInWithOidcIdTokenParams
   ): Promise<CompleteOidcIdTokenAuthResult | PendingWalletSelection>;
+  /**
+   * Returns the provider URL to open; finish with `completeOidcRedirectAuth` on the callback. Fails
+   * with `OMS_VALIDATION_ERROR` or `OMS_REQUEST_FAILED`.
+   */
   startOidcRedirectAuth(params: StartOidcRedirectAuthParams): Promise<StartOidcRedirectAuthResult>;
+  /**
+   * Completes a redirect sign-in from the callback URL; resolves `undefined` when there is none.
+   * Fails with `OMS_SIGN_IN_CANCELLED` or `OMS_VALIDATION_ERROR`.
+   */
   completeOidcRedirectAuth(): Promise<
     CompleteOidcRedirectAuthResult | PendingWalletSelection | void
   >;
@@ -411,7 +469,12 @@ export interface WalletClient {
   completeOidcRedirectAuth(
     params: CompleteOidcRedirectAuthParams
   ): Promise<CompleteOidcRedirectAuthResult | PendingWalletSelection | void>;
+  /**
+   * Sends the browser to the provider; call `completeOidcRedirectAuth` when it returns. Fails with
+   * `OMS_VALIDATION_ERROR` or `OMS_REQUEST_FAILED`.
+   */
   signInWithOidcRedirect(params: SignInWithOidcRedirectParams): Promise<void>;
+  /** Ends the session on this device; sign in again to continue. */
   signOut(): Promise<void>;
   listWallets(): Promise<Array<WalletAccount>>;
   useWallet(params: { walletId: string }): Promise<WalletActivationResult>;
@@ -421,6 +484,11 @@ export interface WalletClient {
    * `PendingWalletSelection.claimAndSelectWallet`.
    */
   claimWallet(params: { walletId: string }): Promise<WalletActivationResult>;
+  /**
+   * Creates a wallet and makes it the active one. `OMS_WALLET_OUTCOME_UNCONFIRMED` means it may
+   * have been created: check `listWallets` before trying again. The same holds for `claimWallet`
+   * and the imports.
+   */
   createWallet(params?: {
     walletType?: WalletType;
     reference?: string;
@@ -431,6 +499,38 @@ export interface WalletClient {
   }): Promise<WalletImportRecipientKey>;
   importEncryptedWallet(params: ImportEncryptedWalletParams): Promise<WalletActivationResult>;
   getIdToken(params?: GetIdTokenParams): Promise<string>;
+  /**
+   * Signs in as a guest with a key kept on this device, and makes its wallet of `walletType`
+   * active, creating it the first time. Signing in again with the same key reaches the same
+   * wallets. The guest key survives sign-out; `deleteGuestAccount` removes it. Link an account
+   * (`startEmailLink`, `linkOidcIdToken`, `startOidcRedirectLink`) to upgrade the guest: that
+   * account then owns the guest wallets and becomes the session's identity.
+   */
+  signInAsGuest(params?: SignInAsGuestParams): Promise<WalletActivationResult>;
+  /**
+   * Deletes the guest key and the guest's wallet IDs from this device, signing out a guest
+   * session. A guest that was not upgraded loses its wallets for good.
+   */
+  deleteGuestAccount(): Promise<void>;
+  /** The identities linked to the active wallet. */
+  listAccounts(): Promise<LinkedAccount[]>;
+  /**
+   * Links an email to the active wallet: sends it a code to pass to `completeEmailLink`. Linking
+   * and unlinking need a sign-in less than 10 minutes old (`OMS_STEP_UP_REQUIRED` otherwise).
+   */
+  startEmailLink(params: StartEmailLinkParams): Promise<void>;
+  /**
+   * Links the email with the code `startEmailLink` sent. Fails with `OMS_CODE_INCORRECT`,
+   * `OMS_CODE_EXPIRED` or `OMS_SESSION_MISSING`.
+   */
+  completeEmailLink(params: CompleteEmailLinkParams): Promise<void>;
+  linkOidcIdToken(params: LinkOidcIdTokenParams): Promise<void>;
+  startOidcRedirectLink(params: StartOidcRedirectLinkParams): Promise<StartOidcRedirectAuthResult>;
+  /**
+   * Resolves `false` when the URL is not the callback of a redirect `startOidcRedirectLink` began.
+   */
+  completeOidcRedirectLink(params?: CompleteOidcRedirectLinkParams): Promise<boolean>;
+  unlinkAccount(params: UnlinkAccountParams): Promise<void>;
   signMessage(params: SignMessageParams): Promise<string>;
   signSolanaMessage(params: SignSolanaMessageParams): Promise<string>;
   signTypedData(params: SignTypedDataParams): Promise<string>;
@@ -441,6 +541,11 @@ export interface WalletClient {
   signTronTypedData(params: SignTronTypedDataParams): Promise<string>;
   isValidTronMessageSignature(params: IsValidTronMessageSignatureParams): Promise<boolean>;
   isValidTronTypedDataSignature(params: IsValidTronTypedDataSignatureParams): Promise<boolean>;
+  /**
+   * Sends an Ethereum transaction; check the returned `status`. A transaction that failed on chain
+   * is returned with status `failed`, not thrown. Fails with `OMS_SESSION_MISSING`,
+   * `OMS_FEE_OPTION_NOT_SELECTED`, `OMS_REQUEST_FAILED` or `OMS_TRANSACTION_EXECUTION_UNCONFIRMED`.
+   */
   sendTransaction(params: SendNativeTransactionParams): Promise<SendTransactionResponse>;
   sendTransaction(params: SendDataTransactionParams): Promise<SendTransactionResponse>;
   sendTransaction<
@@ -450,9 +555,25 @@ export interface WalletClient {
     params: SendContractTransactionParams<abi, functionName>
   ): Promise<SendTransactionResponse>;
   sendTransaction(params: SendTransactionParams): Promise<SendTransactionResponse>;
+  /**
+   * Sends SOL or an SPL token; check the returned `status`. A transaction that failed on chain is
+   * returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+   */
   sendSolanaTransfer(params: SendSolanaTransferParams): Promise<SendTransactionResponse>;
+  /**
+   * Sends a Tron transaction; check the returned `status`. A transaction that failed on chain is
+   * returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+   */
   sendTronTransaction(params: SendTronTransactionParams): Promise<SendTransactionResponse>;
+  /**
+   * Calls a Tron contract; check the returned `status`. A transaction that failed on chain is
+   * returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+   */
   callTronContract(params: CallTronContractParams): Promise<SendTransactionResponse>;
+  /**
+   * Calls an Ethereum contract method; check the returned `status`. A transaction that failed on
+   * chain is returned with status `failed`, not thrown. Errors are those of `sendTransaction`.
+   */
   callContract(params: {
     network: Network;
     contractAddress: Address;
@@ -463,9 +584,16 @@ export interface WalletClient {
     selectFeeOption?: FeeOptionSelector;
     waitForStatus?: boolean;
     statusPolling?: TransactionStatusPollingOptions;
+    /** As `SendTransactionBase.onPrepared`. */
+    onPrepared?: (txnId: string) => void | Promise<void>;
   }): Promise<SendTransactionResponse>;
   getTransactionStatus(params: { txnId: string }): Promise<TransactionStatusResponse>;
   inspectRemoteCredential(params: { credentialId: string }): Promise<RemoteCredentialMetadata>;
+  /**
+   * Gives a remote credential access to the active wallet. `OMS_WALLET_OUTCOME_UNCONFIRMED` means
+   * the access may have been authorized: call `listAccess` and revoke the entry you do not
+   * recognise before trying again.
+   */
   authorizeRemoteAccess(params: AuthorizeRemoteAccessParams): Promise<AuthorizedRemoteAccess>;
   listAccess(params?: ListAccessParams): Promise<AccessGrant[]>;
   /** Returns one access page. Pass the previous page's `page.cursor` to continue. */

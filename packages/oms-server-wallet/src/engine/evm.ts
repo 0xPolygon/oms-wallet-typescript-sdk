@@ -8,11 +8,7 @@ import type {
   EvmOperation,
   EvmTransfer,
   EvmTransferInput,
-  ListOperationsOptions,
-  OperationPage,
-  ResolveReconciliationInput,
   SubmissionMode,
-  TransactionStatusView,
   TypedDataInput
 } from '../types.js';
 import type { EngineCore } from './core.js';
@@ -21,23 +17,16 @@ import type { PreparedHook } from './inputs.js';
 import { requireChain } from '../environment.js';
 import { WalletError } from '../errors.js';
 import { quoteSchema, statusSchema } from '../protocol.js';
-import { refreshStatus, resolveNotBroadcast, statusView } from '../settlement.js';
 import { validateTypedData } from '../typed-data.js';
-import { parseWaas } from '../validation.js';
 import {
-  PUBLIC_EVM_TX_KINDS,
-  assertReviewId,
   isInternalEvmOperation,
-  isTransientFailure,
-  needsRefresh,
   normalizeEvmCall,
   normalizeEvmTransfer,
   requireMessage,
-  validateIdempotencyKey,
-  validateReviewId,
-  validateTxnId
+  validateIdempotencyKey
 } from './inputs.js';
-import { projectEvmOperation, parseListOptions } from './projection.js';
+import { Operations } from './operations.js';
+import { projectEvmOperation } from './projection.js';
 import {
   assertNotSelfVerifying,
   authorizeTypedData,
@@ -46,9 +35,35 @@ import {
   requestEvmTypedDataSignature
 } from './signing.js';
 
-/** EVM operations: transfers, contract calls, signatures, settlement and the swaps debit gate. */
+/** EVM operations: transfers, contract calls, signatures and the swaps debit gate. */
 export class EvmEngine {
-  constructor(private readonly core: EngineCore) {}
+  readonly operations: Operations<StoredEvmOperation, EvmOperation>;
+
+  constructor(private readonly core: EngineCore) {
+    this.operations = new Operations(core, {
+      name: 'evm',
+      quoteSchema,
+      statusSchema,
+      // Swap funding, deployment and recovery records belong to the coordinator.
+      hidden: isInternalEvmOperation,
+      project: projectEvmOperation,
+      reviewed: (op, wallet) => ({
+        walletAddress: wallet.address.toLowerCase(),
+        chainId: op.chainId
+      }),
+      beforeExecute: async (op, skipGate) => {
+        if (!op.quote!.sponsored)
+          throw new WalletError(
+            'SPONSORSHIP_REQUIRED',
+            'Transaction requires gas sponsorship.',
+            409
+          );
+        // Check before the debit gate too, so an unsendable quote is reported without its I/O.
+        await core.assertSubmittable(await core.load(), op);
+        await this.checkEvmDebitGate(await core.load(), op.chainId, op.id, skipGate);
+      }
+    });
+  }
 
   async prepareEvmTransfer(input: EvmTransferInput): Promise<EvmOperation> {
     const id = validateIdempotencyKey(input?.idempotencyKey);
@@ -73,7 +88,9 @@ export class EvmEngine {
     });
     return this.core.config.executor.run(async () => {
       await this.prepareEvmTransferInternal(id, transfer, 'immediate');
-      return projectEvmOperation(await this.executeEvmInternal(id, ['transfer'], { onPrepared }));
+      return projectEvmOperation(
+        await this.operations.executeLocked(id, ['transfer'], { onPrepared })
+      );
     });
   }
 
@@ -91,17 +108,9 @@ export class EvmEngine {
     return this.core.config.executor.run(async () => {
       await this.prepareEvmCallInternal(idempotencyKey, chainId, transaction, 'immediate');
       return projectEvmOperation(
-        await this.executeEvmInternal(idempotencyKey, ['call'], { onPrepared })
+        await this.operations.executeLocked(idempotencyKey, ['call'], { onPrepared })
       );
     });
-  }
-
-  async executeEvm(idempotencyKey: string, reviewId: string): Promise<EvmOperation> {
-    const id = validateIdempotencyKey(idempotencyKey);
-    const rev = validateReviewId(reviewId);
-    return this.core.config.executor.run(async () =>
-      projectEvmOperation(await this.executeEvmInternal(id, PUBLIC_EVM_TX_KINDS, { reviewId: rev }))
-    );
   }
 
   async signEvmMessage(
@@ -129,7 +138,6 @@ export class EvmEngine {
         status: 'preparing',
         submissionMode: 'review'
       };
-      await this.core.writeOperation(op);
       const signed = await this.recordEvmSignature(op, () =>
         requestEvmMessageSignature(this.core, state, chainId, text)
       );
@@ -153,67 +161,6 @@ export class EvmEngine {
         })
       )
     );
-  }
-
-  async resolveEvmReconciliation(input: ResolveReconciliationInput): Promise<EvmOperation> {
-    const { idempotencyKey, txnId } = this.core.validateResolveInput(input);
-    return this.core.config.executor.run(async () =>
-      projectEvmOperation(
-        await this.resolveEvmReconciliationInternal(idempotencyKey, txnId, { allowInternal: false })
-      )
-    );
-  }
-
-  getEvmOperationLocal(id: string): Promise<EvmOperation | null> {
-    return this.core.config.executor.run(async () => {
-      const op = await this.core.readEvmOperation(id);
-      return op && !isInternalEvmOperation(op) ? projectEvmOperation(op) : null;
-    });
-  }
-
-  /** `skip` lets an abandoned wait return the stored view without a remote call once queued. */
-  refreshEvmOperation(id: string, skip?: () => boolean): Promise<EvmOperation | null> {
-    return this.core.config.executor.run(async () => {
-      const op = await this.core.readEvmOperation(id);
-      if (!op || isInternalEvmOperation(op)) return null;
-      if (skip?.()) return projectEvmOperation(op);
-      return projectEvmOperation(await this.refreshEvm(op));
-    });
-  }
-
-  async cancelEvm(idempotencyKey: string): Promise<EvmOperation> {
-    const id = validateIdempotencyKey(idempotencyKey);
-    return this.core.config.executor.run(async () => {
-      const op = await this.core.readEvmOperation(id);
-      if (!op || isInternalEvmOperation(op) || !PUBLIC_EVM_TX_KINDS.includes(op.kind))
-        throw new WalletError('NOT_FOUND', 'Prepared transaction not found.', 404);
-      await this.core.cancelOperation(op);
-      return projectEvmOperation(op);
-    });
-  }
-
-  async getTransactionStatus(txnId: string, skip?: () => boolean): Promise<TransactionStatusView> {
-    const id = validateTxnId(txnId);
-    return this.core.config.executor.run(async () => {
-      if (skip?.()) return { txnId: id, status: 'unknown' };
-      const state = await this.core.load();
-      return statusView(id, () =>
-        this.core.statusCall(state, id).then((raw) => parseWaas(statusSchema, raw))
-      );
-    });
-  }
-
-  listEvmOperations(options?: ListOperationsOptions): Promise<OperationPage<EvmOperation>> {
-    const { status, limit, offset } = parseListOptions(options);
-    return this.core.config.executor.run(async () => {
-      if (status === 'all')
-        return this.core.listIndexedOperations('evm', offset, limit, (op) =>
-          'family' in op || isInternalEvmOperation(op) ? null : projectEvmOperation(op)
-        );
-      return this.core.listOpenOperations(offset, limit, (op) =>
-        'family' in op || isInternalEvmOperation(op) ? null : projectEvmOperation(op)
-      );
-    });
   }
 
   private async checkEvmDebitGate(
@@ -366,129 +313,28 @@ export class EvmEngine {
     return this.quoteEvm(op, state, call, 'Recovery and deployment require gas sponsorship.');
   }
 
-  private async quoteEvm(
+  private quoteEvm(
     op: StoredEvmOperation,
     state: State,
     call: { to: string; value: string; data?: string },
     unsponsored: string
   ): Promise<StoredEvmOperation> {
-    await this.core.writeOperation(op);
-    try {
-      op.quote = parseWaas(
-        quoteSchema,
-        await this.core.activeCall(
-          state,
-          'PrepareEthereumTransaction',
-          {
-            network: String(op.chainId),
-            walletId: state.wallets.evm!.id,
-            ...call,
-            mode: 'relayer'
-          },
-          ['evm'],
-          { minLifetimeMs: this.core.prepareLifetimeMs() }
-        )
-      );
-      op.credentialId = state.credential!.credentialId;
-      if (!op.quote.sponsored) throw new WalletError('SPONSORSHIP_REQUIRED', unsponsored, 409);
-      op.reviewId = await this.core.computeReviewId({
-        walletId: state.wallets.evm!.id,
-        walletAddress: state.wallets.evm!.address.toLowerCase(),
-        family: 'evm',
-        chainId: op.chainId,
-        kind: op.kind,
-        inputHash: op.inputHash,
-        txnId: op.quote.txnId,
-        sponsored: op.quote.sponsored,
-        expiresAt: op.quote.expiresAt
-      });
-      op.status = 'quoted';
-      await this.core.writeOperation(op);
-      return op;
-    } catch (error) {
-      if (isTransientFailure(error)) {
-        op.status = 'preparing';
-        op.quote = undefined;
-        op.reviewId = undefined;
-      } else {
-        op.status = 'failed';
-        op.error = (error as WalletError).code;
-      }
-      await this.core.writeOperation(op);
-      throw error;
-    }
-  }
-
-  /**
-   * Execute a quoted operation. `reviewId` is checked when given; `send*` and swaps execute the
-   * operation they prepared themselves.
-   */
-  async executeEvmInternal(
-    id: string,
-    kinds: readonly StoredEvmOperation['kind'][],
-    options: { reviewId?: string; skipGate?: boolean; onPrepared?: PreparedHook } = {}
-  ): Promise<StoredEvmOperation> {
-    const op = this.core.executable(await this.core.readEvmOperation(id), kinds);
-    if (options.reviewId !== undefined) assertReviewId(op, options.reviewId);
-    if (op.status !== 'quoted' || !op.quote) return this.refreshEvm(op);
-    if (!op.quote.sponsored)
-      throw new WalletError('SPONSORSHIP_REQUIRED', 'Transaction requires gas sponsorship.', 409);
-    // Check before the debit gate too, so an unsendable quote is reported without its I/O.
-    await this.core.assertSubmittable(await this.core.load(), op);
-    await this.checkEvmDebitGate(await this.core.load(), op.chainId, op.id, options.skipGate);
-    // Load again: the gate's refreshes may have advanced the nonce or replaced the credential.
-    const state = await this.core.load();
-    const { txnId } = op.quote;
-    const onPrepared = options.onPrepared;
-    await this.core.submit(
+    return this.operations.quote(
+      op,
       state,
-      op,
-      { txnId },
-      statusSchema,
-      () => this.evmTransactionStatus(state, txnId),
-      onPrepared && (() => onPrepared(projectEvmOperation(op)))
-    );
-    return op;
-  }
-
-  async refreshEvm(op: StoredEvmOperation): Promise<StoredEvmOperation> {
-    if (await this.core.expireIfStale(op)) return op;
-    if (
-      !['transfer', 'call', 'deployment', 'recovery'].includes(op.kind) ||
-      !op.quote ||
-      !needsRefresh(op)
-    )
-      return op;
-    const state = await this.core.load();
-    const txnId = op.quote.txnId;
-    await refreshStatus(op, () => this.evmTransactionStatus(state, txnId), this.core.now());
-    await this.core.writeOperation(op);
-    return op;
-  }
-
-  async resolveEvmReconciliationInternal(
-    id: string,
-    txnId: string,
-    options: { allowInternal: boolean }
-  ): Promise<StoredEvmOperation> {
-    const op = await this.core.readEvmOperation(id);
-    if (!op || (!options.allowInternal && isInternalEvmOperation(op)))
-      throw new WalletError('NOT_FOUND', 'Operation not found.', 404);
-    const state = await this.core.load();
-    await resolveNotBroadcast(
-      op,
-      txnId,
-      () => this.evmTransactionStatus(state, txnId),
-      () => this.core.now()
-    );
-    await this.core.writeOperation(op);
-    return op;
-  }
-
-  private async evmTransactionStatus(state: State, txnId: string) {
-    return parseWaas(
-      statusSchema,
-      await this.core.activeCall(state, 'TransactionStatus', { txnId })
+      {
+        method: 'PrepareEthereumTransaction',
+        params: {
+          network: String(op.chainId),
+          walletId: state.wallets.evm!.id,
+          ...call,
+          mode: 'relayer'
+        }
+      },
+      (quoted) => {
+        if (!quoted.quote!.sponsored)
+          throw new WalletError('SPONSORSHIP_REQUIRED', unsponsored, 409);
+      }
     );
   }
 
@@ -541,37 +387,24 @@ export class EvmEngine {
       submissionMode: 'review',
       ...(options.allowSwapsPrefix ? { internal: true } : {})
     };
-    await this.core.writeOperation(op);
     return this.recordEvmSignature(op, () =>
       requestEvmTypedDataSignature(this.core, state, chainId, typedData)
     );
   }
 
-  private async recordEvmSignature(
+  private recordEvmSignature(
     op: StoredEvmOperation,
-    sign: () => Promise<{ signature: string; valid: boolean }>
+    request: () => Promise<{ signature: string; valid: boolean }>
   ): Promise<StoredEvmOperation> {
-    try {
-      const { signature, valid } = await sign();
+    return this.operations.sign(op, async () => {
+      const { signature, valid } = await request();
       if (!valid)
         throw new WalletError(
           'SIGNATURE_INVALID',
           'WaaS returned a signature that did not verify.',
           502
         );
-      op.signature = signature;
-      op.verified = true;
-      op.status = 'signed';
-    } catch (error) {
-      if (isTransientFailure(error)) op.status = 'preparing';
-      else {
-        op.status = 'failed';
-        op.error = (error as WalletError).code;
-      }
-      await this.core.writeOperation(op);
-      throw error;
-    }
-    await this.core.writeOperation(op);
-    return op;
+      return signature;
+    });
   }
 }

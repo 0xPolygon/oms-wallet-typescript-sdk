@@ -6,23 +6,32 @@ import type { SmartSessionAsset } from './networks.js';
 
 export const MAX_SMART_SESSION_GRANTS = 127;
 
+/** The grant kinds this example requests; a session read back may carry others. */
+export type TransferGrant = Extract<
+  SmartSessionGrant,
+  { kind: 'nativeTransfer' | 'erc20Transfer' }
+>;
+
+export function isTransferGrant(grant: SmartSessionGrant): grant is TransferGrant {
+  return grant.kind === 'nativeTransfer' || grant.kind === 'erc20Transfer';
+}
+
+/** A grant's recipients as a list: a single address is accepted when authorizing. */
+export function recipientList<T extends string>(to: T | ReadonlyArray<T>): T[] {
+  return typeof to === 'string' ? [to] : [...to];
+}
+
 export function validateRecipientScope(
   scope: RecipientScope,
   assetKind: SmartSessionAsset['kind']
 ): RecipientScope {
-  if (scope?.mode === 'any') {
-    if (assetKind === 'native') throw new Error('Native transfers require one specific receiver');
-    return { mode: 'any' };
-  }
+  if (scope?.mode === 'any') return { mode: 'any' };
   if (scope?.mode !== 'specific' || !Array.isArray(scope.recipients)) {
     throw new Error('Choose specific receivers or any receiver');
   }
   if (scope.recipients.length === 0) throw new Error('Add at least one receiver');
   if (scope.recipients.length > MAX_SMART_SESSION_GRANTS) {
     throw new Error(`A smart session supports at most ${MAX_SMART_SESSION_GRANTS} grants`);
-  }
-  if (assetKind === 'native' && scope.recipients.length !== 1) {
-    throw new Error('Native transfers support exactly one receiver');
   }
 
   const recipients = scope.recipients.map((recipient, index) => {
@@ -42,8 +51,12 @@ export function createSmartSessionGrants(
 ): SmartSessionGrant[] {
   const scope = validateRecipientScope(recipientScope, asset.kind);
   if (asset.kind === 'native') {
-    if (scope.mode !== 'specific') throw new Error('Native transfers require a receiver');
-    return [{ kind: 'nativeTransfer', to: scope.recipients[0] as `0x${string}`, limit: allowance }];
+    // One grant: the receivers share the native budget.
+    return [
+      scope.mode === 'any'
+        ? { kind: 'nativeTransfer', limit: allowance }
+        : { kind: 'nativeTransfer', to: scope.recipients as `0x${string}`[], limit: allowance }
+    ];
   }
   if (scope.mode === 'any') {
     return [

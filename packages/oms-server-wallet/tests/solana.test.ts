@@ -6,32 +6,24 @@ import {
   type SolanaTransferInput
 } from '@polygonlabs/oms-server-wallet-sdk';
 
-import {
-  SOLANA_ADDRESS,
-  SOLANA_RECIPIENT,
-  SOLANA_SIGNATURE,
-  TRON_ADDRESS,
-  sdkHarness,
-  testIndexer
-} from './helpers.js';
+import { SOLANA_ADDRESS, SOLANA_RECIPIENT, SOLANA_SIGNATURE, sdkHarness } from './helpers.js';
 
-const usdcDevnet = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
 const transfer: SolanaTransfer = {
   network: 'solana:devnet',
   to: SOLANA_RECIPIENT,
   asset: 'native',
   amount: '1000000'
 };
-const calls = (h: ReturnType<typeof sdkHarness>, method: string) =>
-  h.remote.calls.filter((call) => call.method === method);
 afterEach(() => vi.useRealTimers());
 
 describe('Solana transfers', () => {
   it('quotes a sponsored SOL transfer through the fee payer and sends it once', async () => {
     const h = sdkHarness();
     const op = await h.client.solana.sendTransfer({ idempotencyKey: 'sol-send-1', ...transfer });
-    expect(calls(h, 'CreateWallet').map((call) => call.body.networkFamily)).toEqual(['solana']);
-    expect(calls(h, 'PrepareSolanaTransfer')[0].body).toEqual({
+    expect(h.remote.callsTo('CreateWallet').map((call) => call.body.networkFamily)).toEqual([
+      'solana'
+    ]);
+    expect(h.remote.callsTo('PrepareSolanaTransfer')[0].body).toEqual({
       network: 'solana:devnet',
       walletId: 'wallet-sol',
       asset: 'SOL',
@@ -39,7 +31,7 @@ describe('Solana transfers', () => {
       amount: '1000000',
       mode: 'relayer'
     });
-    expect(calls(h, 'Execute')[0].body).toEqual({ txnId: 'sol-txn-1' });
+    expect(h.remote.callsTo('Execute')[0].body).toEqual({ txnId: 'sol-txn-1' });
     expect(op).toMatchObject({
       family: 'solana',
       kind: 'transfer',
@@ -57,7 +49,7 @@ describe('Solana transfers', () => {
     ).toMatchObject({
       status: 'executed'
     });
-    expect(calls(h, 'Execute')).toHaveLength(1);
+    expect(h.remote.callsTo('Execute')).toHaveLength(1);
   });
 
   it.each([
@@ -143,12 +135,12 @@ describe('Solana message signing', () => {
       message: 'hello solana'
     });
     expect(op).toMatchObject({ status: 'signed', verified: true, signature: SOLANA_SIGNATURE });
-    expect(calls(h, 'SignMessage')[0].body).toEqual({
+    expect(h.remote.callsTo('SignMessage')[0].body).toEqual({
       network: '',
       walletId: 'wallet-sol',
       message: 'hello solana'
     });
-    expect(calls(h, 'IsValidMessageSignature')[0].body).toEqual({
+    expect(h.remote.callsTo('IsValidMessageSignature')[0].body).toEqual({
       networkFamily: 'solana',
       walletAddress: SOLANA_ADDRESS,
       message: 'hello solana',
@@ -157,7 +149,7 @@ describe('Solana message signing', () => {
     expect(
       await h.client.solana.signMessage({ idempotencyKey: 'sol-sign-1', message: 'hello solana' })
     ).toEqual(op);
-    expect(calls(h, 'SignMessage')).toHaveLength(1);
+    expect(h.remote.callsTo('SignMessage')).toHaveLength(1);
   });
 
   it('records a signature that does not verify as failed', async () => {

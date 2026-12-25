@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
+import { UpstreamError } from '@polygonlabs/oms-server-wallet-sdk';
+
 import { MemoryStore } from './helpers.js';
 import { swapHarness } from './swap-harness.js';
 
 type Harness = Awaited<ReturnType<typeof swapHarness>>;
-const executes = (h: Harness) => h.waas.remote.calls.filter((c) => c.method === 'Execute');
+const executes = (h: Harness) => h.waas.remote.callsTo('Execute');
 const transferOn = (chainId: 137 | 8453, idempotencyKey: string) => ({
   idempotencyKey,
   chainId,
@@ -12,6 +14,26 @@ const transferOn = (chainId: 137 | 8453, idempotencyKey: string) => ({
   asset: 'native',
   amount: '1'
 });
+
+/**
+ * What a record of 0.3.0 shows around an Execute it journaled and then refused unsent because the
+ * credential had expired: `other` adopts the `submitting` copy before the refusal is saved.
+ */
+async function journalThenRefuse(
+  h: Awaited<ReturnType<typeof swapHarness>>,
+  other: Awaited<ReturnType<Awaited<ReturnType<typeof swapHarness>>['worker']>>
+) {
+  const record = await h.record();
+  const quoted = record.funding!;
+  record.funding = { ...quoted, status: 'submitting', submitted: true };
+  await h.store.putRecord(record, record.request.originChainId);
+  await other.swaps
+    .resolveReconciliation({ swapId: record.id, txnId: 'adopt', resolution: 'not-broadcast' })
+    .catch(() => undefined);
+  record.funding = { ...quoted, status: 'failed', error: 'CREDENTIAL_CHANGED' };
+  record.funding.preClaimRefused = true;
+  await h.store.putRecord(record, null);
+}
 
 describe('swap holds live on the swap entry', () => {
   it('holds the origin chain for this and every other process of the wallet', async () => {
@@ -123,33 +145,9 @@ describe('several processes advancing one swap', () => {
     const { fundingId } = await h.record();
     const otherStore = new MemoryStore();
     const other = await h.worker(otherStore);
-    // Right after this process journals `submitting`, the other process adopts that copy, and this
-    // process's credential then expires, so its Execute is refused before anything is sent.
-    const save = h.store.save.bind(h.store);
-    let raced = false;
-    h.store.save = async (entry, options) => {
-      const result = await save(entry, options);
-      if (!raced && (await h.store.codec!.decode(entry)).funding?.status === 'submitting') {
-        raced = true;
-        await other.swaps
-          .resolveReconciliation({
-            swapId: entry.id,
-            txnId: 'not-this-one',
-            resolution: 'not-broadcast'
-          })
-          .catch(() => undefined);
-        const state = JSON.parse((await h.waas.store.read('wallet'))!);
-        state.credential.expiresAt = new Date(0).toISOString();
-        await h.waas.store.write('wallet', JSON.stringify(state));
-      }
-      return result;
-    };
-    await h.tick();
-    expect(raced).toBe(true);
-    expect(executes(h)).toHaveLength(0);
+    await journalThenRefuse(h, other);
     const stale = () => JSON.parse(otherStore.values.get(`operation:${fundingId}`)!).status;
     expect(stale()).toBe('submitting');
-    h.store.save = save;
     // This process retries under a new ID; the other one replaces its copy from the swap record.
     await h.tick();
     h.advance(5001);
@@ -160,6 +158,56 @@ describe('several processes advancing one swap', () => {
 });
 
 describe('settling a step another process refused unsent', () => {
+  it("lets another store clear its copy of an ended recovery's transaction", async () => {
+    const h = await swapHarness();
+    await h.confirm();
+    await h.tick(4);
+    h.waas.remote.txnStatus = 'executed';
+    await h.tick();
+    h.intent.status = 'FAILED';
+    h.receipt.status = 'FAILED';
+    h.flags.intentBalance = '1000';
+    const view = await h.swaps.prepareRecovery({
+      swapId: 'swap-test-0001',
+      idempotencyKey: 'recovery-0001',
+      source: 'origin'
+    });
+    await h.swaps.confirmRecovery({
+      swapId: view.id,
+      recoveryId: 'recovery-0001',
+      reviewId: view.recoveries[0].reviewId
+    });
+    await h.tick(2);
+    const otherStore = new MemoryStore();
+    const other = await h.worker(otherStore);
+    // The other process adopts the journaled recovery, then this process's Execute is refused.
+    const save = h.store.save.bind(h.store);
+    h.store.save = async (entry, options) => {
+      const result = await save(entry, options);
+      const transaction = (await h.store.codec!.decode(entry)).recoveries[0]?.transaction;
+      if (transaction?.status === 'submitting') {
+        h.store.save = save;
+        await other.swaps
+          .resolveReconciliation({ swapId: entry.id, txnId: 'adopt', resolution: 'not-broadcast' })
+          .catch(() => undefined);
+      }
+      return result;
+    };
+    h.waas.remote.evmExecuteRefusal = 7200;
+    await h.tick(2);
+    const { recoveries, activeRecoveryId } = await h.record();
+    expect(activeRecoveryId).toBeUndefined();
+    const { transactionId, transaction } = recoveries[0];
+    const copy = () => JSON.parse(otherStore.values.get(`operation:${transactionId}`)!);
+    expect(copy().status).toBe('submitting');
+    await other.swaps.resolveReconciliation({
+      swapId: 'swap-test-0001',
+      txnId: transaction!.quote!.txnId,
+      resolution: 'not-broadcast'
+    });
+    expect(copy()).toMatchObject({ status: 'failed', error: 'EXECUTE_REFUSED' });
+  });
+
   it('lets another store resolve its copy after the swap expired', async () => {
     const h = await swapHarness();
     await h.confirm();
@@ -167,25 +215,9 @@ describe('settling a step another process refused unsent', () => {
     const { fundingId } = await h.record();
     const otherStore = new MemoryStore();
     const other = await h.worker(otherStore);
-    // The other process adopts the journaled funding, then this process's Execute is refused
-    // unsent because its credential expired, and the quote expires before anyone ticks again.
-    const save = h.store.save.bind(h.store);
-    let raced = false;
-    h.store.save = async (entry, options) => {
-      const result = await save(entry, options);
-      if (!raced && (await h.store.codec!.decode(entry)).funding?.status === 'submitting') {
-        raced = true;
-        await other.swaps
-          .resolveReconciliation({ swapId: entry.id, txnId: 'adopt', resolution: 'not-broadcast' })
-          .catch(() => undefined);
-        const state = JSON.parse((await h.waas.store.read('wallet'))!);
-        state.credential.expiresAt = new Date(0).toISOString();
-        await h.waas.store.write('wallet', JSON.stringify(state));
-      }
-      return result;
-    };
-    await h.tick();
-    h.store.save = save;
+    // The other process adopts the journaled funding, which was then refused unsent, and the
+    // quote expires before anyone ticks again.
+    await journalThenRefuse(h, other);
     h.advance(20 * 60_000);
     await h.tick();
     expect((await h.record()).phase).toBe('expired');
@@ -240,6 +272,44 @@ describe('swaps on in-memory handles', () => {
     await Promise.all([a.swaps.tick(), b.swaps.tick()]);
     expect((await h.record()).fundingConfirmed).toBe(true);
     expect(executes(h)).toHaveLength(1);
+    await Promise.all([a.close(), b.close()]);
+  });
+
+  it("keeps another worker's funding quote when its own slower prepare is refused", async () => {
+    const h = await swapHarness();
+    const [a, b] = [await h.ephemeralWorker(), await h.ephemeralWorker()];
+    const q = await a.swaps.quote({ idempotencyKey: 'swap-test-0001', ...h.fixture.input });
+    await a.swaps.confirm({ swapId: q.id, reviewId: q.quote.reviewId });
+    const request = h.waas.remote.request.bind(h.waas.remote);
+    let refuse!: () => void;
+    const refused = new Promise<void>((resolve) => (refuse = resolve));
+    let started!: () => void;
+    const preparing = new Promise<void>((resolve) => (started = resolve));
+    let prepares = 0;
+    h.waas.remote.request = async (method, body, credential) => {
+      if (method === 'PrepareEthereumTransaction' && ++prepares === 1) {
+        started();
+        await refused;
+        throw new UpstreamError(7200, method);
+      }
+      return request(method, body, credential);
+    };
+
+    h.advance(5001);
+    const slow = b.swaps.tick();
+    await preparing;
+    h.advance(5001);
+    await a.swaps.tick();
+    const { funding } = await h.record();
+    expect(funding).toMatchObject({ status: 'quoted' });
+    refuse();
+    await slow;
+    h.advance(5001);
+    await b.swaps.tick();
+
+    const record = await h.record();
+    expect(record.phase).not.toBe('failed');
+    expect(record.funding?.quote?.txnId).toBe(funding!.quote!.txnId);
     await Promise.all([a.close(), b.close()]);
   });
 

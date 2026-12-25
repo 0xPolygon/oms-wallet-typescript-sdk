@@ -1,5 +1,6 @@
 export { OMSWallet } from './omsWallet.js';
 export type {
+  OMSWalletAttestationPolicy,
   OMSWalletExtension,
   OMSWalletExtensionContext,
   OMSWalletExtensionMembers,
@@ -11,7 +12,10 @@ export { RemoteAccessClient } from './clients/remoteAccessClient.js';
 export type { RemoteAccessClientParams } from './clients/remoteAccessClient.js';
 export {
   OmsRelayOidcProviders,
+  X_ISSUER,
+  xOAuthProvider,
   type CustomOidcProviderConfig,
+  type OAuthIdentityType,
   type OmsRelayOidcProvider
 } from './oidc.js';
 export {
@@ -76,6 +80,7 @@ export type {
   ListRemoteAccessSessionsParams,
   PreparedRemoteTransaction,
   PrepareRemoteTransactionParams,
+  SignRemoteTypedDataParams,
   RegisteredRemoteCredential,
   RegisterRemoteCredentialParams,
   RemoteAccessSessionPage,
@@ -97,6 +102,8 @@ export type {
   IsValidTronMessageSignatureParams,
   IsValidTronTypedDataSignatureParams,
   OMSWalletEmailSessionAuth,
+  OMSWalletGuestSessionAuth,
+  OMSWalletOAuth2SessionAuth,
   OMSWalletOidcSessionAuth,
   OMSWalletOidcSessionAuthFlow,
   OMSWalletSessionAuth,
@@ -123,7 +130,8 @@ export type {
   WalletActivationResult,
   WalletImportRecipientKey,
   WalletSelectionBehavior,
-  WalletClient
+  WalletClient,
+  SignInAsGuestParams
 } from './wallet.js';
 export type {
   BalancesResult,
@@ -133,6 +141,7 @@ export type {
   GetSolanaBalancesParams,
   GetTronBalancesParams,
   GetTransactionHistoryParams,
+  IndexerNetworkError,
   IndexerNetworkType,
   MetadataOptions,
   NativeTokenBalance,
@@ -166,6 +175,7 @@ export type {
   AccessGrantPage,
   AuthorizeRemoteAccessParams,
   AuthorizedRemoteAccess,
+  ContractCallParamConstraint,
   DirectAccessGrant,
   ListAccessPageParams,
   ListAccessParams,
@@ -175,8 +185,22 @@ export type {
   RevokeAccessParams,
   SmartSessionGrant,
   SmartSessionGrantUsage,
+  SmartSessionRuleOperation,
+  SmartSessionUsageWindow,
+  TypedDataDomainPin,
+  TypedDataFieldConstraint,
   WalletCredential
 } from './types/accessGrant.js';
+export type {
+  CompleteEmailLinkParams,
+  CompleteOidcRedirectLinkParams,
+  LinkedAccount,
+  LinkOidcIdTokenParams,
+  OMSWalletIdentity,
+  StartEmailLinkParams,
+  StartOidcRedirectLinkParams,
+  UnlinkAccountParams
+} from './types/accounts.js';
 export type {
   FeeOptionWithBalance,
   SendContractTransactionParams,

@@ -32,7 +32,7 @@ describe('EVM contract calls', () => {
       status: 'pending',
       transaction: { to: usdc, value: '0', data }
     });
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
+    expect(h.remote.callsTo('Execute')).toHaveLength(1);
   });
 
   it('accepts pre-encoded calldata and a native value', async () => {
@@ -67,6 +67,23 @@ describe('EVM contract calls', () => {
     ).rejects.toMatchObject({ code: 'INVALID_CALL' });
     expect(h.remote.calls.some((c) => c.method === 'PrepareEthereumTransaction')).toBe(false);
   });
+
+  it.each([(2n ** 256n).toString(), '01', '-1', '1.5'])(
+    'rejects a call value of %s before contacting WaaS',
+    async (value) => {
+      const h = sdkHarness();
+      await expect(
+        h.client.evm.prepareCall({
+          idempotencyKey: 'bad-value-1',
+          chainId: 137 as const,
+          to: usdc,
+          data: '0x',
+          value
+        })
+      ).rejects.toMatchObject({ code: 'INVALID_AMOUNT' });
+      expect(h.remote.calls).toHaveLength(0);
+    }
+  );
 
   it('requires the function name to resolve to a function in the ABI', async () => {
     const h = sdkHarness();

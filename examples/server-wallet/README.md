@@ -66,7 +66,7 @@ Cloudflare evicts the idle object, in-memory handles go with it, as in a restart
 cd examples/server-wallet
 cp .env.local .dev.vars && pnpm dev:worker   # the Worker locally, on http://localhost:5191 (point
                                              # the issuer tunnel at 5191 if this server is the issuer)
-pnpm deploy                                  # builds, then wrangler deploy
+pnpm run deploy                              # builds, then wrangler deploy
 npx wrangler secret bulk secrets.json        # once: the .env.local values as a JSON object
 ```
 

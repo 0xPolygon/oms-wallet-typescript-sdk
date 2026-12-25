@@ -1,15 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { describeOperation } from '@polygonlabs/oms-server-wallet-sdk';
+import { UpstreamError, WalletError, describeOperation } from '@polygonlabs/oms-server-wallet-sdk';
 
-import { sdkHarness } from './helpers.js';
-
-const transfer = {
-  chainId: 137 as const,
-  to: '0x2222222222222222222222222222222222222222',
-  asset: 'native',
-  amount: '1000'
-};
+import { sdkHarness, EVM_TRANSFER } from './helpers.js';
+import type { ApiAccess } from '../src/apiAccess.js';
 
 async function editStored(
   store: ReturnType<typeof sdkHarness>['store'],
@@ -26,7 +20,7 @@ describe('EVM execution settlement', () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'refused-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     h.remote.evmExecuteRefusal = 7305;
     const failed = await h.client.evm.execute({
@@ -40,7 +34,7 @@ describe('EVM execution settlement', () => {
     });
     expect(describeOperation(failed).action).toBe('safe-to-reprepare');
     expect(await h.client.evm.getOperation('refused-1')).toMatchObject({ status: 'failed' });
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
+    expect(h.remote.callsTo('Execute')).toHaveLength(1);
     expect((await h.client.evm.listOperations({ status: 'open' })).items).toEqual([]);
   });
 
@@ -53,7 +47,7 @@ describe('EVM execution settlement', () => {
       const h = sdkHarness();
       const prepared = await h.client.evm.prepareTransfer({
         idempotencyKey: `uncertain-refusal-${code}`,
-        ...transfer
+        ...EVM_TRANSFER
       });
       h.remote.evmExecuteRefusal = code;
       const op = await h.client.evm.execute({
@@ -66,6 +60,106 @@ describe('EVM execution settlement', () => {
     }
   );
 
+  it.each([
+    [7315, 'GuardRejected'],
+    [7316, 'GuardUnavailable']
+  ])('records an Execute refused with %i (%s) as failed, provenUnsent', async (code) => {
+    const h = sdkHarness();
+    const prepared = await h.client.evm.prepareTransfer({
+      idempotencyKey: `guard-${code}`,
+      ...EVM_TRANSFER
+    });
+    h.remote.evmExecuteRefusal = code;
+    const op = await h.client.evm.execute({
+      idempotencyKey: `guard-${code}`,
+      reviewId: prepared.reviewId!
+    });
+    expect(op).toMatchObject({ status: 'failed', error: 'EXECUTE_REFUSED', provenUnsent: true });
+    expect(h.remote.callsTo('Execute')).toHaveLength(1);
+  });
+
+  it.each([
+    ['TransactionBroadcastFailed', () => new UpstreamError(7311, 'Execute')],
+    [
+      'no verified answer',
+      () => new WalletError('UPSTREAM_UNAVAILABLE', 'WaaS Execute request did not complete.', 502)
+    ]
+  ])('sends Execute again with the same txnId after %s', async (_name, failure) => {
+    const h = sdkHarness();
+    const prepared = await h.client.evm.prepareTransfer({
+      idempotencyKey: 'resend-1',
+      ...EVM_TRANSFER
+    });
+    const request = h.remote.request.bind(h.remote);
+    const executes: unknown[] = [];
+    h.remote.request = async (method, body, credential) => {
+      if (method === 'Execute') {
+        executes.push(body);
+        if (executes.length === 1) throw failure();
+      }
+      return request(method, body, credential);
+    };
+    const op = await h.client.evm.execute({
+      idempotencyKey: 'resend-1',
+      reviewId: prepared.reviewId!
+    });
+    expect(op.status).toBe('pending');
+    expect(executes).toHaveLength(2);
+    expect(executes[1]).toEqual(executes[0]);
+  });
+
+  it('takes API access again for each resend, in case the gateway refused the token', async () => {
+    const h = sdkHarness();
+    const prepared = await h.client.evm.prepareTransfer({
+      idempotencyKey: 'resend-token-1',
+      ...EVM_TRANSFER
+    });
+    let token = 'token-1';
+    h.remote.authorize = async () => ({ projectId: 'prj_test', token });
+    const request = h.remote.request.bind(h.remote);
+    const sent: string[] = [];
+    h.remote.request = async (method, body, credential, access?: ApiAccess) => {
+      if (method === 'Execute') {
+        sent.push((access ?? (await h.remote.authorize())).token);
+        if (sent.length === 1) {
+          token = 'token-2';
+          throw new WalletError('UPSTREAM_UNAVAILABLE', 'The gateway refused the token.', 502);
+        }
+      }
+      return request(method, body, credential);
+    };
+    const op = await h.client.evm.execute({
+      idempotencyKey: 'resend-token-1',
+      reviewId: prepared.reviewId!
+    });
+    expect(op.status).toBe('pending');
+    expect(sent).toEqual(['token-1', 'token-2']);
+  });
+
+  it('does not take a refusal after an earlier send as proof nothing was sent', async () => {
+    const h = sdkHarness();
+    const prepared = await h.client.evm.prepareTransfer({
+      idempotencyKey: 'resend-refused-1',
+      ...EVM_TRANSFER
+    });
+    const request = h.remote.request.bind(h.remote);
+    let executes = 0;
+    h.remote.request = async (method, body, credential) => {
+      if (method === 'Execute') {
+        executes += 1;
+        throw new UpstreamError(executes === 1 ? 7311 : 7206, method);
+      }
+      return request(method, body, credential);
+    };
+    const op = await h.client.evm.execute({
+      idempotencyKey: 'resend-refused-1',
+      reviewId: prepared.reviewId!
+    });
+    expect(executes).toBe(2);
+    expect(op.provenUnsent).toBe(false);
+    expect(op.status).not.toBe('failed');
+  });
+
   it('keeps a prepare that failed without a WaaS answer resumable under the same key', async () => {
     const h = sdkHarness();
     const request = h.remote.request.bind(h.remote);
@@ -75,22 +169,46 @@ describe('EVM execution settlement', () => {
       return request(method, body, credential);
     };
     await expect(
-      h.client.evm.prepareTransfer({ idempotencyKey: 'transient-1', ...transfer })
+      h.client.evm.prepareTransfer({ idempotencyKey: 'transient-1', ...EVM_TRANSFER })
     ).rejects.toThrow();
     const stuck = await h.client.evm.getOperation('transient-1');
     expect(stuck).toMatchObject({ status: 'preparing' });
     expect(describeOperation(stuck!).action).toBe('resume-original');
     drop = false;
     expect(
-      (await h.client.evm.prepareTransfer({ idempotencyKey: 'transient-1', ...transfer })).status
+      (await h.client.evm.prepareTransfer({ idempotencyKey: 'transient-1', ...EVM_TRANSFER }))
+        .status
     ).toBe('quoted');
   });
+
+  it.each([
+    ['prepareTransfer', 'PrepareEthereumTransaction', EVM_TRANSFER, 'quoted'],
+    ['signMessage', 'SignMessage', { chainId: 137 as const, message: 'hi' }, 'signed']
+  ] as const)(
+    'asks WaaS again when %s is repeated after a retryable refusal',
+    async (method, rpc, input, status) => {
+      const h = sdkHarness();
+      const request = h.remote.request.bind(h.remote);
+      let refusals = 1;
+      h.remote.request = async (called, body, credential) => {
+        if (called === rpc && refusals-- > 0) throw new UpstreamError(7316, called);
+        return request(called, body, credential);
+      };
+      const call = () =>
+        (h.client.evm[method] as (value: unknown) => Promise<unknown>)({
+          idempotencyKey: 'retry-same-key',
+          ...input
+        });
+      await expect(call()).rejects.toMatchObject({ retryable: true });
+      expect(await call()).toMatchObject({ status });
+    }
+  );
 
   it('treats a TransactionFailed status read as no information and keeps waiting', async () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'flaky-read-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     await h.client.evm.execute({ idempotencyKey: 'flaky-read-1', reviewId: prepared.reviewId! });
     h.remote.evmStatusError = 7306;
@@ -112,7 +230,7 @@ describe('EVM execution settlement', () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'ambiguous-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     h.remote.evmExecuteRefusal = 7309;
     expect(
@@ -151,14 +269,14 @@ describe('EVM execution settlement', () => {
     const settled = await h.create().evm.refreshOperation('ambiguous-1');
     expect(settled).toMatchObject({ status: 'executed', txnHash: `0x${'ab'.repeat(32)}` });
     expect((await h.client.evm.listOperations({ status: 'open' })).items).toEqual([]);
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
+    expect(h.remote.callsTo('Execute')).toHaveLength(1);
   });
 
   it('keeps a known claim when a later status read is stale', async () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'claimed-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     expect(
       (await h.client.evm.execute({ idempotencyKey: 'claimed-1', reviewId: prepared.reviewId! }))
@@ -178,7 +296,7 @@ describe('EVM execution settlement', () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'expired-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     await editStored(h.store, 'expired-1', (op) => {
       op.quote.expiresAt = new Date(0).toISOString();
@@ -191,7 +309,7 @@ describe('EVM execution settlement', () => {
     const op = await h.client.evm.getOperation('expired-1');
     expect(op).toMatchObject({ status: 'expired', error: 'QUOTE_EXPIRED', provenUnsent: true });
     expect(describeOperation(op!).action).toBe('safe-to-reprepare');
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(0);
+    expect(h.remote.callsTo('Execute')).toHaveLength(0);
   });
 });
 
@@ -218,14 +336,14 @@ describe('EVM operation records', () => {
       status: 'failed',
       error: 'SIGNATURE_INVALID'
     });
-    expect(h.remote.calls.filter((c) => c.method === 'SignMessage')).toHaveLength(1);
+    expect(h.remote.callsTo('SignMessage')).toHaveLength(1);
   });
 
   it('lists only open operations with pagination, building the index from existing records once', async () => {
     const h = sdkHarness();
     const prepared = await h.client.evm.prepareTransfer({
       idempotencyKey: 'open-op-1',
-      ...transfer
+      ...EVM_TRANSFER
     });
     await h.client.evm.signMessage({
       idempotencyKey: 'closed-op-1',
@@ -253,7 +371,7 @@ describe('EVM operation records', () => {
 describe('open operation index', () => {
   it('lists a new operation as open before its record is written', async () => {
     const h = sdkHarness();
-    await h.client.evm.prepareTransfer({ idempotencyKey: 'open-op-a1', ...transfer });
+    await h.client.evm.prepareTransfer({ idempotencyKey: 'open-op-a1', ...EVM_TRANSFER });
     expect((await h.client.evm.listOperations({ status: 'open' })).items).toHaveLength(1);
     const write = h.store.write.bind(h.store);
     h.store.write = async (key, value) => {
@@ -261,7 +379,7 @@ describe('open operation index', () => {
       return write(key, value);
     };
     await expect(
-      h.client.evm.prepareTransfer({ idempotencyKey: 'open-op-b2', ...transfer })
+      h.client.evm.prepareTransfer({ idempotencyKey: 'open-op-b2', ...EVM_TRANSFER })
     ).rejects.toThrow();
     expect(JSON.parse((await h.store.read('openOperationIndex'))!).ids).toEqual([
       'open-op-a1',
@@ -470,7 +588,7 @@ describe('chunked operation index and crash recovery', () => {
       chainId: 137 as const,
       message: 'done'
     });
-    await h.client.evm.prepareTransfer({ idempotencyKey: 'prune-op-2', ...transfer });
+    await h.client.evm.prepareTransfer({ idempotencyKey: 'prune-op-2', ...EVM_TRANSFER });
     // Simulate a crash after operation:prune-op-1 became signed, before removeOpenOperation ran.
     await h.store.write(
       'openOperationIndex',

@@ -10,6 +10,8 @@ import {
   stringToHex
 } from 'viem';
 
+import { OMSWalletTransactionError, TransactionStatus } from '@polygonlabs/oms-wallet';
+
 import type {
   MaybePromise,
   OMSWalletConnectorParameters,
@@ -22,6 +24,7 @@ import type {
 
 type ProviderEvent = 'accountsChanged' | 'chainChanged' | 'connect' | 'disconnect' | 'message';
 type ProviderListener = (...args: unknown[]) => void;
+export type ProviderListeners = Map<ProviderEvent, Set<ProviderListener>>;
 
 export class OMSWalletProviderRpcError extends Error {
   constructor(
@@ -34,39 +37,29 @@ export class OMSWalletProviderRpcError extends Error {
   }
 }
 
+/** What the provider takes from the connector that creates it. */
+interface OMSWalletProviderHost {
+  getOmsWallet: () => MaybePromise<OMSWalletLike>;
+  getChainId: () => number;
+  syncChainId: (chainId: number) => void;
+  getNetworks: () => readonly OMSWalletNetwork[];
+  isChainConfigured: (chainId: number) => boolean;
+  connectWallet: (parameters?: { isReconnecting?: boolean }) => Promise<readonly Address[]>;
+  accounts: () => Promise<readonly Address[]>;
+  /** Shared by the connector's providers, so each of them reports the session. */
+  sessionListeners: ProviderListeners;
+}
+
 export class OMSWalletProvider {
-  readonly #listeners = new Map<ProviderEvent, Set<ProviderListener>>();
+  readonly #chainListeners = new Set<ProviderListener>();
 
   // Real private fields: code holding the provider cannot reach the wallet through them.
   readonly #params: OMSWalletConnectorParameters;
-  readonly #getOmsWallet: () => MaybePromise<OMSWalletLike>;
-  readonly #getChainId: () => number;
-  readonly #syncChainId: (chainId: number) => void;
-  readonly #getNetworks: () => MaybePromise<readonly OMSWalletNetwork[]>;
-  readonly #isChainConfigured: (chainId: number) => boolean;
-  readonly #connectWallet: (parameters?: {
-    isReconnecting?: boolean;
-  }) => Promise<readonly Address[]>;
-  readonly #accounts: () => Promise<readonly Address[]>;
+  readonly #host: OMSWalletProviderHost;
 
-  constructor(
-    params: OMSWalletConnectorParameters,
-    getOmsWallet: () => MaybePromise<OMSWalletLike>,
-    getChainId: () => number,
-    syncChainId: (chainId: number) => void,
-    getNetworks: () => MaybePromise<readonly OMSWalletNetwork[]>,
-    isChainConfigured: (chainId: number) => boolean,
-    connectWallet: (parameters?: { isReconnecting?: boolean }) => Promise<readonly Address[]>,
-    accounts: () => Promise<readonly Address[]>
-  ) {
+  constructor(params: OMSWalletConnectorParameters, host: OMSWalletProviderHost) {
     this.#params = params;
-    this.#getOmsWallet = getOmsWallet;
-    this.#getChainId = getChainId;
-    this.#syncChainId = syncChainId;
-    this.#getNetworks = getNetworks;
-    this.#isChainConfigured = isChainConfigured;
-    this.#connectWallet = connectWallet;
-    this.#accounts = accounts;
+    this.#host = host;
   }
 
   on(event: ProviderEvent, listener: ProviderListener): this {
@@ -88,13 +81,13 @@ export class OMSWalletProvider {
   async request({ method, params }: { method: string; params?: unknown }): Promise<unknown> {
     switch (method) {
       case 'eth_chainId':
-        return numberToHex(this.#getChainId());
+        return numberToHex(this.#host.getChainId());
       case 'net_version':
-        return String(this.#getChainId());
+        return String(this.#host.getChainId());
       case 'eth_accounts':
-        return this.#accounts();
+        return this.#host.accounts();
       case 'eth_requestAccounts':
-        return this.#connectWallet();
+        return this.#host.connectWallet();
       case 'personal_sign':
         return this.signMessage(params);
       case 'eth_sign':
@@ -116,31 +109,41 @@ export class OMSWalletProvider {
   }
 
   private async requireAccount(): Promise<Address> {
-    const [account] = await this.#accounts();
+    const [account] = await this.#host.accounts();
     if (!account) {
-      throw new OMSWalletProviderRpcError(4100, 'No active OMS Wallet session.');
+      throw new OMSWalletProviderRpcError(
+        4100,
+        'No active OMS Wallet session. Sign in first with wallet.startEmailAuth or wallet.signInAsGuest.'
+      );
     }
     return account;
   }
 
   private async signMessage(params: unknown): Promise<string> {
     const [message, account] = paramsAsTuple(params, 'personal_sign');
-    await this.requireMatchingAccount(account, 'personal_sign');
-    const omsWallet = await this.#getOmsWallet();
-    return omsWallet.wallet.signMessage({
-      network: await this.currentNetwork(),
-      message: normalizeMessage(message)
-    });
+    const signer = await this.requireMatchingAccount(account, 'personal_sign');
+    const omsWallet = await this.#host.getOmsWallet();
+    const input = { network: this.currentNetwork(), message: normalizeMessage(message) };
+    requireStillActive(omsWallet, signer, 'personal_sign');
+    return omsWallet.wallet.signMessage(input);
   }
 
   private async signTypedData(params: unknown): Promise<string> {
     const [account, typedData] = paramsAsTuple(params, 'eth_signTypedData_v4');
-    await this.requireMatchingAccount(account, 'eth_signTypedData_v4');
-    const omsWallet = await this.#getOmsWallet();
-    return omsWallet.wallet.signTypedData({
-      network: await this.currentNetwork(),
-      typedData: normalizeTypedData(typedData)
-    });
+    const signer = await this.requireMatchingAccount(account, 'eth_signTypedData_v4');
+    const omsWallet = await this.#host.getOmsWallet();
+    const input = {
+      network: this.currentNetwork(),
+      typedData: parseTypedData(typedData)
+    };
+    if (namesAsVerifyingContract(input.typedData, signer)) {
+      throw invalidParams(
+        'eth_signTypedData_v4 is refused when domain.verifyingContract is the connected account: ' +
+          'such a signature can act for the wallet itself.'
+      );
+    }
+    requireStillActive(omsWallet, signer, 'eth_signTypedData_v4');
+    return omsWallet.wallet.signTypedData(input);
   }
 
   private async sendTransaction(params: unknown): Promise<Hex> {
@@ -151,43 +154,39 @@ export class OMSWalletProvider {
       throw invalidParams('eth_sendTransaction requires a transaction object.');
     }
     assertKnownTransactionFields(request);
-    await this.requireMatchingAccount(request.from, 'eth_sendTransaction');
-    if (!request.to || !isAddress(request.to)) {
+    const sender = await this.requireMatchingAccount(request.from, 'eth_sendTransaction');
+    if (!request.to || !isAddress(request.to, { strict: false })) {
       throw unsupportedMethod(
         'eth_sendTransaction without a recipient address; contract deployment is not supported by the current OMS Wallet SDK'
       );
     }
 
-    const omsWallet = await this.#getOmsWallet();
+    const omsWallet = await this.#host.getOmsWallet();
     const transactionChainId =
-      request.chainId === undefined ? this.#getChainId() : normalizeChainId(request.chainId);
-    const network = await this.requireNetwork(transactionChainId);
+      request.chainId === undefined ? this.#host.getChainId() : normalizeChainId(request.chainId);
+    const network = this.requireNetwork(transactionChainId);
     const transactionOptions = await this.resolveTransactionOptions(request, transactionChainId);
     if ((transactionOptions as { waitForStatus?: unknown } | undefined)?.waitForStatus === false) {
       throw invalidParams(
         'waitForStatus: false is not supported by the OMS Wallet wagmi connector because wagmi sendTransaction must return an EVM transaction hash.'
       );
     }
-    const transactionBase = {
+    const transfer = {
       network,
-      to: getAddress(request.to),
+      // A wrong checksum must reach the SDK, which refuses it.
+      to: isAddress(request.to) ? getAddress(request.to) : request.to,
       ...transactionOptions,
-      waitForStatus: true
+      waitForStatus: true,
+      value: request.value === undefined ? 0n : normalizeValue(request.value)
     } as const;
-    const value = request.value === undefined ? 0n : normalizeValue(request.value);
+    requireStillActive(omsWallet, sender, 'eth_sendTransaction');
     let response: OMSWalletSendTransactionResponse;
     try {
+      // Two calls because `sendTransaction` is overloaded on whether there is `data`.
       response =
         request.data === undefined
-          ? await omsWallet.wallet.sendTransaction({
-              ...transactionBase,
-              value
-            })
-          : await omsWallet.wallet.sendTransaction({
-              ...transactionBase,
-              value,
-              data: request.data
-            });
+          ? await omsWallet.wallet.sendTransaction(transfer)
+          : await omsWallet.wallet.sendTransaction({ ...transfer, data: request.data });
     } catch (error) {
       throw transactionFailed(error);
     }
@@ -196,7 +195,7 @@ export class OMSWalletProvider {
       throw new OMSWalletProviderRpcError(
         -32603,
         missingTransactionHashMessage(response),
-        response
+        response.status === TransactionStatus.Failed ? response : unconfirmed(response.txnId)
       );
     }
 
@@ -208,21 +207,21 @@ export class OMSWalletProvider {
       { chainId?: Hex | number | string }
     ];
     const chainId = normalizeChainId(request?.chainId);
-    if (!this.#isChainConfigured(chainId)) {
+    if (!this.#host.isChainConfigured(chainId)) {
       throw new OMSWalletProviderRpcError(4901, `Chain ${chainId} is not configured in wagmi.`);
     }
-    await this.requireNetwork(chainId);
-    this.#syncChainId(chainId);
+    this.requireNetwork(chainId);
+    this.#host.syncChainId(chainId);
     this.emit('chainChanged', numberToHex(chainId));
     return null;
   }
 
-  private async currentNetwork(): Promise<OMSWalletNetwork> {
-    return this.requireNetwork(this.#getChainId());
+  private currentNetwork(): OMSWalletNetwork {
+    return this.requireNetwork(this.#host.getChainId());
   }
 
-  private async requireNetwork(chainId: number): Promise<OMSWalletNetwork> {
-    const network = (await this.#getNetworks()).find((candidate) => candidate.id === chainId);
+  private requireNetwork(chainId: number): OMSWalletNetwork {
+    const network = this.#host.getNetworks().find((candidate) => candidate.id === chainId);
     if (!network) {
       throw new OMSWalletProviderRpcError(4901, `OMS does not support chain ${chainId}.`);
     }
@@ -241,10 +240,11 @@ export class OMSWalletProvider {
   }
 
   private listenersFor(event: ProviderEvent): Set<ProviderListener> {
-    let listeners = this.#listeners.get(event);
+    if (event === 'chainChanged') return this.#chainListeners;
+    let listeners = this.#host.sessionListeners.get(event);
     if (!listeners) {
       listeners = new Set();
-      this.#listeners.set(event, listeners);
+      this.#host.sessionListeners.set(event, listeners);
     }
     return listeners;
   }
@@ -319,14 +319,57 @@ function normalizeMessage(message: unknown): string {
   }
 }
 
-function normalizeTypedData(typedData: unknown): unknown {
-  if (typeof typedData !== 'string') {
-    return typedData;
-  }
+/**
+ * A string is signed as the object it parses to, so what is checked is what is signed. Parsing
+ * rounds a number that is not a safe integer, so one is refused.
+ */
+function parseTypedData(typedData: unknown): unknown {
+  if (typeof typedData !== 'string') return typedData;
   try {
-    return JSON.parse(typedData);
-  } catch {
+    return JSON.parse(typedData, (_key, value: unknown) => {
+      if (typeof value === 'number' && !Number.isSafeInteger(value)) {
+        throw invalidParams(
+          'Typed data numbers must be safe integers; pass any other number as a string.'
+        );
+      }
+      return value;
+    });
+  } catch (error) {
+    if (error instanceof OMSWalletProviderRpcError) throw error;
     throw invalidParams('Typed data must be JSON when passed as a string.');
+  }
+}
+
+function namesAsVerifyingContract(typedData: unknown, account: Address): boolean {
+  return valuesOfKey(typedData, 'domain')
+    .flatMap((domain) => valuesOfKey(domain, 'verifyingcontract'))
+    .some(
+      (contract) => typeof contract === 'string' && contract.toLowerCase() === account.toLowerCase()
+    );
+}
+
+/** WaaS matches JSON keys ignoring case. */
+function valuesOfKey(value: unknown, lowerCaseKey: string): unknown[] {
+  return Object.entries(value ?? {})
+    .filter(([key]) => key.toLowerCase() === lowerCaseKey)
+    .map(([, entry]) => entry);
+}
+
+/**
+ * The SDK call acts for the wallet active when it is made, so this runs with no `await` between it
+ * and that call.
+ */
+function requireStillActive(omsWallet: OMSWalletLike, account: Address, method: string): void {
+  const active = omsWallet.wallet.activeWallet;
+  if (
+    active?.type !== 'ethereum' ||
+    !isAddress(active.address) ||
+    getAddress(active.address) !== account
+  ) {
+    throw new OMSWalletProviderRpcError(
+      4100,
+      `The active OMS Wallet changed while ${method} was being prepared.`
+    );
   }
 }
 
@@ -343,18 +386,25 @@ function missingTransactionHashMessage(response: { txnId?: unknown }): string {
   return `OMS transaction did not produce the EVM transaction hash required by wagmi sendTransaction.${suffix}`;
 }
 
+function unconfirmed(txnId: string): OMSWalletTransactionError {
+  return new OMSWalletTransactionError({
+    code: 'OMS_TRANSACTION_EXECUTION_UNCONFIRMED',
+    operation: 'wallet.sendTransaction',
+    txnId,
+    retryable: false,
+    message:
+      'The transaction has no hash yet and may still execute. Do not send it again; check ' +
+      'getTransactionStatus with its txnId.'
+  });
+}
+
 function transactionFailed(error: unknown): OMSWalletProviderRpcError {
   if (error instanceof OMSWalletProviderRpcError) {
     return error;
   }
-  return new OMSWalletProviderRpcError(-32603, errorMessage(error), error);
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
-  return 'OMS Wallet transaction failed.';
+  const message =
+    error instanceof Error && error.message ? error.message : 'OMS Wallet transaction failed.';
+  return new OMSWalletProviderRpcError(-32603, message, error);
 }
 
 function isQuantity(value: unknown): value is Hex {

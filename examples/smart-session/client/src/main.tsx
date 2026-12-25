@@ -36,7 +36,7 @@ import {
   getSmartSessionNetwork,
   SMART_SESSION_NETWORKS
 } from '../../shared/networks';
-import { createSmartSessionGrants } from '../../shared/permissions';
+import { createSmartSessionGrants, recipientList } from '../../shared/permissions';
 import polygonPolIconUrl from './assets/polygon-pol.svg';
 import polygonUsdtIconUrl from './assets/polygon-usdt.svg';
 import { resolveBalanceUsd } from './portfolio';
@@ -122,7 +122,9 @@ function App() {
   const loginMethod =
     sessionAuth?.type === 'email'
       ? 'Email'
-      : (sessionAuth?.providerLabel ?? sessionAuth?.provider ?? 'OIDC');
+      : sessionAuth?.type === 'guest'
+        ? 'Guest'
+        : (sessionAuth?.providerLabel ?? sessionAuth?.provider ?? 'OIDC');
   const loginIdentity = sessionAuth
     ? [loginMethod, sessionAuth.email].filter(Boolean).join(' — ')
     : '';
@@ -1173,8 +1175,14 @@ function formatApprovedGrant(grant: SmartSessionGrant, chainId?: number): string
     const allowance = network
       ? `${formatUnits(grant.limit, nativeAsset?.decimals ?? 18)} ${network.nativeTokenSymbol}`
       : `${grant.limit.toString()} native-token units`;
-    return `Send up to ${allowance} on ${chain} to ${shortAddress(grant.to)}`;
+    const receivers =
+      grant.to === undefined
+        ? 'any receiver'
+        : recipientList(grant.to).map(shortAddress).join(', ');
+    return `Send up to ${allowance} on ${chain} to ${receivers}`;
   }
+
+  if (grant.kind !== 'erc20Transfer') return `A ${grant.kind} permission on ${chain}`;
 
   const asset = configuredNetwork?.assetIds
     .map((assetId) => getSmartSessionAsset(configuredNetwork.id, assetId))

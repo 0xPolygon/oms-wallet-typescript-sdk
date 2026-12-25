@@ -1,23 +1,15 @@
 import { hashTypedData } from 'viem';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import {
-  UpstreamError,
   type TronCallInput,
   type TronTransferInput,
   type TypedDataInput
 } from '@polygonlabs/oms-server-wallet-sdk';
 
-import { hexToTron, tronToHex } from '../src/internal/protocol/addresses.js';
+import { tronToHex } from '../src/internal/protocol/addresses.js';
 import { validateTronTypedData } from '../src/typed-data.js';
-import {
-  SOLANA_ADDRESS,
-  TRON_ADDRESS,
-  TRON_RECIPIENT,
-  TRON_TXID,
-  sdkHarness,
-  testIndexer
-} from './helpers.js';
+import { TRON_ADDRESS, TRON_RECIPIENT, TRON_TXID, sdkHarness } from './helpers.js';
 
 const usdt = 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf';
 const transfer = {
@@ -36,22 +28,22 @@ const call = {
     { type: 'uint256', value: '2500000' }
   ]
 };
-const calls = (h: ReturnType<typeof sdkHarness>, method: string) =>
-  h.remote.calls.filter((entry) => entry.method === method);
 
 describe('Tron transfers, calls and fees', () => {
   it('sends a sponsored TRX transfer in native mode without a fee option', async () => {
     const h = sdkHarness();
     const op = await h.client.tron.sendTransfer({ idempotencyKey: 'trx-send-1', ...transfer });
-    expect(calls(h, 'CreateWallet').map((entry) => entry.body.networkFamily)).toEqual(['tron']);
-    expect(calls(h, 'PrepareTronTransaction')[0].body).toEqual({
+    expect(h.remote.callsTo('CreateWallet').map((entry) => entry.body.networkFamily)).toEqual([
+      'tron'
+    ]);
+    expect(h.remote.callsTo('PrepareTronTransaction')[0].body).toEqual({
       network: 'tron:nile',
       walletId: 'wallet-trx',
       to: TRON_RECIPIENT,
       value: '1500000',
       mode: 'native'
     });
-    expect(calls(h, 'Execute')[0].body).toEqual({ txnId: 'trx-txn-1' });
+    expect(h.remote.callsTo('Execute')[0].body).toEqual({ txnId: 'trx-txn-1' });
     expect(op).toMatchObject({
       family: 'tron',
       kind: 'transfer',
@@ -73,7 +65,7 @@ describe('Tron transfers, calls and fees', () => {
       ...tokenTransfer,
       amount: (2n ** 255n).toString()
     });
-    expect(calls(h, 'PrepareTronContractCall')[0].body).toEqual({
+    expect(h.remote.callsTo('PrepareTronContractCall')[0].body).toEqual({
       network: 'tron:nile',
       walletId: 'wallet-trx',
       contract: usdt,
@@ -90,7 +82,7 @@ describe('Tron transfers, calls and fees', () => {
       transfer: { asset: usdt, to: TRON_RECIPIENT, amount: (2n ** 255n).toString() }
     });
     expect(prepared.call).toBeUndefined();
-    expect(calls(h, 'PrepareTronTransaction')).toHaveLength(0);
+    expect(h.remote.callsTo('PrepareTronTransaction')).toHaveLength(0);
   });
 
   it('refuses to pay TRX unless the caller sets maxQuotedFee', async () => {
@@ -106,7 +98,7 @@ describe('Tron transfers, calls and fees', () => {
       error: 'SPONSORSHIP_REQUIRED',
       provenUnsent: true
     });
-    expect(calls(h, 'Execute')).toHaveLength(0);
+    expect(h.remote.callsTo('Execute')).toHaveLength(0);
   });
 
   it('pays the quoted TRX fee within maxQuotedFee and selects it on Execute', async () => {
@@ -119,7 +111,7 @@ describe('Tron transfers, calls and fees', () => {
     });
     expect(op).toMatchObject({ status: 'pending', maxQuotedFee: '345000' });
     expect(op.fee).toMatchObject({ token: { symbol: 'TRX' }, value: '345000' });
-    expect(calls(h, 'Execute')[0].body).toEqual({
+    expect(h.remote.callsTo('Execute')[0].body).toEqual({
       txnId: 'trx-txn-1',
       feeOption: { token: 'TRX', index: 0 }
     });
@@ -136,8 +128,57 @@ describe('Tron transfers, calls and fees', () => {
         maxQuotedFee: '345000'
       })
     ).rejects.toMatchObject({ code: 'FEE_LIMIT_EXCEEDED' });
-    expect(calls(h, 'Execute')).toHaveLength(0);
+    expect(h.remote.callsTo('Execute')).toHaveLength(0);
   });
+
+  it('sends maxBurn and executes a quote that fits it', async () => {
+    const h = sdkHarness();
+    const op = await h.client.tron.sendTransfer({
+      idempotencyKey: 'trx-burn-1',
+      ...transfer,
+      maxBurn: '500000'
+    });
+    expect(h.remote.callsTo('PrepareTronTransaction')[0].body).toMatchObject({ maxBurn: '500000' });
+    expect(op).toMatchObject({ status: 'pending', maxBurn: '500000' });
+    await h.client.tron.sendCall({ idempotencyKey: 'trx-burn-2', ...call, maxBurn: '700000' });
+    expect(h.remote.callsTo('PrepareTronContractCall')[0].body).toMatchObject({
+      maxBurn: '700000'
+    });
+  });
+
+  it.each([
+    // A malformed answer is retryable, so the operation stays resumable.
+    ['WaaS omits the applied cap', null, 'INVALID_RESPONSE', { status: 'preparing' }],
+    [
+      'WaaS reports a cap above it',
+      '500001',
+      'FEE_LIMIT_EXCEEDED',
+      { status: 'failed', error: 'FEE_LIMIT_EXCEEDED' }
+    ]
+  ])('refuses a maxBurn quote when %s, with nothing sent', async (_, quoted, code, stored) => {
+    const h = sdkHarness();
+    h.remote.tronQuotedMaxBurn = quoted;
+    await expect(
+      h.client.tron.sendTransfer({ idempotencyKey: 'trx-burn-3', ...transfer, maxBurn: '500000' })
+    ).rejects.toMatchObject({ code });
+    expect(await h.client.tron.getOperation('trx-burn-3')).toMatchObject(stored);
+    expect(h.remote.callsTo('Execute')).toHaveLength(0);
+  });
+
+  it.each(['0', '-1', '1.5', 'abc', 5])(
+    'rejects maxBurn %s before any request',
+    async (maxBurn) => {
+      const h = sdkHarness();
+      await expect(
+        h.client.tron.sendTransfer({
+          idempotencyKey: 'trx-burn-4',
+          ...transfer,
+          maxBurn: maxBurn as string
+        })
+      ).rejects.toMatchObject({ code: 'INVALID_FEE' });
+      expect(h.remote.calls).toHaveLength(0);
+    }
+  );
 
   it('records a fee re-priced above the quote at Execute as failed, with nothing sent', async () => {
     const h = sdkHarness();
@@ -173,7 +214,14 @@ describe('Tron transfers, calls and fees', () => {
   it.each([
     ['an EVM recipient', { to: '0x2222222222222222222222222222222222222222' }, 'INVALID_ADDRESS'],
     ['the token contract as recipient', { asset: TRON_RECIPIENT }, 'INVALID_ADDRESS'],
-    ['a TRX amount from 2^63', { amount: (2n ** 63n).toString() }, 'INVALID_AMOUNT']
+    ['a TRX amount from 2^63', { amount: (2n ** 63n).toString() }, 'INVALID_AMOUNT'],
+    ['a zero amount', { amount: '0' }, 'INVALID_AMOUNT'],
+    [
+      'a TRC-20 amount from 2^256',
+      { asset: 'TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf', amount: (2n ** 256n).toString() },
+      'INVALID_AMOUNT'
+    ],
+    ['a maxBurn from 2^63', { maxBurn: (2n ** 63n).toString() }, 'INVALID_FEE']
   ])('rejects a transfer with %s before contacting WaaS', async (_, change, code) => {
     const h = sdkHarness();
     await expect(
@@ -231,8 +279,8 @@ describe('Tron transfers, calls and fees', () => {
         data: '0x'
       })
     ).rejects.toMatchObject({ code: 'INVALID_CALL' });
-    expect(calls(h, 'PrepareTronTransaction')).toHaveLength(0);
-    expect(calls(h, 'PrepareTronContractCall')).toHaveLength(0);
+    expect(h.remote.callsTo('PrepareTronTransaction')).toHaveLength(0);
+    expect(h.remote.callsTo('PrepareTronContractCall')).toHaveLength(0);
   });
 });
 

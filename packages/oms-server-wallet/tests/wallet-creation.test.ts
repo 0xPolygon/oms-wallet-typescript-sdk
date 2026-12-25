@@ -3,23 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { UpstreamError, WalletError } from '@polygonlabs/oms-server-wallet-sdk';
 
 import { createServerWalletInternal } from '../src/wallet.js';
-import { FakeWaas, SOLANA_ADDRESS, TEST_API_KEYS, sdkHarness } from './helpers.js';
+import { EVM_TRANSFER, FakeWaas, TEST_API_KEYS, sdkHarness, testOidc } from './helpers.js';
 
 const oidc = {
   subject: 'customer-1',
-  issuer: 'https://issuer.example',
-  audience: 'oms-server-wallet',
-  getIdToken: async () => ({
-    token: `fixture-${crypto.randomUUID()}`,
-    expiresAt: Math.floor(Date.now() / 1000) + 300
-  })
+  ...testOidc
 };
 const ephemeral = (remote: FakeWaas) =>
   createServerWalletInternal(
     { ...TEST_API_KEYS, oidc, storage: 'memory' },
     { transport: remote, creationRecheckDelaysMs: [0, 0, 0] }
   );
-const creates = (remote: FakeWaas) => remote.calls.filter((call) => call.method === 'CreateWallet');
+const creates = (remote: FakeWaas) => remote.callsTo('CreateWallet');
 const duplicateEvm = {
   id: 'wallet-2',
   address: '0x2222222222222222222222222222222222222222',
@@ -140,8 +135,7 @@ describe('identities with more than one wallet per family', () => {
 });
 
 describe('wallets never get stuck', () => {
-  const signIns = (remote: FakeWaas) =>
-    remote.calls.filter((call) => call.method === 'CompleteAuth').length;
+  const signIns = (remote: FakeWaas) => remote.callsTo('CompleteAuth').length;
   /** CreateWallet for Solana fails with no answer and creates nothing while `drop` is set. */
   const loseSolanaCreates = (remote: FakeWaas) => {
     const state = { attempts: 0, drop: true };
@@ -169,6 +163,20 @@ describe('wallets never get stuck', () => {
     expect(creates(h.remote)).toHaveLength(2);
   });
 
+  it('finds the wallet a PreconditionFailed create stored, instead of creating a second', async () => {
+    const h = sdkHarness();
+    const request = h.remote.request.bind(h.remote);
+    h.remote.request = async (method, body, credential) => {
+      const response = await request(method, body, credential);
+      // WaaS stores the wallet, then fails to grant the credential access to it.
+      if (method === 'CreateWallet') throw new UpstreamError(7206, method);
+      return response;
+    };
+    const created = await h.client.createOrRestore({ families: ['solana'] });
+    expect(created.wallets.solana?.id).toBe('wallet-sol');
+    expect(creates(h.remote)).toHaveLength(1);
+  });
+
   it('creates again two minutes after a create with no answer, when no wallet appeared', async () => {
     let now = Date.now();
     const h = sdkHarness({ clock: () => now });
@@ -188,6 +196,35 @@ describe('wallets never get stuck', () => {
     expect(created.creationUncertain).toBe(false);
     expect(lost.attempts).toBe(2);
   });
+
+  it.each([
+    ['a refusal', 7101, 'UPSTREAM_ERROR'],
+    ['no answer', undefined, 'CREATION_UNCERTAIN']
+  ])(
+    'keeps a quoted transaction executable after a create for another family ends in %s',
+    async (_, refusal, code) => {
+      const h = sdkHarness();
+      const lost = loseSolanaCreates(h.remote);
+      lost.drop = refusal === undefined;
+      h.remote.createRefusal = undefined;
+      await h.client.createOrRestore();
+      const quoted = await h.client.evm.prepareTransfer({
+        idempotencyKey: 'quoted-before-create',
+        ...EVM_TRANSFER
+      });
+      h.remote.createRefusal = refusal;
+      await expect(h.client.createOrRestore({ families: ['solana'] })).rejects.toMatchObject({
+        code
+      });
+      expect(
+        await h.client.evm.execute({
+          idempotencyKey: 'quoted-before-create',
+          reviewId: quoted.reviewId!
+        })
+      ).toMatchObject({ status: 'pending' });
+      expect(signIns(h.remote)).toBe(1);
+    }
+  );
 
   it('keeps other families working without signing in again while a create is uncertain', async () => {
     const h = sdkHarness();

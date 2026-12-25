@@ -1,18 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import {
-  EVM_NETWORKS,
-  SOLANA_NETWORKS,
-  TRON_NETWORKS,
-  isSupportedEvmChainId,
-  isWalletErrorCode,
   createServerWallet,
   createServerWalletService,
   createSingleProcessExecutor,
   createSingleProcessExecutorPool,
   describeOperation,
-  isUpstreamError,
-  isWalletError,
   UpstreamError,
   WalletError,
   type NamespacedStateStore,
@@ -35,8 +28,7 @@ import {
   SOLANA_RECIPIENT,
   TEST_API_KEYS,
   TRON_RECIPIENT,
-  sdkHarness,
-  testIndexer
+  sdkHarness
 } from './helpers.js';
 import { MemorySwapStore, SWAP_ENCRYPTION_KEY, swapHarness } from './swap-harness.js';
 
@@ -156,7 +148,7 @@ describe('approval mode, reviewId binding, and submissionMode isolation', () => 
     await expect(
       h.client.evm.execute({ idempotencyKey: 'review-check-1', reviewId: 'wrong-review-id' })
     ).rejects.toMatchObject({ code: 'STALE_REVIEW' });
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(0);
+    expect(h.remote.callsTo('Execute')).toHaveLength(0);
     const executed = await h.client.evm.execute({
       idempotencyKey: 'review-check-1',
       reviewId: prepared.reviewId!
@@ -211,7 +203,7 @@ describe('approval mode, reviewId binding, and submissionMode isolation', () => 
     await expect(
       h.create().tron.sendTransfer({ idempotencyKey: 'review-only-trx', ...trx })
     ).rejects.toMatchObject({ code: 'APPROVAL_REQUIRED' });
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(0);
+    expect(h.remote.callsTo('Execute')).toHaveLength(0);
   });
 
   it('allows an immediate send retry to resume its own unsubmitted quote after a crash, and reconciles only once submitting', async () => {
@@ -230,7 +222,7 @@ describe('approval mode, reviewId binding, and submissionMode isolation', () => 
       h.client.evm.sendTransfer({ idempotencyKey: 'imm-crash-1', ...evmTransfer })
     ).rejects.toThrow('Crash before submit');
     expect((await h.client.evm.getOperation('imm-crash-1'))?.status).toBe('quoted');
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(0);
+    expect(h.remote.callsTo('Execute')).toHaveLength(0);
 
     // Retry immediate send after restart: resumes its own quote and submits once.
     failOnExecuteWrite = false;
@@ -239,7 +231,7 @@ describe('approval mode, reviewId binding, and submissionMode isolation', () => 
       ...evmTransfer
     });
     expect(submitted.status).toBe('pending');
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
+    expect(h.remote.callsTo('Execute')).toHaveLength(1);
 
     // Retrying again only reconciles.
     h.remote.txnStatus = 'executed';
@@ -248,7 +240,7 @@ describe('approval mode, reviewId binding, and submissionMode isolation', () => 
       ...evmTransfer
     });
     expect(settled.status).toBe('executed');
-    expect(h.remote.calls.filter((c) => c.method === 'Execute')).toHaveLength(1);
+    expect(h.remote.callsTo('Execute')).toHaveLength(1);
   });
 });
 
@@ -544,11 +536,11 @@ describe('observation, waitForOperation, describeOperation, indexer facet, and e
     expect(
       (await h.client.evm.prepareTransfer({ idempotencyKey: 'cancel-me-1', ...transfer })).status
     ).toBe('cancelled');
-    const executes = h.remote.calls.filter((call) => call.method === 'Execute').length;
+    const executes = h.remote.callsTo('Execute').length;
     await expect(
       h.client.evm.execute({ idempotencyKey: 'cancel-me-1', reviewId: quoted.reviewId! })
     ).rejects.toMatchObject({ code: 'OPERATION_CANCELLED' });
-    expect(h.remote.calls.filter((call) => call.method === 'Execute')).toHaveLength(executes);
+    expect(h.remote.callsTo('Execute')).toHaveLength(executes);
 
     await h.client.evm.sendTransfer({ idempotencyKey: 'cancel-late-1', ...transfer });
     await expect(h.client.evm.cancel({ idempotencyKey: 'cancel-late-1' })).rejects.toMatchObject({

@@ -7,13 +7,16 @@ import {
 } from '../src/credentialSigner';
 import { Networks } from '../src/networks';
 import { MemoryStorageManager } from '../src/storageManager';
-import { sessionStorageKeys } from '../src/utils/constants';
+import { sessionStorageKeys } from '../src/utils/storageKeys';
+import { FakeWaas } from './fixtures/fakeWaas.js';
 import { testWalletAccount } from './fixtures/walletAccount.js';
 import {
   jsonResponse,
   sessionChangeReasons,
   testEnvironment,
-  waasErrorResponse
+  waasErrorResponse,
+  restoreClient,
+  seedSession
 } from './fixtures/helpers.js';
 
 // Tabs of one origin share the default signer's IndexedDB key. A session that ends on its own in
@@ -172,31 +175,32 @@ describe('deleteStoredWebCryptoCredential', () => {
 });
 
 describe('a session that ends on its own', () => {
+  /** A client with the default signers, restored over `storage`. */
+  function tabClient(storage: MemoryStorageManager, redirectAuthStorage: MemoryStorageManager) {
+    return new WalletClientImpl({
+      publishableKey: 'publishable-key',
+      projectId: 'project-id',
+      environment: testEnvironment(),
+      storage,
+      redirectAuthStorage,
+      trustedPcr0s: null
+    });
+  }
+
   /** A tab with the default signer, whose session was signed in with that tab's key. */
   async function signedInTab(
     storage: MemoryStorageManager,
     redirectAuthStorage: MemoryStorageManager
   ) {
-    const wallet = new WalletClientImpl({
-      publishableKey: 'publishable-key',
-      projectId: 'project-id',
-      environment: testEnvironment(),
-      storage,
-      redirectAuthStorage
+    const credentialId = await new WebCryptoP256CredentialSigner(credentialRecordId).credentialId();
+    seedSession(storage, {
+      wallet: testWalletAccount('wallet-a', walletAddress),
+      signerCredentialId: credentialId
     });
-    const credentialId = await (wallet as any).credentialSigner.credentialId();
-    (wallet as any).persistSession(testWalletAccount('wallet-a', walletAddress), {
-      expiresAt: '2099-01-01T00:00:00Z',
-      auth: { type: 'email', email: 'user@example.com' },
-      signerCredentialId: credentialId,
-      signerKeyType: 'ecdsa-p256-sha256',
-      expiryBounds: {
-        expiryCeilingMs: Date.parse('2099-01-01T00:00:00Z')
-      }
-    });
+    const wallet = await restoreClient(storage, () => tabClient(storage, redirectAuthStorage));
     const onSessionChange = vi.fn();
     wallet.onSessionChange(onSessionChange);
-    return { wallet, credentialId: credentialId as string, onSessionChange };
+    return { wallet, credentialId, onSessionChange };
   }
 
   /** Another tab signs in again: a new shared key, and its own pending redirect state. */
@@ -268,6 +272,18 @@ describe('a session that ends on its own', () => {
     expect(sessionChangeReasons(tabA.onSessionChange)).toEqual(['signedOut']);
   });
 
+  it("keeps the key of another tab's newer sign-in when this tab signs out", async () => {
+    const records = stubSerializedIndexedDb();
+    const storage = new MemoryStorageManager();
+    const redirectAuthStorage = new MemoryStorageManager();
+    const tabA = await signedInTab(storage, redirectAuthStorage);
+    const newId = await otherTabSignsIn(redirectAuthStorage);
+
+    await tabA.wallet.signOut();
+
+    expect(records.get(credentialRecordId)?.credentialId).toBe(newId);
+  });
+
   it("keeps the key of another tab's newer sign-in when an expired stored session is replayed", async () => {
     const records = stubSerializedIndexedDb();
     const storage = new MemoryStorageManager();
@@ -282,7 +298,8 @@ describe('a session that ends on its own', () => {
       projectId: 'project-id',
       environment: testEnvironment(),
       storage,
-      redirectAuthStorage
+      redirectAuthStorage,
+      trustedPcr0s: null
     });
     const onSessionChange = vi.fn();
     reloaded.onSessionChange(onSessionChange);
@@ -290,6 +307,71 @@ describe('a session that ends on its own', () => {
 
     expect(records.get(credentialRecordId)?.credentialId).toBe(newId);
     expect(tabA.credentialId).not.toBe(newId);
+  });
+
+  /** A tab whose guest was upgraded to an email account: the session signs with the guest key. */
+  async function upgradedGuestTab(
+    storage: MemoryStorageManager,
+    redirectAuthStorage: MemoryStorageManager
+  ) {
+    const credentialId = await new WebCryptoP256CredentialSigner(
+      scope.webCryptoGuestCredential
+    ).credentialId();
+    seedSession(storage, {
+      wallet: testWalletAccount('wallet-a', walletAddress),
+      signerCredentialId: credentialId,
+      signerSlot: 'guest'
+    });
+    const wallet = await restoreClient(storage, () => tabClient(storage, redirectAuthStorage));
+    return { wallet, credentialId };
+  }
+
+  it("keeps another tab's new guest key when an upgraded guest session ends", async () => {
+    const records = stubSerializedIndexedDb();
+    const tabA = await upgradedGuestTab(new MemoryStorageManager(), new MemoryStorageManager());
+    const held = holdSignMessage();
+
+    const signing = tabA.wallet
+      .signMessage({ network: Networks.polygon, message: 'hello' })
+      .catch((error: unknown) => error);
+    await held.requestSent;
+    // Another tab signs out and signs in as a new guest, storing a new guest key.
+    const otherGuest = new WebCryptoP256CredentialSigner(scope.webCryptoGuestCredential);
+    await otherGuest.clear();
+    const newId = await otherGuest.credentialId();
+    held.answer(waasErrorResponse('KeyExpired'));
+
+    await expect(signing).resolves.toMatchObject({ code: 'OMS_SESSION_EXPIRED' });
+    expect(records.get(scope.webCryptoGuestCredential)?.credentialId).toBe(newId);
+    expect(newId).not.toBe(tabA.credentialId);
+  });
+
+  it('deletes the guest key when an upgraded guest session ends and nothing replaced it', async () => {
+    const records = stubSerializedIndexedDb();
+    const tabA = await upgradedGuestTab(new MemoryStorageManager(), new MemoryStorageManager());
+    const held = holdSignMessage();
+
+    const signing = tabA.wallet
+      .signMessage({ network: Networks.polygon, message: 'hello' })
+      .catch((error: unknown) => error);
+    await held.requestSent;
+    held.answer(waasErrorResponse('KeyExpired'));
+
+    await expect(signing).resolves.toMatchObject({ code: 'OMS_SESSION_EXPIRED' });
+    expect(records.has(scope.webCryptoGuestCredential)).toBe(false);
+  });
+
+  it('signs in as a new guest right after an upgraded guest signed out', async () => {
+    const records = stubSerializedIndexedDb();
+    const tabA = await upgradedGuestTab(new MemoryStorageManager(), new MemoryStorageManager());
+    new FakeWaas().install();
+
+    await tabA.wallet.signOut();
+    expect(records.has(scope.webCryptoGuestCredential)).toBe(false);
+
+    await tabA.wallet.signInAsGuest();
+    expect(tabA.wallet.session?.auth.type).toBe('guest');
+    expect(records.get(scope.webCryptoGuestCredential)?.credentialId).not.toBe(tabA.credentialId);
   });
 
   it('still deletes its own key when nothing replaced it', async () => {

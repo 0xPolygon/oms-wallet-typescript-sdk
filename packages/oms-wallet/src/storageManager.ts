@@ -10,16 +10,7 @@ export interface StorageManager {
  */
 export class LocalStorageManager implements StorageManager {
   static isAvailable(): boolean {
-    try {
-      const storage = globalThis.localStorage;
-      if (!storage) return false;
-      const key = '__oms_sdk_storage_probe__';
-      storage.setItem(key, key);
-      storage.removeItem(key);
-      return true;
-    } catch {
-      return false;
-    }
+    return canWrite(() => globalThis.localStorage, '__oms_sdk_storage_probe__');
   }
 
   get(key: string): string | null {
@@ -42,16 +33,7 @@ export class LocalStorageManager implements StorageManager {
 
 export class SessionStorageManager implements StorageManager {
   static isAvailable(): boolean {
-    try {
-      const storage = globalThis.sessionStorage;
-      if (!storage) return false;
-      const key = '__oms_sdk_session_storage_probe__';
-      storage.setItem(key, key);
-      storage.removeItem(key);
-      return true;
-    } catch {
-      return false;
-    }
+    return canWrite(() => globalThis.sessionStorage, '__oms_sdk_session_storage_probe__');
   }
 
   get(key: string): string | null {
@@ -83,6 +65,19 @@ export class MemoryStorageManager implements StorageManager {
   }
   delete(key: string): void {
     this.store.delete(key);
+  }
+}
+
+/** Whether the storage exists and accepts a write; reading the global itself can throw. */
+function canWrite(getStorage: () => Storage | undefined, probeKey: string): boolean {
+  try {
+    const storage = getStorage();
+    if (!storage) return false;
+    storage.setItem(probeKey, probeKey);
+    storage.removeItem(probeKey);
+    return true;
+  } catch {
+    return false;
   }
 }
 

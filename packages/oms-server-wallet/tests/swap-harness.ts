@@ -24,7 +24,7 @@ import {
   recoveryFixture,
   token
 } from './fixtures/trails.js';
-import { FakeWaas, MemoryStore, TEST_API_KEYS } from './helpers.js';
+import { FakeWaas, MemoryStore, TEST_API_KEYS, testOidc } from './helpers.js';
 
 /** Test-only 32-byte base64 key for swap record encryption. */
 export const SWAP_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
@@ -226,12 +226,7 @@ export async function swapHarness(native = false) {
         ...TEST_API_KEYS,
         oidc: {
           subject: 'customer-1',
-          issuer: 'https://issuer.example',
-          audience: 'oms-server-wallet',
-          getIdToken: async () => ({
-            token: `fixture-${crypto.randomUUID()}`,
-            expiresAt: Math.floor(Date.now() / 1000) + 300
-          })
+          ...testOidc
         },
         storage: { encryptedStore: walletState },
         executor: walletExecutor,
@@ -291,12 +286,7 @@ export async function swapHarness(native = false) {
           ...TEST_API_KEYS,
           oidc: {
             subject: 'customer-1',
-            issuer: 'https://issuer.example',
-            audience: 'oms-server-wallet',
-            getIdToken: async () => ({
-              token: `fixture-${crypto.randomUUID()}`,
-              expiresAt: Math.floor(Date.now() / 1000) + 300
-            })
+            ...testOidc
           },
           storage: 'memory',
           approval: 'allow-immediate',

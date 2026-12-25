@@ -38,7 +38,7 @@ import {
   walletFamily,
   walletSchema
 } from '../protocol.js';
-import { settleExecuteError } from '../settlement.js';
+import { isExecuteOutcomeUnknown, settleExecuteError } from '../settlement.js';
 import {
   OPERATION_INDEX_BUCKETS,
   OPERATION_INDEX_CHUNK_SIZE,
@@ -81,13 +81,20 @@ export interface WalletEngineConfig {
    * is unknown (default 1, 2 and 4 seconds). Tests shorten it.
    */
   readonly creationRecheckDelaysMs?: readonly number[];
+  /**
+   * Waits before each resend of an `Execute` whose outcome is unknown (default 1, 2 and 4
+   * seconds). Tests shorten it.
+   */
+  readonly executeResendDelaysMs?: readonly number[];
   /** `signing.authorizeTypedData`, bound to its options object; absent when not configured. */
   readonly authorizeTypedData?: (request: TypedDataSigningRequest) => boolean | Promise<boolean>;
 }
 
 /**
  * Refusals WaaS returns before creating a wallet, proving nothing was created. Any other failure
- * (5xx, network, timeout, malformed response) leaves wallet creation uncertain.
+ * (5xx, network, timeout, malformed response) leaves wallet creation uncertain, and so does
+ * `PreconditionFailed`: WaaS stores the wallet before it grants the credential access, and that
+ * grant can fail with it.
  */
 const PRE_CREATE_REFUSALS: ReadonlySet<number> = new Set([
   WaasErrorCode.DataIntegrityError,
@@ -96,7 +103,6 @@ const PRE_CREATE_REFUSALS: ReadonlySet<number> = new Set([
   WaasErrorCode.KeyNotFound,
   WaasErrorCode.KeyExpired,
   WaasErrorCode.UsageLimitExceeded,
-  WaasErrorCode.PreconditionFailed,
   WaasErrorCode.Unauthorized,
   WaasErrorCode.UnsupportedNetwork,
   WaasErrorCode.UnsupportedTransactionMode
@@ -332,12 +338,27 @@ export class EngineCore {
     op.status = 'submitting';
     op.submitted = true;
     await this.writeOperation(op);
-    try {
-      const result = parseWaas(schema, await this.call(state, 'Execute', params, access));
-      op.status = result.status === 'quoted' ? 'unknown' : result.status;
-      if (result.txnHash) op.txnHash = result.txnHash;
-    } catch (error) {
-      await settleExecuteError(op, error, readStatus);
+    // Execute is idempotent per txnId, so an answer that leaves the outcome unknown is sent again
+    // with the same txnId; WaaS never executes it twice.
+    const delays = this.config.executeResendDelaysMs ?? [1000, 2000, 4000];
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        // A resend takes API access again: the gateway may have refused the first token.
+        const result = parseWaas(
+          schema,
+          await this.call(state, 'Execute', params, attempt === 0 ? access : undefined)
+        );
+        op.status = result.status === 'quoted' ? 'unknown' : result.status;
+        if (result.txnHash) op.txnHash = result.txnHash;
+        break;
+      } catch (error) {
+        if (attempt < delays.length && isExecuteOutcomeUnknown(error)) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          continue;
+        }
+        await settleExecuteError(op, error, readStatus, { afterEarlierSend: attempt > 0 });
+        break;
+      }
     }
     await this.writeOperation(op);
   }
@@ -666,7 +687,6 @@ export class EngineCore {
         const refusedBeforeCreate =
           error instanceof UpstreamError && PRE_CREATE_REFUSALS.has(error.upstreamCode);
         if (!refusedBeforeCreate && (await this.recheckCreated(state, family))) continue;
-        if (state.credential) state.credential.expiresAt = undefined;
         if (answered) {
           delete state.creating[family];
           await this.save(state);
@@ -869,6 +889,27 @@ export class EngineCore {
     return isInternalEvmOperation(op) ? 'internal' : 'evm';
   }
 
+  /**
+   * The committed entries of a chunk. Slicing to `total` lets a crash after writing a chunk and
+   * before bumping the meta self-heal.
+   */
+  private async readIndexChunk(
+    bucket: OperationIndexBucket,
+    chunkIdx: number,
+    total: number
+  ): Promise<string[]> {
+    const chunk = parseOperationIndexChunk(
+      await this.config.store.read(this.indexChunkKey(bucket, chunkIdx))
+    );
+    const expectedLen = Math.min(
+      OPERATION_INDEX_CHUNK_SIZE,
+      total - chunkIdx * OPERATION_INDEX_CHUNK_SIZE
+    );
+    if (chunk.length < expectedLen)
+      throw new WalletError('STORAGE_INTEGRITY', 'Stored operation index chunk is truncated.', 500);
+    return chunk.slice(0, expectedLen);
+  }
+
   /** Append `id` to the bucket's history index and return its position (its existing one if it is already in the last chunk). */
   private async appendToIndex(bucket: OperationIndexBucket, id: string): Promise<number> {
     const metaKey = this.indexMetaKey(bucket);
@@ -876,16 +917,7 @@ export class EngineCore {
     if (meta.chunks > 0) {
       const lastIdx = meta.chunks - 1;
       const tailKey = this.indexChunkKey(bucket, lastIdx);
-      const tail = parseOperationIndexChunk(await this.config.store.read(tailKey));
-      const committedLen = meta.total - lastIdx * OPERATION_INDEX_CHUNK_SIZE;
-      if (tail.length < committedLen)
-        throw new WalletError(
-          'STORAGE_INTEGRITY',
-          'Stored operation index chunk is truncated.',
-          500
-        );
-      // Slice to meta.total so a crash after writing a chunk and before bumping meta self-heals.
-      const committedTail = tail.slice(0, committedLen);
+      const committedTail = await this.readIndexChunk(bucket, lastIdx, meta.total);
       const existing = committedTail.indexOf(id);
       if (existing !== -1) return lastIdx * OPERATION_INDEX_CHUNK_SIZE + existing;
       if (committedTail.length < OPERATION_INDEX_CHUNK_SIZE) {
@@ -906,7 +938,23 @@ export class EngineCore {
     return meta.total;
   }
 
+  private observer?: (op: StoredOperationRecord) => Promise<void>;
+
+  /** Run `task` with `observe` told of every operation record before it is written. */
+  async mirrored<T>(
+    observe: (op: StoredOperationRecord) => Promise<void>,
+    task: () => Promise<T>
+  ): Promise<T> {
+    this.observer = observe;
+    try {
+      return await task();
+    } finally {
+      this.observer = undefined;
+    }
+  }
+
   async writeOperation(op: StoredOperationRecord) {
+    await this.observer?.(op);
     const isOpen = OPEN_STATUSES.has(op.status);
     if (isOpen) await this.addOpenOperation(op.id);
     // The index entry is written before the record, so a crash in between leaves an entry whose
@@ -951,20 +999,7 @@ export class EngineCore {
     for (const bucket of OPERATION_INDEX_BUCKETS) {
       const meta = parseOperationIndexMeta(await this.config.store.read(this.indexMetaKey(bucket)));
       for (let chunkIdx = 0; chunkIdx < meta.chunks; chunkIdx++) {
-        const rawChunk = parseOperationIndexChunk(
-          await this.config.store.read(this.indexChunkKey(bucket, chunkIdx))
-        );
-        const expectedLen = Math.min(
-          OPERATION_INDEX_CHUNK_SIZE,
-          meta.total - chunkIdx * OPERATION_INDEX_CHUNK_SIZE
-        );
-        if (rawChunk.length < expectedLen)
-          throw new WalletError(
-            'STORAGE_INTEGRITY',
-            'Stored operation index chunk is truncated.',
-            500
-          );
-        for (const id of rawChunk.slice(0, expectedLen)) {
+        for (const id of await this.readIndexChunk(bucket, chunkIdx, meta.total)) {
           if (seen.has(id)) continue;
           seen.add(id);
           const op = await this.readOperation(id);
@@ -1001,20 +1036,7 @@ export class EngineCore {
     while (pos < meta.total) {
       const chunkIdx = Math.floor(pos / OPERATION_INDEX_CHUNK_SIZE);
       if (chunkIdx !== loadedChunkIdx) {
-        const rawChunk = parseOperationIndexChunk(
-          await this.config.store.read(this.indexChunkKey(bucket, chunkIdx))
-        );
-        const expectedLen = Math.min(
-          OPERATION_INDEX_CHUNK_SIZE,
-          meta.total - chunkIdx * OPERATION_INDEX_CHUNK_SIZE
-        );
-        if (rawChunk.length < expectedLen)
-          throw new WalletError(
-            'STORAGE_INTEGRITY',
-            'Stored operation index chunk is truncated.',
-            500
-          );
-        loadedChunk = rawChunk.slice(0, expectedLen);
+        loadedChunk = await this.readIndexChunk(bucket, chunkIdx, meta.total);
         loadedChunkIdx = chunkIdx;
       }
       const record = await this.readOperation(loadedChunk[pos % OPERATION_INDEX_CHUNK_SIZE]);
@@ -1065,18 +1087,12 @@ export class EngineCore {
     kind: StoredEvmOperation['kind'],
     input: unknown,
     submissionMode: SubmissionMode = 'review',
-    allowSwapsPrefix = false,
-    acceptedKinds?: readonly StoredEvmOperation['kind'][]
+    allowSwapsPrefix = false
   ): Promise<{ operation: StoredEvmOperation | null; hash: string }> {
-    return this.existingAny(
-      id,
-      kind,
-      input,
-      'evm',
-      submissionMode,
-      allowSwapsPrefix,
-      acceptedKinds
-    ) as Promise<{ operation: StoredEvmOperation | null; hash: string }>;
+    return this.existingAny(id, kind, input, 'evm', submissionMode, allowSwapsPrefix) as Promise<{
+      operation: StoredEvmOperation | null;
+      hash: string;
+    }>;
   }
 
   async existingAny(
@@ -1085,18 +1101,14 @@ export class EngineCore {
     input: unknown,
     family: NetworkFamily,
     submissionMode: SubmissionMode,
-    allowSwapsPrefix = false,
-    acceptedKinds?: readonly string[]
+    allowSwapsPrefix = false
   ): Promise<{ operation: StoredOperationRecord | null; hash: string }> {
     validateIdempotencyKey(id, allowSwapsPrefix);
     const hash = await sha256(JSON.stringify(input));
     const stored = await this.readOperation(id);
     if (stored) {
       const storedFamily: NetworkFamily = 'family' in stored ? stored.family : 'evm';
-      const kindMatches = acceptedKinds
-        ? acceptedKinds.includes(stored.kind)
-        : stored.kind === kind;
-      if (stored.inputHash !== hash || !kindMatches || storedFamily !== family)
+      if (stored.inputHash !== hash || stored.kind !== kind || storedFamily !== family)
         throw new WalletError(
           'IDEMPOTENCY_CONFLICT',
           'This operation ID was already used with different input.',

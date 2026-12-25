@@ -34,6 +34,14 @@ export interface PrepareRemoteTransactionParams {
   data?: Hex;
 }
 
+/** EIP-712 typed data, signed under a session's `typedDataSign` grant. */
+export interface SignRemoteTypedDataParams {
+  walletId: string;
+  sessionId: string;
+  network: Network;
+  typedData: unknown;
+}
+
 export interface PreparedRemoteTransaction {
   txnId: string;
   status: TransactionStatus;

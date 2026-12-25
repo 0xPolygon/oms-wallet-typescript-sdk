@@ -2,12 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { SecretKeyAccess } from '../src/apiAccess.js';
 import { environmentFromSecretKey } from '../src/environment.js';
-import { WalletError } from '../src/errors.js';
 import { IndexerClient } from '../src/indexer.js';
 import { generateCredential } from '../src/protocol.js';
 import { WaasTransport } from '../src/transport.js';
-import { createServerWallet, createServerWalletService } from '../src/wallet.js';
-import { StaticAccess, TEST_API_KEYS, sdkHarness } from './helpers.js';
+import { StaticAccess, sdkHarness } from './helpers.js';
 
 const SECRET_KEY = 'sk_dev_sdbx_01m8rs0r5cefrsgjxavbv4ypsr';
 const API_SECRET = 'api-secret-value';
@@ -138,6 +136,26 @@ describe('bearer requests', () => {
       code: 'UPSTREAM_UNAVAILABLE'
     });
     expect(source.rejected).toEqual(['test-token']);
+  });
+
+  it('never follows a redirect from the wallet service', async () => {
+    const fetcher = vi.fn<typeof fetch>(
+      async () =>
+        new Response(null, { status: 307, headers: { Location: 'https://other.example' } })
+    );
+    const transport = new WaasTransport(
+      new StaticAccess(),
+      environment,
+      { allowDebugEnclave: true },
+      fetcher
+    );
+    const credential = await generateCredential();
+    credential.nonce = '1';
+    await expect(transport.request('ListWallets', {}, credential)).rejects.toMatchObject({
+      code: 'UPSTREAM_REDIRECT'
+    });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[0][1]?.redirect).toBe('manual');
   });
 
   it('sends indexer calls with the bearer token and drops a refused one', async () => {

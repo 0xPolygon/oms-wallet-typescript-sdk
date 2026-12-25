@@ -28,7 +28,12 @@ const persistence: Persistence = {
 };
 
 const app = await createApp(process.env, persistence);
-const vite = await createVite({ server: { middlewareMode: true }, appType: 'spa' });
+// This machine only: the server signs for its users, and the hot-reload socket has its own port.
+const host = '127.0.0.1';
+const vite = await createVite({
+  server: { middlewareMode: true, hmr: { host } },
+  appType: 'spa'
+});
 const port = Number(process.env.PORT ?? 5190);
 
 createServer(async (req, res) => {
@@ -39,7 +44,7 @@ createServer(async (req, res) => {
   const body = Readable.fromWeb(response.body as never);
   res.on('close', () => body.destroy());
   body.pipe(res);
-}).listen(port, () => console.log(`Server wallet example on http://localhost:${port}`));
+}).listen(port, host, () => console.log(`Server wallet example on http://localhost:${port}`));
 
 async function toRequest(req: IncomingMessage) {
   let body = '';

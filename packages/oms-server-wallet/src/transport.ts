@@ -5,7 +5,7 @@ import type { AttestationOptions, ResolvedEnvironment } from './environment.js';
 import type { Credential } from './protocol.js';
 
 import { resolveAttestationPolicy } from './environment.js';
-import { UpstreamError, WalletError } from './errors.js';
+import { UpstreamError, WalletError, secretKeyHint } from './errors.js';
 import { boundedText } from './http.js';
 import {
   ATTESTATION_BOUND_HEADER,
@@ -15,8 +15,6 @@ import {
   verifyAttestationDocument
 } from './internal/protocol/attestation.js';
 import { signatureHeader } from './protocol.js';
-
-export { boundedText } from './http.js';
 
 /** Internal RPC seam. The public factory always builds an attested `WaasTransport`. */
 export interface RpcTransport {
@@ -71,10 +69,13 @@ export class WaasTransport implements RpcTransport {
       );
     }
     const fetcher = this.fetcher;
-    const unavailable = (cause: unknown) =>
-      new WalletError('UPSTREAM_UNAVAILABLE', `WaaS ${method} request did not complete.`, 502, {
-        cause
-      });
+    const unavailable = (cause: unknown, detail = '.') =>
+      new WalletError(
+        'UPSTREAM_UNAVAILABLE',
+        `WaaS ${method} request did not complete${detail}`,
+        502,
+        { cause }
+      );
     let response: Response;
     try {
       response = await fetcher(this.environment.origin + path, {
@@ -99,7 +100,10 @@ export class WaasTransport implements RpcTransport {
       // so it stays a transport failure; the next request exchanges the key again.
       this.access.reject(granted.token);
       await response.body?.cancel().catch(() => undefined);
-      throw unavailable(new Error('The OMS API gateway refused the access token.'));
+      throw unavailable(
+        new Error('The OMS API gateway refused the access token.'),
+        ` (HTTP 401). ${secretKeyHint}`
+      );
     }
     let responseBody: string;
     try {
@@ -125,12 +129,24 @@ export class WaasTransport implements RpcTransport {
         requestBody: body,
         responseBody,
         nonce,
-        trustedPcr0s: this.pcrs
+        trustedPcr0s: this.pcrs,
+        // Only `Sequence/2` binds the signature header, so only it proves the enclave answered the
+        // credential that signed the request. Every trusted enclave release emits it.
+        minimumVersion: 2
       });
     } catch {
+      // Only the status of an unverified response is reported, never its body.
+      let detail = '';
+      if (!encodedDocument && !response.ok) {
+        const next =
+          response.status === 401 || response.status === 403
+            ? secretKeyHint
+            : 'The request failed before it reached the wallet service.';
+        detail = ` (HTTP ${response.status}). ${next}`;
+      }
       throw new WalletError(
         'ATTESTATION_FAILED',
-        'WaaS response could not be verified against the configured enclave trust policy.',
+        `WaaS response could not be verified against the configured enclave trust policy${detail || '.'}`,
         502
       );
     }
@@ -138,11 +154,22 @@ export class WaasTransport implements RpcTransport {
     try {
       result = JSON.parse(responseBody);
     } catch {
-      throw new WalletError('INVALID_RESPONSE', 'WaaS returned invalid JSON.', 502);
+      throw new WalletError(
+        'INVALID_RESPONSE',
+        response.status >= 500
+          ? `Unreadable response from the wallet service (HTTP ${response.status}). If this repeats, check the secret key.`
+          : 'WaaS returned invalid JSON.',
+        502
+      );
     }
     if (!response.ok) {
-      const error = z.object({ code: z.number() }).safeParse(result);
-      throw new UpstreamError(error.success ? error.data.code : response.status, method);
+      const error = z
+        .object({ code: z.number(), cause: z.string().optional().catch(undefined) })
+        .safeParse(result);
+      throw new UpstreamError(error.success ? error.data.code : response.status, method, {
+        reason: error.data?.cause,
+        httpStatus: response.status
+      });
     }
     return result;
   }

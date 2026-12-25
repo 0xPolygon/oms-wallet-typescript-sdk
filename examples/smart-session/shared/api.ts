@@ -54,7 +54,8 @@ export interface AdminApproval {
 export type AdminSmartSessionGrant =
   | {
       kind: 'nativeTransfer';
-      to: string;
+      /** Omitted: any receiver. */
+      to?: string[];
       limit: string;
       used?: string;
       remaining?: string;

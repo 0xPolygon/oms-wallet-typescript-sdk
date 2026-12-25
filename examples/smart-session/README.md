@@ -7,20 +7,21 @@ mainnet; and ETH and USDC transfers on Base and Base Sepolia.
 
 The Worker accepts only this checked-in network and asset allowlist:
 
-| Network | Assets |
-| --- | --- |
-| Polygon Amoy | Native POL, [USDC](https://amoy.polygonscan.com/token/0x41e94eb019c0762f9bfcf9fb1e58725bfb0e7582) |
+| Network         | Assets                                                                                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Polygon Amoy    | Native POL, [USDC](https://amoy.polygonscan.com/token/0x41e94eb019c0762f9bfcf9fb1e58725bfb0e7582)                                                                              |
 | Polygon mainnet | Native POL, [USDC](https://polygonscan.com/token/0x3c499c542cef5e3811e1192ce70d8cc03d5c3359), [USDT](https://polygonscan.com/token/0xc2132d05d31c914a87c6611c10748aeb04b58e8f) |
-| Base | Native ETH, [USDC](https://basescan.org/token/0x833589fcd6edb6e08f4c7c32d4f71b54bdA02913) |
-| Base Sepolia | Native ETH, [USDC](https://sepolia.basescan.org/token/0x036cbd53842c5426634e7929541ec2318f3dcf7e) |
+| Base            | Native ETH, [USDC](https://basescan.org/token/0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913)                                                                                      |
+| Base Sepolia    | Native ETH, [USDC](https://sepolia.basescan.org/token/0x036cbd53842c5426634e7929541ec2318f3dcf7e)                                                                              |
 
 Polygon and Base mainnet assets have real value. Keep Polygon Amoy selected unless you intend to
 create and execute a real mainnet permission.
 
-Native permissions allow one specific receiver. ERC-20 permissions can allow one receiver,
-multiple receivers through separate grants, or any receiver by omitting the grant's `to` field. For
-specific ERC-20 receivers, the configured cumulative allowance applies separately to each receiver;
-for any receiver, one cumulative allowance is shared across all transfers.
+Native permissions are one grant: a list of receivers in its `to` field, or any receiver by omitting
+it; the receivers share one allowance. ERC-20 permissions can allow one receiver, multiple receivers
+through separate grants, or any receiver by omitting the grant's `to` field. For specific ERC-20
+receivers, the configured cumulative allowance applies separately to each receiver; for any
+receiver, one cumulative allowance is shared across all transfers.
 
 The workspace contains:
 
@@ -165,11 +166,11 @@ and deploy:
 ```bash
 pnpm deploy:dry-run
 pnpm db:migrate:remote
-pnpm deploy
+pnpm run deploy
 ```
 
 For subsequent manual deployments from the same machine, pull the branch, install dependencies if
-the lockfile changed, and run `pnpm deploy` again. The existing D1 data, bindings, and custom
+the lockfile changed, and run `pnpm run deploy` again. The existing D1 data, bindings, and custom
 domains remain in place. Run `pnpm db:migrate:remote` first only when the branch adds a new D1
 migration. On a fresh machine, recreate `.env.cloudflare.local` with the same two origins and D1
 database ID before deploying.

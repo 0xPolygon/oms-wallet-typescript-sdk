@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Networks } from '@polygonlabs/oms-wallet';
+import { useOMSWallet, useSendTransaction } from '@polygonlabs/oms-wallet-react';
 import { createPublicClient, formatUnits, http, isAddress, parseUnits } from 'viem';
 import type { Address } from 'viem';
-import { omsWallet } from './omsWallet';
+import { TransactionResult } from './TransactionResult';
 import { walletKitDollarAbi } from './walletKitDollarContract';
 
 const AMOY_RPC_URL = 'https://polygon-amoy.drpc.org';
@@ -17,13 +18,12 @@ const WALLET_KIT_DOLLAR = {
 const MINT_AMOUNT = 10n * 10n ** BigInt(WALLET_KIT_DOLLAR.decimals);
 
 export function WalletKitDollarExample() {
-  const [walletAddress, setWalletAddress] = useState('');
+  const walletAddress = useOMSWallet().wallet?.address ?? '';
+  const transaction = useSendTransaction();
   const [balance, setBalance] = useState<bigint | null>(null);
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('1');
   const [sendToBurn, setSendToBurn] = useState(false);
-  const [lastHash, setLastHash] = useState('');
-  const [lastExplorerUrl, setLastExplorerUrl] = useState('');
   const [status, setStatus] = useState('');
   const [isBusy, setIsBusy] = useState(false);
 
@@ -36,12 +36,8 @@ export function WalletKitDollarExample() {
   );
 
   useEffect(() => {
-    const restoredAddress = omsWallet.wallet.activeWallet?.address ?? '';
-    setWalletAddress(restoredAddress);
-    if (isAddress(restoredAddress)) {
-      void refreshBalance(restoredAddress);
-    }
-  }, []);
+    if (isAddress(walletAddress)) void refreshBalance(walletAddress);
+  }, [walletAddress]);
 
   useEffect(() => {
     if (sendToBurn) {
@@ -64,9 +60,7 @@ export function WalletKitDollarExample() {
   async function mint() {
     await run('Minting WKUSD...', async () => {
       const activeWallet = requireWalletAddress();
-      clearLastTransaction();
-
-      const tx = await omsWallet.wallet.sendTransaction({
+      const tx = await transaction.send({
         network: Networks.amoy,
         to: WKUSD_CONTRACT_ADDRESS,
         abi: walletKitDollarAbi,
@@ -77,10 +71,8 @@ export function WalletKitDollarExample() {
         }
       });
 
-      setLastHash(tx.txnHash ?? tx.txnId);
-      setLastExplorerUrl(tx.txnHash ? transactionExplorerUrl(tx.txnHash) : '');
       await refreshBalance(activeWallet);
-      setStatus(`Minted 10 ${WALLET_KIT_DOLLAR.name}.`);
+      setStatus(tx.status === 'executed' ? `Minted 10 ${WALLET_KIT_DOLLAR.name}.` : '');
     });
   }
 
@@ -97,9 +89,7 @@ export function WalletKitDollarExample() {
         throw new Error('Send amount must be greater than zero.');
       }
 
-      clearLastTransaction();
-
-      const tx = await omsWallet.wallet.sendTransaction({
+      const tx = await transaction.send({
         network: Networks.amoy,
         to: WKUSD_CONTRACT_ADDRESS,
         abi: walletKitDollarAbi,
@@ -110,10 +100,8 @@ export function WalletKitDollarExample() {
         }
       });
 
-      setLastHash(tx.txnHash ?? tx.txnId);
-      setLastExplorerUrl(tx.txnHash ? transactionExplorerUrl(tx.txnHash) : '');
       await refreshBalance(activeWallet);
-      setStatus(`Sent ${amount} ${WALLET_KIT_DOLLAR.symbol}.`);
+      setStatus(tx.status === 'executed' ? `Sent ${amount} ${WALLET_KIT_DOLLAR.symbol}.` : '');
     });
   }
 
@@ -128,16 +116,10 @@ export function WalletKitDollarExample() {
   }
 
   function requireWalletAddress(): Address {
-    const activeWallet = omsWallet.wallet.activeWallet?.address ?? walletAddress;
-    if (!isAddress(activeWallet)) {
+    if (!isAddress(walletAddress)) {
       throw new Error('Active wallet address is not a valid EVM address.');
     }
-    return activeWallet;
-  }
-
-  function clearLastTransaction() {
-    setLastHash('');
-    setLastExplorerUrl('');
+    return walletAddress;
   }
 
   return (
@@ -150,7 +132,11 @@ export function WalletKitDollarExample() {
         <span>Your Balance</span>
         <strong>{formatTokenBalance(balance)}</strong>
       </div>
-      <button type="button" onClick={mint} disabled={isBusy}>
+      <button
+        type="button"
+        onClick={mint}
+        disabled={isBusy || transaction.state.status === 'unknown'}
+      >
         Mint 10 WalletKit Dollar
       </button>
       <div className="field-stack">
@@ -186,32 +172,14 @@ export function WalletKitDollarExample() {
         type="button"
         className={sendToBurn ? 'burn-button burn-button-active' : 'burn-button'}
         onClick={send}
-        disabled={isBusy || !to.trim() || !amount.trim()}
+        disabled={isBusy || !to.trim() || !amount.trim() || transaction.state.status === 'unknown'}
       >
         <span className="button-label">Send WKUSD</span>
       </button>
-      {lastHash && (
-        <div className="result-block">
-          <p className="result labeled-result">
-            <span className="result-label">
-              {lastExplorerUrl ? 'Transaction hash' : 'Transaction ID'}
-            </span>
-            <code className="result-value">{lastHash}</code>
-          </p>
-          {lastExplorerUrl && (
-            <a href={lastExplorerUrl} target="_blank" rel="noreferrer">
-              View on explorer
-            </a>
-          )}
-        </div>
-      )}
+      <TransactionResult state={transaction.state} network={Networks.amoy} />
       {status && <output>{status}</output>}
     </section>
   );
-}
-
-function transactionExplorerUrl(txnHash: string): string {
-  return `${Networks.amoy.explorerUrl}/tx/${txnHash}`;
 }
 
 function formatTokenBalance(value: bigint | null): string {
