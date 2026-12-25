@@ -468,16 +468,16 @@ importers:
   packages/oms-wallet:
     dependencies:
       '@hpke/core':
-        specifier: ^1.9.0
+        specifier: 1.9.0
         version: 1.9.0
       '@hpke/hybridkem-x-wing':
         specifier: 0.7.1
         version: 0.7.1
       '@peculiar/x509':
-        specifier: ^2.0.0
+        specifier: 2.0.0
         version: 2.0.0
       cbor-x:
-        specifier: ^1.6.6
+        specifier: 1.6.6
         version: 1.6.6
       reflect-metadata:
         specifier: ^0.2.2

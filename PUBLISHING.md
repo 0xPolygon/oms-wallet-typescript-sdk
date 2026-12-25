@@ -45,7 +45,7 @@ touches a package without one.
 ## Release flow (automated)
 
 1. Merging PRs with changesets into `master` triggers the `Release` workflow
-   (`.github/workflows/npm-release-trigger.yml`), which opens or updates a
+   (`.github/workflows/npm-release-trigger.yml`), whose `release-pr` job opens or updates a
    **`changesets: Release / Deploy`** PR. That PR applies the pending changesets, bumps the fixed-group
    package versions in lockstep (and the server SDK's version when a changeset names it), and updates
    each `CHANGELOG.md`.
@@ -56,10 +56,10 @@ touches a package without one.
    `workspace:` ranges), fails if any `workspace:` range remains, and installs the packed server SDK
    into a clean consumer. It uploads the tarballs with a manifest of their names, versions and
    SHA-512 digests.
-4. The `release` job downloads those tarballs, checks each one's SHA-512 and packed `package.json`
+4. When no changesets are pending, the `release` job downloads those tarballs, checks each one's SHA-512 and packed `package.json`
    against the manifest and the commit it was packed from, and stages exactly those files with
-   `npm stage publish` via **OIDC trusted publishing** (no `NPM_TOKEN`). Nothing is built or packed
-   there. Packages are handled one at a time, fixed-group packages first, and only versions that
+   `npm stage publish` via **OIDC trusted publishing** (no `NPM_TOKEN`). No workspace dependencies
+   are installed there, and nothing is built or packed. Packages are handled one at a time, fixed-group packages first, and only versions that
    are neither tagged nor published are staged. A failure stops the job; a rerun skips what is
    already tagged. Changesets pushes a package tag and creates a GitHub Release from each staged
    package's `CHANGELOG.md` entry.
