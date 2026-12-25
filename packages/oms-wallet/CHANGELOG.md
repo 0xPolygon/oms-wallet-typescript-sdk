@@ -1,5 +1,11 @@
 # @polygonlabs/oms-wallet
 
+## 0.5.2
+
+### Patch Changes
+
+- [#146](https://github.com/0xPolygon/oms-wallet-typescript-sdk/pull/146) [`77c8186`](https://github.com/0xPolygon/oms-wallet-typescript-sdk/commit/77c8186703b3cc72b1cb2de9e7cb1c50721c7013) Thanks [@tolgahan-arikan](https://github.com/tolgahan-arikan)! - Pins `@hpke/core` (1.9.0), `@peculiar/x509` (2.0.0) and `cbor-x` (1.6.6) to exact versions, as `@polygonlabs/oms-server-wallet-sdk` already does for the last two.
+
 ## 0.5.1
 
 ### Patch Changes
